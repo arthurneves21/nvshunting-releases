@@ -1,0 +1,22 @@
+@echo off
+rem Compila o NvsHunting.exe no Windows SEM instalar nada:
+rem usa o compilador C# que já vem com o .NET Framework 4.x do Windows 10/11.
+rem O código é C# 5 (verificado com mcs -langversion:5), compatível com esse csc.
+setlocal
+cd /d "%~dp0"
+set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
+if not exist "%CSC%" set CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe
+if not exist "%CSC%" (
+  echo csc.exe do .NET Framework 4 nao encontrado.
+  exit /b 1
+)
+if not exist out mkdir out
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 ^
+  /out:out\NvsHunting.exe ^
+  /win32manifest:res\app.manifest /win32icon:res\icon.ico ^
+  /resource:assets\buff.png,buff.png ^
+  /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll ^
+  src\*.cs
+set ERR=%ERRORLEVEL%
+if %ERR%==0 (echo OK: out\NvsHunting.exe) else (echo FALHOU com codigo %ERR%)
+exit /b %ERR%

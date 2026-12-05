@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+
+namespace NvsHunting
+{
+    static class Native
+    {
+        [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Explicit)]
+        public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct INPUT { public uint type; public InputUnion U; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public POINT ptScreenPos; }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ICONINFO { public int fIcon, xHotspot, yHotspot; public IntPtr hbmMask, hbmColor; }
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAP { public int bmType, bmWidth, bmHeight, bmWidthBytes; public ushort bmPlanes, bmBitsPixel; public IntPtr bmBits; }
+
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+        [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+        [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+        [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+        [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO ci);
+        [DllImport("user32.dll")] public static extern bool GetIconInfo(IntPtr h, out ICONINFO ii);
+        [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
+        [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+        [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+        [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("gdi32.dll")] public static extern int GetObject(IntPtr h, int size, out BITMAP bm);
+        [DllImport("gdi32.dll")] public static extern int GetBitmapBits(IntPtr h, int count, byte[] bits);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
+    }
+
+    // The WoW window (client area) currently in the foreground.
+    static class Wow
+    {
+        static readonly Dictionary<uint, bool> isWow = new Dictionary<uint, bool>();
+
+        public static IntPtr ForegroundWow()
+        {
+            IntPtr h = Native.GetForegroundWindow();
+            if (h == IntPtr.Zero) return IntPtr.Zero;
+            uint pid; Native.GetWindowThreadProcessId(h, out pid);
+            bool ok;
+            lock (isWow)
+            {
+                if (!isWow.TryGetValue(pid, out ok))
+                {
+                    try { ok = Process.GetProcessById((int)pid).ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase); }
+                    catch { ok = false; }
+                    isWow[pid] = ok;
+                }
+            }
+            return ok ? h : IntPtr.Zero;
+        }
+
+        // Top-level window under the mouse and its process name.
+        public static IntPtr WindowUnderMouse(out string process)
+        {
+            process = "";
+            Native.POINT c; Native.GetCursorPos(out c);
+            IntPtr h = Native.WindowFromPoint(c);
+            if (h == IntPtr.Zero) return IntPtr.Zero;
+            h = Native.GetAncestor(h, 2);   // GA_ROOT
+            uint pid; Native.GetWindowThreadProcessId(h, out pid);
+            try { process = Process.GetProcessById((int)pid).ProcessName; } catch { }
+            if (pid == (uint)Process.GetCurrentProcess().Id) return IntPtr.Zero;
+            return h;
+        }
+
+        public static string ForegroundProcessName()
+        {
+            IntPtr h = Native.GetForegroundWindow();
+            uint pid; Native.GetWindowThreadProcessId(h, out pid);
+            try { return Process.GetProcessById((int)pid).ProcessName; } catch { return "?"; }
+        }
+
+        public static Frame Capture(IntPtr h)
+        {
+            Native.RECT r;
+            if (h == IntPtr.Zero || !Native.GetClientRect(h, out r)) return null;
+            int w = r.Right - r.Left, ht = r.Bottom - r.Top;
+            if (w < 640 || ht < 480) return null;
+            var p = new Native.POINT();
+            Native.ClientToScreen(h, ref p);
+            using (var bmp = new Bitmap(w, ht, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(p.X, p.Y, 0, 0, new Size(w, ht));
+                return Frame.FromBitmap(bmp, p.X, p.Y);
+            }
+        }
+    }
+
+    // Keyboard (scan codes) and mouse through SendInput.
+    static class Input
+    {
+        const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
+        const uint KEYEVENTF_EXTENDEDKEY = 1, KEYEVENTF_KEYUP = 2, KEYEVENTF_SCANCODE = 8;
+        const ushort EXT = 0x8000;   // marca interna: tecla estendida (setas)
+        const uint MOUSE_MOVE = 1, LDOWN = 2, LUP = 4, RDOWN = 8, RUP = 16;
+
+        static readonly HashSet<ushort> held = new HashSet<ushort>();
+        static readonly object gate = new object();
+
+        public static ushort Scan(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return 0;
+            key = key.Trim().ToUpperInvariant();
+            uint vk = 0;
+            if (key.Length == 1 && ((key[0] >= '0' && key[0] <= '9') || (key[0] >= 'A' && key[0] <= 'Z'))) vk = key[0];
+            else if (key.StartsWith("F") && key.Length <= 3) { int n; if (int.TryParse(key.Substring(1), out n) && n >= 1 && n <= 12) vk = (uint)(0x6F + n); }
+            else switch (key)
+                {
+                    case "TAB": vk = 0x09; break;
+                    case "SPACE": case "ESPACO": case "ESPAÇO": vk = 0x20; break;
+                    case "ESC": vk = 0x1B; break;
+                    case "SHIFT": vk = 0x10; break;
+                    case "CTRL": case "CONTROL": vk = 0x11; break;
+                    case "ALT": vk = 0x12; break;
+                    case "-": vk = 0xBD; break;
+                    case "LEFT": case "SETA ESQUERDA": return (ushort)(0x4B | EXT);
+                    case "RIGHT": case "SETA DIREITA": return (ushort)(0x4D | EXT);
+                    case "UP": return (ushort)(0x48 | EXT);
+                    case "DOWN": return (ushort)(0x50 | EXT);
+                    case "=": vk = 0xBB; break;
+                }
+            return vk == 0 ? (ushort)0 : (ushort)Native.MapVirtualKey(vk, 0);
+        }
+
+        static void SendKey(ushort scan, bool up)
+        {
+            var i = new Native.INPUT { type = INPUT_KEYBOARD };
+            uint ext = (scan & EXT) != 0 ? KEYEVENTF_EXTENDEDKEY : 0;
+            i.U.ki = new Native.KEYBDINPUT { wScan = (ushort)(scan & 0xFF), dwFlags = KEYEVENTF_SCANCODE | ext | (up ? KEYEVENTF_KEYUP : 0) };
+            Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT)));
+        }
+
+        static void SendMouse(uint flags, int dx = 0, int dy = 0)
+        {
+            var i = new Native.INPUT { type = INPUT_MOUSE };
+            i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, dwFlags = flags };
+            Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT)));
+        }
+
+        public static void Down(string key)
+        {
+            ushort s = Scan(key); if (s == 0) return;
+            lock (gate) { SendKey(s, false); held.Add(s); }
+        }
+        public static void Up(string key)
+        {
+            ushort s = Scan(key); if (s == 0) return;
+            lock (gate) { SendKey(s, true); held.Remove(s); }
+        }
+        public static ushort[] Held() { lock (gate) return new List<ushort>(held).ToArray(); }
+        public static void PressAgain(ushort[] scans)
+        {
+            lock (gate) foreach (var s in scans) { SendKey(s, false); held.Add(s); }
+        }
+
+        public static void ReleaseAll()
+        {
+            lock (gate)
+            {
+                foreach (var s in held) SendKey(s, true);
+                held.Clear();
+            }
+        }
+
+        public static void MoveTo(int x, int y)
+        {
+            Native.SetCursorPos(x, y);
+            SendMouse(MOUSE_MOVE, 1, 0);   // a real move event so the game refreshes the hover state
+            SendMouse(MOUSE_MOVE, -1, 0);
+        }
+        public static void LeftClick() { SendMouse(LDOWN); System.Threading.Thread.Sleep(35); SendMouse(LUP); }
+        public static void RightClick() { SendMouse(RDOWN); System.Threading.Thread.Sleep(35); SendMouse(RUP); }
+    }
+}

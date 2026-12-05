@@ -1,0 +1,385 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace NvsHunting
+{
+    // Windows built-in OCR (Windows.Media.Ocr), reached through the WinRT projection of
+    // .NET Framework by reflection, so the exe needs no extra files.
+    static class WinOcr
+    {
+        static bool tried, ok;
+        static object engine;
+        static MethodInfo asTask;
+        static Type tFile, tMode, tStream, tDecoder, tSoftBmp, tEngine, tResult, tLine;
+        public static string Error = "";
+
+        static Type WinRt(string name, string asm)
+        {
+            return Type.GetType(name + ", " + asm + ", ContentType=WindowsRuntime", true);
+        }
+
+        public static bool Available
+        {
+            get
+            {
+                lock (typeof(WinOcr))
+                {
+                    if (tried) return ok;
+                    tried = true;
+                    try
+                    {
+                        var rt = Assembly.Load("System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+                        var ext = rt.GetType("System.WindowsRuntimeSystemExtensions", true);
+                        asTask = ext.GetMethods().First(m => m.Name == "AsTask" && m.GetParameters().Length == 1
+                            && m.GetParameters()[0].ParameterType.Name == "IAsyncOperation`1");
+                        tEngine = WinRt("Windows.Media.Ocr.OcrEngine", "Windows.Foundation");
+                        tResult = WinRt("Windows.Media.Ocr.OcrResult", "Windows.Foundation");
+                        tLine = WinRt("Windows.Media.Ocr.OcrLine", "Windows.Foundation");
+                        tFile = WinRt("Windows.Storage.StorageFile", "Windows.Storage");
+                        tMode = WinRt("Windows.Storage.FileAccessMode", "Windows.Storage");
+                        tStream = WinRt("Windows.Storage.Streams.IRandomAccessStream", "Windows.Storage.Streams");
+                        tDecoder = WinRt("Windows.Graphics.Imaging.BitmapDecoder", "Windows.Graphics");
+                        tSoftBmp = WinRt("Windows.Graphics.Imaging.SoftwareBitmap", "Windows.Graphics");
+                        engine = tEngine.GetMethod("TryCreateFromUserProfileLanguages").Invoke(null, null);
+                        if (engine == null) throw new Exception("nenhum idioma de OCR instalado no Windows");
+                        ok = true;
+                    }
+                    catch (Exception e) { Error = (e.InnerException ?? e).Message; ok = false; }
+                    return ok;
+                }
+            }
+        }
+
+        static object Await(object op, Type result)
+        {
+            var task = (Task)asTask.MakeGenericMethod(result).Invoke(null, new[] { op });
+            if (!task.Wait(5000)) throw new TimeoutException("OCR demorou demais");
+            return task.GetType().GetProperty("Result").GetValue(task, null);
+        }
+
+        public static List<string> Lines(Bitmap bmp)
+        {
+            var lines = new List<string>();
+            if (!Available) return lines;
+            string path = Path.Combine(Path.GetTempPath(), "nvshunting_ocr_" + System.Threading.Thread.CurrentThread.ManagedThreadId + ".png");
+            bmp.Save(path, ImageFormat.Png);
+            object stream = null;
+            try
+            {
+                var file = Await(tFile.GetMethod("GetFileFromPathAsync").Invoke(null, new object[] { path }), tFile);
+                stream = Await(tFile.GetMethod("OpenAsync", new[] { tMode }).Invoke(file, new[] { Enum.ToObject(tMode, 0) }), tStream);
+                var dec = Await(tDecoder.GetMethod("CreateAsync", new[] { tStream }).Invoke(null, new[] { stream }), tDecoder);
+                var sb = Await(tDecoder.GetMethod("GetSoftwareBitmapAsync", Type.EmptyTypes).Invoke(dec, null), tSoftBmp);
+                var res = Await(tEngine.GetMethod("RecognizeAsync").Invoke(engine, new[] { sb }), tResult);
+                var ls = (IEnumerable)tResult.GetProperty("Lines").GetValue(res, null);
+                foreach (var l in ls) lines.Add((string)tLine.GetProperty("Text").GetValue(l, null));
+                var d = sb as IDisposable; if (d != null) d.Dispose();
+            }
+            finally
+            {
+                var d = stream as IDisposable; if (d != null) d.Dispose();
+                try { File.Delete(path); } catch { }
+            }
+            return lines;
+        }
+
+        // Renders the pixels selected by `keep` as dark text on white, upscaled.
+        public static Bitmap Prepare(Frame f, Rectangle r, Func<int, double> ink, int scale)
+        {
+            using (var small = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb))
+            {
+                for (int y = 0; y < r.Height; y++)
+                    for (int x = 0; x < r.Width; x++)
+                    {
+                        double a = Math.Max(0, Math.Min(1, ink(f.Get(r.X + x, r.Y + y))));
+                        int v = (int)Math.Round(255 * (1 - a));
+                        small.SetPixel(x, y, Color.FromArgb(255, v, v, v));
+                    }
+                int pad = 12;
+                var big = new Bitmap(r.Width * scale + 2 * pad, r.Height * scale + 2 * pad, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(big))
+                {
+                    g.Clear(Color.White);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(small, new Rectangle(pad, pad, r.Width * scale, r.Height * scale));
+                }
+                return big;
+            }
+        }
+    }
+
+    public struct MapPos
+    {
+        public double X, Y;
+        public MapPos(double x, double y) { X = x; Y = y; }
+        public double Dist(MapPos o) { return Math.Sqrt((X - o.X) * (X - o.X) + (Y - o.Y) * (Y - o.Y)); }
+        public override string ToString() { return X.ToString("0.0", CultureInfo.InvariantCulture) + ", " + Y.ToString("0.0", CultureInfo.InvariantCulture); }
+    }
+
+    static class GameText
+    {
+        static readonly Regex CoordRx = new Regex(@"(\d{1,3})\s*[\.,]\s*(\d)\D{1,4}?(\d{1,3})\s*[\.,]\s*(\d)");
+
+        public static MapPos? ParseCoords(string s)
+        {
+            s = s.Replace('O', '0').Replace('o', '0').Replace('l', '1').Replace('I', '1');
+            var m = CoordRx.Match(s);
+            if (!m.Success) return null;
+            double x = int.Parse(m.Groups[1].Value) + int.Parse(m.Groups[2].Value) / 10.0;
+            double y = int.Parse(m.Groups[3].Value) + int.Parse(m.Groups[4].Value) / 10.0;
+            if (x > 100 || y > 100) return null;
+            return new MapPos(x, y);
+        }
+
+        // Coordinates text under the minimap (light text).
+        public static MapPos? ReadCoords(Frame f)
+        {
+            if (f == null || !WinOcr.Available) return null;
+            var r = Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1));
+            using (var bmp = WinOcr.Prepare(f, r, c =>
+            {
+                int mn = Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c)));
+                return (mn - 70) / 110.0;
+            }, 4))
+            {
+                foreach (var line in WinOcr.Lines(bmp))
+                {
+                    var p = ParseCoords(line.Replace(" ", ""));
+                    if (p == null) p = ParseCoords(line);
+                    if (p != null) return p;
+                }
+            }
+            return null;
+        }
+
+        static readonly Regex XpRx = new Regex(@"(\d[\d\.]*)\s*(de\s*)?experi", RegexOptions.IgnoreCase);
+
+        public static int ParseXp(string line)
+        {
+            var m = XpRx.Match(line);
+            if (!m.Success) return 0;
+            int v; return int.TryParse(m.Groups[1].Value.Replace(".", ""), out v) ? v : 0;
+        }
+
+        // Experience lines of the combat-log chat (purple/blue text), top to bottom.
+        public static List<string> ReadXpLines(Frame f) { return ReadXpLines(f, -1); }
+
+        // fromRow >= 0: only the chat rows from that offset (relative to the chat top) down to the bottom.
+        public static List<string> ReadXpLines(Frame f, int fromRow)
+        {
+            var res = new List<string>();
+            if (f == null || !WinOcr.Available) return res;
+            var r = ChatRect(f);
+            if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
+            using (var bmp = WinOcr.Prepare(f, r, c =>
+            {
+                int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                if (b < 70) return 0;                       // XP lines are purple-blue (~120,115,205)
+                return (b - Math.Max(rr, g) - 15) / 55.0;
+            }, 3))
+            {
+                foreach (var line in WinOcr.Lines(bmp))
+                    if (line.IndexOf("xperi", StringComparison.OrdinalIgnoreCase) >= 0) res.Add(line);
+            }
+            return res;
+        }
+
+        public static Rectangle ChatRect(Frame f)
+        {
+            return Rectangle.FromLTRB(f.X(Ref.ChatX0, Anchor.Right), f.Y(Ref.ChatY0), f.X(Ref.ChatX1, Anchor.Right), Math.Min(f.H, f.Y(Ref.ChatY1)));
+        }
+
+        // Text pixels of the chat box (any bright colour), one bool[] per row.
+        public static bool[][] ChatInk(Frame f)
+        {
+            if (f == null) return null;
+            var r = ChatRect(f);
+            var m = new bool[r.Height][];
+            for (int y = 0; y < r.Height; y++)
+            {
+                m[y] = new bool[r.Width];
+                for (int x = 0; x < r.Width; x++)
+                {
+                    int c = f.Get(r.X + x, r.Y + y);
+                    m[y][x] = Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))) > 115;
+                }
+            }
+            return m;
+        }
+
+        public static int InkCount(bool[][] m)
+        {
+            int n = 0; if (m == null) return 0;
+            foreach (var row in m) foreach (var v in row) if (v) n++;
+            return n;
+        }
+
+        // How many pixel rows the chat scrolled up between `before` and `now`.
+        //  0  = nothing new;  -1 = cannot tell (different size / baseline empty → treat all as new).
+        // Works even when every line says the same thing ("... morre, você ganha 83 de experiência"),
+        // which is what broke the text comparison.
+        public static int ChatScroll(bool[][] before, bool[][] now, out double cost0)
+        {
+            cost0 = 1;
+            if (before == null || now == null || before.Length != now.Length || before.Length < 30) return -1;
+            if (InkCount(before) < 40) return -1;
+            int h = now.Length;
+            double best = double.MaxValue; var costs = new double[h];
+            for (int s = 0; s < h - 20; s++)
+            {
+                long xor = 0, or = 0;
+                for (int y = 0; y + s < h; y++)
+                {
+                    bool[] a = now[y], b = before[y + s];
+                    for (int x = 0; x < a.Length; x++) { if (a[x] != b[x]) xor++; if (a[x] || b[x]) or++; }
+                }
+                costs[s] = or == 0 ? 1 : (double)xor / or;
+                if (costs[s] < best) best = costs[s];
+            }
+            cost0 = costs[0];
+            if (cost0 <= 0.03) return 0;
+            for (int s = 1; s < h - 20; s++) if (costs[s] <= best + 0.02) return s;
+            return -1;
+        }
+
+        // Yellow loot lines of the combat-log chat ("Você saqueia ...", "Você recebe saque: ...").
+        public static List<string> ReadLootLines(Frame f)
+        {
+            var res = new List<string>();
+            if (f == null || !WinOcr.Available) return res;
+            var r = Rectangle.FromLTRB(f.X(Ref.ChatX0, Anchor.Right), f.Y(Ref.ChatY0), f.X(Ref.ChatX1, Anchor.Right), Math.Min(f.H, f.Y(Ref.ChatY1)));
+            using (var bmp = WinOcr.Prepare(f, r, c =>
+            {
+                int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                if (Math.Min(rr, g) < 110) return 0;              // loot lines are yellow (~225,230,120)
+                return (Math.Min(rr, g) - b - 30) / 60.0;
+            }, 3))
+            {
+                foreach (var line in WinOcr.Lines(bmp))
+                    if (line.IndexOf("saque", StringComparison.OrdinalIgnoreCase) >= 0) res.Add(line);
+            }
+            return res;
+        }
+
+        // Red error message at the top centre of the screen.
+        public static string ReadErrorText(Frame f)
+        {
+            if (f == null || !WinOcr.Available) return "";
+            var r = Rectangle.FromLTRB(f.X(700, Anchor.Center), f.Y(108), f.X(1220, Anchor.Center), f.Y(152));
+            using (var bmp = WinOcr.Prepare(f, r, c =>
+            {
+                int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                return rr < 120 ? 0 : (rr - Math.Max(g, b) - 60) / 60.0;   // texto vermelho
+            }, 3))
+                return string.Join(" ", WinOcr.Lines(bmp)).Trim();
+        }
+
+        // Pixels com cor de saque no chat a partir de uma linha: amarelo das moedas (~190,190,0) e verde de
+        // "Você recebe o saque:" (~50,155,50) — medidos no print de 29/11.
+        public static int LootInk(Frame f, int fromRow)
+        {
+            var r = ChatRect(f);
+            int n = 0;
+            for (int y = Math.Max(0, fromRow); y < r.Height; y++)
+                for (int x = 0; x < r.Width; x++)
+                {
+                    int c = f.Get(r.X + x, r.Y + y), R = Frame.R(c), G = Frame.G(c), B = Frame.B(c);
+                    if ((R > 140 && G > 140 && B < 70) || (G > 130 && R < 115 && B < 115 && G > R + 50)) n++;
+                }
+            return n;
+        }
+
+        // Todas as linhas de texto do chat a partir de uma linha de pixels (qualquer cor clara).
+        public static List<string> ReadChatLines(Frame f, int fromRow)
+        {
+            var res = new List<string>();
+            if (f == null || !WinOcr.Available) return res;
+            var r = ChatRect(f);
+            if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
+            using (var bmp = WinOcr.Prepare(f, r, c => (Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))) - 90) / 90.0, 3))
+                res.AddRange(WinOcr.Lines(bmp));
+            return res;
+        }
+
+        // "Você saqueia 1 de Prata, 33 de Cobre." → cobre total (1 ouro = 100 prata = 10000 cobre).
+        public static long ParseMoney(string line)
+        {
+            if (line.IndexOf("saqueia", StringComparison.OrdinalIgnoreCase) < 0 && line.IndexOf("parte", StringComparison.OrdinalIgnoreCase) < 0) return 0;
+            long total = 0;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(line, @"(\d+)\s*de\s*(ouro|prata|cobre)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                long n = long.Parse(m.Groups[1].Value);
+                string u = m.Groups[2].Value.ToLowerInvariant();
+                total += u == "ouro" ? n * 10000 : u == "prata" ? n * 100 : n;
+            }
+            return total;
+        }
+
+        // "Você recebe o saque: [Linho]x2." → 2 itens; 0 se não for linha de item saqueado.
+        public static int ParseItems(string line)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(line, @"recebe\s*(o\s*)?saque\s*:?(.*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success) return 0;
+            var q = System.Text.RegularExpressions.Regex.Match(m.Groups[2].Value, @"[x×]\s*(\d+)\s*\.?\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            int n; return q.Success && int.TryParse(q.Groups[1].Value, out n) && n > 0 && n < 1000 ? n : 1;
+        }
+
+        public static string ShortLoot(string line)
+        {
+            foreach (var p in new[] { "recebe saque:", "saqueia" })
+            {
+                int i = line.IndexOf(p, StringComparison.OrdinalIgnoreCase);
+                if (i >= 0) return line.Substring(i + p.Length).Trim().TrimEnd('.');
+            }
+            return line;
+        }
+
+        static string Norm(string s)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (char ch in s.ToLowerInvariant()) if (char.IsLetterOrDigit(ch)) sb.Append(ch);
+            return sb.ToString();
+        }
+
+        static bool Same(string a, string b)
+        {
+            a = Norm(a); b = Norm(b);
+            if (a == b) return true;
+            if (ParseXp(a) != ParseXp(b)) return false;
+            int n = Math.Max(a.Length, b.Length); if (n == 0) return true;
+            var d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                    d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            return d[a.Length, b.Length] <= 0.2 * n;
+        }
+
+        // Lines of `cur` that were appended after `prev` (the chat scrolls up).
+        public static List<string> NewLines(List<string> prev, List<string> cur)
+        {
+            int n = prev.Count, m = cur.Count;
+            for (int k = Math.Min(n, m); k > 0; k--)
+            {
+                bool match = true;
+                for (int i = 0; i < k && match; i++) match = Same(prev[n - k + i], cur[i]);
+                if (match) return cur.GetRange(k, m - k);
+            }
+            // no overlap: with history, trust only the newest line; without history, all lines are new
+            if (n > 0 && m > 0) return cur.GetRange(m - 1, 1);
+            return new List<string>(cur);
+        }
+    }
+}

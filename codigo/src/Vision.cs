@@ -1,0 +1,677 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+
+namespace NvsHunting
+{
+    public enum Anchor { Left, Center, Right }
+
+    // Pixel snapshot of the WoW client area. Coordinates inside are client pixels.
+    public sealed class Frame
+    {
+        public readonly int W, H;
+        public readonly int[] Px;          // 0xAARRGGBB
+        public readonly int OX, OY;        // client origin on screen
+        public readonly double S;          // UI scale relative to the 1920x1080 reference
+
+        public Frame(int w, int h, int[] px, int ox, int oy)
+        {
+            W = w; H = h; Px = px; OX = ox; OY = oy; S = h / 1080.0;
+        }
+
+        public static Frame FromBitmap(Bitmap bmp, int ox, int oy)
+        {
+            var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
+            var data = bmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var px = new int[bmp.Width * bmp.Height];
+            for (int y = 0; y < bmp.Height; y++)
+                System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, px, y * bmp.Width, bmp.Width);
+            bmp.UnlockBits(data);
+            return new Frame(bmp.Width, bmp.Height, px, ox, oy);
+        }
+
+        public int X(double refX, Anchor a)
+        {
+            switch (a)
+            {
+                case Anchor.Left: return (int)Math.Round(refX * S);
+                case Anchor.Right: return (int)Math.Round(W - (1920 - refX) * S);
+                default: return (int)Math.Round(W / 2.0 + (refX - 960) * S);
+            }
+        }
+        public int Y(double refY) { return (int)Math.Round(refY * S); }
+        public int L(double refLen) { return Math.Max(1, (int)Math.Round(refLen * S)); }
+
+        public double RefX(int x, Anchor a)
+        {
+            switch (a)
+            {
+                case Anchor.Left: return x / S;
+                case Anchor.Right: return 1920 - (W - x) / S;
+                default: return 960 + (x - W / 2.0) / S;
+            }
+        }
+        public double RefY(int y) { return y / S; }
+
+        public bool In(int x, int y) { return x >= 0 && y >= 0 && x < W && y < H; }
+        public int Get(int x, int y) { return In(x, y) ? Px[y * W + x] : 0; }
+        public static int R(int c) { return (c >> 16) & 255; }
+        public static int G(int c) { return (c >> 8) & 255; }
+        public static int B(int c) { return c & 255; }
+
+        public Bitmap Crop(int x, int y, int w, int h)
+        {
+            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            var row = new int[w];
+            for (int j = 0; j < h; j++)
+            {
+                for (int i = 0; i < w; i++) row[i] = Get(x + i, y + j) | unchecked((int)0xFF000000);
+                System.Runtime.InteropServices.Marshal.Copy(row, 0, data.Scan0 + j * data.Stride, w);
+            }
+            bmp.UnlockBits(data);
+            return bmp;
+        }
+    }
+
+    public sealed class Nameplate
+    {
+        public int X0, X1, Y0, Y1;     // red-filled part bounds, client px
+        public int FullCx;             // centre of the whole bar (filled + empty)
+        public int Cy;
+        public bool IsTarget;
+        public override string ToString() { return string.Format("({0},{1}){2}", FullCx, Cy, IsTarget ? "*" : ""); }
+    }
+
+    // Measured on the user's 1920x1080 recording (frames of 2026-11-25_19-10-39.mp4).
+    public static class Ref
+    {
+        // Unit frames (Edit Mode positions from the recording) – centre anchored.
+        public const int PlayerBannerX0 = 720, PlayerBannerX1 = 830, PlayerBannerY0 = 846, PlayerBannerY1 = 852;
+        public const int PlayerBarLeft = 714, PlayerBarRight = 831, PlayerBarY = 860;
+        // Quadro do alvo: o usuário o moveu em 30/11 (print com "Protetora de Dalaran"): mesmo desenho, deslocado
+        // +279 px na horizontal e -74 px na vertical (barra verde x1187-1304 y703; faixa do nome y678-691).
+        public const int TargetBarLeft = 1187, TargetBarRight = 1304, TargetBarY = 703;
+        public const int TargetBannerX0 = 1191, TargetBannerX1 = 1299, TargetBannerY0 = 683, TargetBannerY1 = 692;
+        // Fileira de debuffs embaixo do quadro do alvo (células de 23 px), mesma posição relativa da 1ª gravação.
+        public const int TargetDebuffX0 = TargetBarLeft - 3, TargetDebuffY0 = TargetBarY + 24, TargetDebuffY1 = TargetBarY + 45;
+        public const int PetBarLeft = 1086, PetBarRight = 1153, PetBarY = 919;
+        // Mana (barra azul embaixo da vida, y868-874) — medida nos prints de 30/11 e 03/12.
+        public const int PlayerManaY = 871;
+        // Barra roxa de EXP: miolo x384-975, faixa clara em y937 (print de 03/12: cheia até x657 ≈ 46%).
+        public const int XpBarLeft = 384, XpBarRight = 975, XpBarY = 937;
+
+        // Action bars: top row and main bar (keys 1..=), icon centres. Defaults from the 1st recording;
+        // Vision.LocateBars replaces them with what is on screen (the user moved/resized the bars on 30/11).
+        public static int TopRowX = 824, TopRowY = 681, MainRowX = 770, MainRowY = 721, SlotPitch = 33, IconSize = 30, TopCount = 7;
+
+        // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
+        public const int BuffX0 = 1100, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
+        public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
+        public const int ChatX0 = 1445, ChatX1 = 1780, ChatY0 = 840, ChatY1 = 1058;
+
+        // World area searched for hostile nameplates (centre anchored).
+        public const int NpX0 = 270, NpX1 = 1650, NpY0 = 60, NpY1 = 655;
+        public const int NpWidth = 124;
+
+        // Minimapa (gira com o personagem no WoW do usuário; a seta fica parada apontando para cima).
+        public const int MapCx = 1803, MapCy = 119, MapR = 78;
+    }
+
+    public static class Vision
+    {
+        static bool IsBarGreen(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return g > 100 && g > b + 50 && g > r + 60;
+        }
+
+        static bool IsBarBlue(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return b > 100 && b > 2 * r + 20 && b > g + 50;
+        }
+
+        // roxo da EXP (80,42,112) e as divisórias mais escuras (44,27,56); azul de descansado também conta
+        static bool IsXpFill(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return b >= 50 && b >= g + 25 && b >= r;
+        }
+
+        public static double PlayerMana(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue); }
+
+        // 0..1 do nível atual, ou -1 sem barra de EXP.
+        public static double XpLevelFill(Frame f)
+        {
+            int y = f.Y(Ref.XpBarY), x0 = f.X(Ref.XpBarLeft, Anchor.Center), x1 = f.X(Ref.XpBarRight, Anchor.Center);
+            // a moldura da barra (bege) logo acima tem que existir, senão não é a barra de EXP
+            int frame = 0;
+            for (int x = x0; x < x1; x += 8)
+            {
+                for (int dy = 4; dy <= 6; dy++)
+                {
+                    int c = f.Get(x, f.Y(Ref.XpBarY) - dy);
+                    if (Frame.R(c) > 45 && Frame.R(c) >= Frame.B(c) + 8 && Frame.G(c) >= Frame.B(c) + 3) { frame++; break; }
+                }
+            }
+            if (frame < (x1 - x0) / 8 * 0.6) return -1;
+            double v = BarFill(f, Ref.XpBarLeft, Ref.XpBarRight, Ref.XpBarY, IsXpFill);
+            return v < 0 ? 0 : v;
+        }
+
+        // Fraction (0..1) of a left-to-right health bar, or -1 when the bar is absent.
+        public static double BarFill(Frame f, int refLeft, int refRight, int refY) { return BarFill(f, refLeft, refRight, refY, IsBarGreen); }
+
+        public static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen)
+        {
+            int y = f.Y(refY), x0 = f.X(refLeft, Anchor.Center), x1 = f.X(refRight, Anchor.Center);
+            int greenLeft = 0;
+            for (int x = x0 - 2; x <= x0 + 3; x++) if (IsBarGreen(f.Get(x, y)) || IsBarGreen(f.Get(x, y - 1))) greenLeft++;
+            if (greenLeft == 0) return -1;
+            int last = x0;
+            int gap = 0;
+            for (int x = x0; x <= x1 + 3; x++)
+            {
+                if (IsBarGreen(f.Get(x, y)) || IsBarGreen(f.Get(x, y - 1)) || IsBarGreen(f.Get(x, y + 1))) { last = x; gap = 0; }
+                else if (++gap > f.L(4)) break;
+            }
+            return Math.Max(0.0, Math.Min(1.0, (last - x0 + 1) / (double)(x1 - x0 + 1)));
+        }
+
+        // Quantos ícones de debuff há na fileira embaixo do quadro do alvo (células de ~23 px).
+        public static int TargetDebuffCount(Frame f)
+        {
+            int n = 0;
+            for (int k = 0; k < 6; k++)
+            {
+                int x0 = f.X(Ref.TargetDebuffX0 + 23 * k, Anchor.Center), x1 = f.X(Ref.TargetDebuffX0 + 22 + 23 * k, Anchor.Center), y0 = f.Y(Ref.TargetDebuffY0), y1 = f.Y(Ref.TargetDebuffY1);
+                double sum = 0, sum2 = 0; int m = 0;
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++)
+                    {
+                        int c = f.Get(x, y);
+                        double g = (Frame.R(c) + Frame.G(c) + Frame.B(c)) / 3.0;
+                        sum += g; sum2 += g * g; m++;
+                    }
+                double mean = sum / m, sd = Math.Sqrt(Math.Max(0, sum2 / m - mean * mean));
+                if (sd > 30 && mean > 40) n++; else break;
+            }
+            return n;
+        }
+
+        // First debuff icon slot under the target frame (empty = plain world behind it).
+        public static bool TargetHasDebuff(Frame f)
+        {
+            int x0 = f.X(Ref.TargetDebuffX0, Anchor.Center), x1 = f.X(Ref.TargetDebuffX0 + 22, Anchor.Center), y0 = f.Y(Ref.TargetDebuffY0), y1 = f.Y(Ref.TargetDebuffY1);
+            double sum = 0, sum2 = 0; int n = 0;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                {
+                    int c = f.Get(x, y);
+                    double g = (Frame.R(c) + Frame.G(c) + Frame.B(c)) / 3.0;
+                    sum += g; sum2 += g * g; n++;
+                }
+            if (n == 0) return false;
+            double mean = sum / n, sd = Math.Sqrt(Math.Max(0, sum2 / n - mean * mean));
+            return sd > 30 && mean > 40;
+        }
+
+        // Red WoW error message at the top centre ("O alvo precisa estar na sua frente", "Fora de alcance"...).
+        public static bool ErrorText(Frame f)
+        {
+            int x0 = f.X(760, Anchor.Center), x1 = f.X(1160, Anchor.Center), y0 = f.Y(112), y1 = f.Y(150);
+            int red = 0, rowsWithRed = 0;
+            for (int y = y0; y < y1; y++)
+            {
+                int rowRed = 0;
+                for (int x = x0; x < x1; x++)
+                {
+                    int c = f.Get(x, y);
+                    if (Frame.R(c) > 150 && Frame.G(c) < 75 && Frame.B(c) < 80) rowRed++;
+                }
+                red += rowRed; if (rowRed > 0) rowsWithRed++;
+            }
+            if (red < f.L(110)) return false;
+            // a nameplate bar is a solid block; text is spread in short strokes over the whole line
+            foreach (var np in FindNameplates(f))
+                if (np.Cy >= y0 - 6 && np.Cy <= y1 + 6 && np.X1 >= x0 && np.X0 <= x1) return false;
+            return rowsWithRed >= f.L(8);
+        }
+
+        // Ângulo (graus, 0..180) que o minimapa girou entre dois quadros, comparando o anel
+        // entre r=22 e r=68 (fora da seta do centro e da borda). score = correlação do melhor ângulo.
+        public static double MinimapRotation(Frame a, Frame b, out double score)
+        {
+            int cx = a.X(Ref.MapCx, Anchor.Right), cy = a.Y(Ref.MapCy);
+            double r0 = 22 * a.S, r1 = 68 * a.S;
+            var pts = new List<double[]>();                       // (r, ang, gray from a)
+            for (double r = r0; r <= r1; r += 2 * a.S)
+            {
+                int n = (int)(2 * Math.PI * r / (2 * a.S));
+                for (int k = 0; k < n; k++)
+                {
+                    double t = 2 * Math.PI * k / n;
+                    int c = a.Get(cx + (int)Math.Round(r * Math.Cos(t)), cy + (int)Math.Round(r * Math.Sin(t)));
+                    pts.Add(new[] { r, t, (Frame.R(c) + Frame.G(c) + Frame.B(c)) / 3.0 });
+                }
+            }
+            var va = new double[pts.Count];
+            for (int i = 0; i < va.Length; i++) va[i] = pts[i][2];
+            Normalise(va);
+            int bx = b.X(Ref.MapCx, Anchor.Right), by = b.Y(Ref.MapCy);
+            double best = -2, bestDeg = 0;
+            for (double deg = -180; deg < 180; deg += 1)
+            {
+                double d = deg * Math.PI / 180;
+                var vb = new double[pts.Count];
+                for (int i = 0; i < vb.Length; i++)
+                {
+                    double r = pts[i][0], t = pts[i][1] + d;
+                    int c = b.Get(bx + (int)Math.Round(r * Math.Cos(t)), by + (int)Math.Round(r * Math.Sin(t)));
+                    vb[i] = (Frame.R(c) + Frame.G(c) + Frame.B(c)) / 3.0;
+                }
+                Normalise(vb);
+                double sc = 0; for (int i = 0; i < va.Length; i++) sc += va[i] * vb[i];
+                if (sc > best) { best = sc; bestDeg = deg; }
+            }
+            score = best;
+            return Math.Abs(bestDeg);
+        }
+
+        public static double PlayerHp(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY); }
+        public static double TargetHp(Frame f) { return BarFill(f, Ref.TargetBarLeft, Ref.TargetBarRight, Ref.TargetBarY); }
+        public static double PetHp(Frame f) { return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY); }
+
+        static double RedFraction(Frame f, int rx0, int rx1, int ry0, int ry1, int minR, double ratio)
+        {
+            int x0 = f.X(rx0, Anchor.Center), x1 = f.X(rx1, Anchor.Center), y0 = f.Y(ry0), y1 = f.Y(ry1);
+            int n = 0, hit = 0;
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x += 2)
+                {
+                    int c = f.Get(x, y); n++;
+                    int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    if (r >= minR && r > ratio * g && r > ratio * b) hit++;
+                }
+            return n == 0 ? 0 : hit / (double)n;
+        }
+
+        // The player name banner flashes red while in combat.
+        public static bool CombatFlash(Frame f)
+        {
+            return RedFraction(f, Ref.PlayerBannerX0, Ref.PlayerBannerX1, Ref.PlayerBannerY0, Ref.PlayerBannerY1, 100, 2.5) > 0.5;
+        }
+
+        // Hostile target frame banner (dark red) – present even when the bar is empty.
+        public static bool TargetFramePresent(Frame f)
+        {
+            return RedFraction(f, Ref.TargetBannerX0, Ref.TargetBannerX1, Ref.TargetBannerY0, Ref.TargetBannerY1, 45, 2.5) > 0.35;
+        }
+
+        static bool IsPlateRed(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return r >= 45 && r >= 2.2 * Math.Max(g, b) + 12;   // ratio based: survives HDR / colour filters
+        }
+        static bool IsYellow(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return r > 170 && g > 150 && r - b > 55;
+        }
+
+        // Hostile (red) nameplate health bars in the world view, nearest (lowest on screen) first.
+        public static List<Nameplate> FindNameplates(Frame f)
+        {
+            int x0 = f.X(Ref.NpX0, Anchor.Center), x1 = f.X(Ref.NpX1, Anchor.Center);
+            int y0 = f.Y(Ref.NpY0), y1 = f.Y(Ref.NpY1);
+            x0 = Math.Max(0, x0); x1 = Math.Min(f.W - 1, x1);
+            int minRun = f.L(5);
+            var runs = new List<int[]>(); // y, xs, xe
+            for (int y = y0; y <= y1; y++)
+            {
+                int start = -1, lastRed = -1, maxGap = f.L(3);
+                for (int x = x0; x <= x1 + maxGap + 1; x++)
+                {
+                    bool red = x <= x1 && IsPlateRed(f.Px[y * f.W + x]);
+                    if (red) { if (start < 0) start = x; lastRed = x; }
+                    else if (start >= 0 && x - lastRed > maxGap)
+                    {
+                        if (lastRed - start + 1 >= minRun) runs.Add(new[] { y, start, lastRed });
+                        start = -1;
+                    }
+                }
+            }
+            // Group runs into blobs (consecutive rows, overlapping x).
+            var blobs = new List<List<int[]>>();
+            foreach (var r in runs)
+            {
+                List<int[]> found = null;
+                foreach (var b in blobs)
+                {
+                    var last = b[b.Count - 1];
+                    if (r[0] - last[0] <= 2 && r[0] != last[0] && r[1] <= last[2] && r[2] >= last[1]) { found = b; break; }
+                }
+                if (found != null) found.Add(r); else blobs.Add(new List<int[]> { r });
+            }
+            var res = new List<Nameplate>();
+            int full = f.L(Ref.NpWidth);
+            foreach (var blob in blobs)
+            {
+                var b = blob; int widest = 0;
+                foreach (var r in b) widest = Math.Max(widest, r[2] - r[1] + 1);
+                var core = b.FindAll(r => r[2] - r[1] + 1 >= 0.6 * widest);
+                int h = core[core.Count - 1][0] - core[0][0] + 1;
+                if (h < f.L(5) || h > f.L(14)) continue;
+                var lefts = core.ConvertAll(r => r[1]); lefts.Sort();
+                int medLeft = lefts[lefts.Count / 2];
+                int straight = lefts.FindAll(l => Math.Abs(l - medLeft) <= f.L(3)).Count;
+                if (straight < 0.7 * lefts.Count) continue;            // bar has a straight left edge
+                int minX = medLeft, maxX = 0;
+                foreach (var r in core) maxX = Math.Max(maxX, r[2]);
+                if (maxX - minX + 1 > full + f.L(8)) continue;          // wider than a nameplate
+                b = core;
+                int midY = (b[0][0] + b[b.Count - 1][0]) / 2;
+                if ((maxX - minX + 1) < 2.5 * h)
+                {
+                    // damaged bar: the rest of the bar must be the dark "missing health" part
+                    int dark = 0, n = 0;
+                    for (int x = maxX + 2; x < minX + full - f.L(4); x++)
+                    {
+                        int c = f.Get(x, midY); n++;
+                        if (Frame.R(c) < 45 && Frame.G(c) < 40 && Frame.B(c) < 40) dark++;
+                    }
+                    if (n < f.L(10) || dark < 0.8 * n) continue;
+                }
+                // a bar keeps the same width on every row (a selection ring / round icon does not)
+                // (one odd row is tolerated: on 30/11 the top row of a dimmed plate started 11 px later)
+                var widths = b.ConvertAll(r => r[2] - r[1] + 1); widths.Sort();
+                int wMed = widths[widths.Count / 2];
+                if (widths.FindAll(w => Math.Abs(w - wMed) <= f.L(6)).Count < 0.75 * widths.Count) continue;
+                // the mob name is drawn in light text right above the bar
+                int bright = 0;
+                for (int y = b[0][0] - f.L(20); y < b[0][0] - f.L(3); y++)
+                    for (int x = minX; x < minX + full; x++)
+                    {
+                        int c = f.Get(x, y);
+                        if (Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c))) > 130) bright++;
+                    }
+                if (bright < f.L(12)) continue;
+                var np = new Nameplate { X0 = minX, X1 = maxX, Y0 = b[0][0], Y1 = b[b.Count - 1][0] };
+                np.FullCx = minX + full / 2;
+                np.Cy = (np.Y0 + np.Y1) / 2;
+                foreach (int dy in new[] { -4, -3, -2, 2, 3, 4 })
+                {
+                    int yy = dy < 0 ? np.Y0 + f.L(-dy) * -1 : np.Y1 + f.L(dy);
+                    int yel = 0, tot = 0;
+                    for (int x = minX + 2; x < minX + full - 2; x += 2) { tot++; if (IsYellow(f.Get(x, yy))) yel++; }
+                    if (tot > 0 && yel > 0.6 * tot) np.IsTarget = true;
+                }
+                res.Add(np);
+            }
+            res.Sort((a, c) => c.Cy.CompareTo(a.Cy));
+            return res;
+        }
+
+        // ---------- icon matching ----------
+
+        public sealed class Tpl
+        {
+            public int W, H; public double[] V; // mean-removed RGB, normalised
+            public static Tpl From(Bitmap bmp, int w, int h, int trim)
+            {
+                using (var scaled = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+                {
+                    using (var g = Graphics.FromImage(scaled))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                        g.DrawImage(bmp, new Rectangle(0, 0, w, h), trim, trim, bmp.Width - 2 * trim, bmp.Height - 2 * trim, GraphicsUnit.Pixel);
+                    }
+                    var fr = Frame.FromBitmap(scaled, 0, 0);
+                    var v = new double[w * h * 3];
+                    for (int i = 0; i < w * h; i++) { int c = fr.Px[i]; v[3 * i] = Frame.R(c); v[3 * i + 1] = Frame.G(c); v[3 * i + 2] = Frame.B(c); }
+                    Normalise(v);
+                    return new Tpl { W = w, H = h, V = v };
+                }
+            }
+        }
+
+        static void Normalise(double[] v)
+        {
+            double m = 0; foreach (var x in v) m += x; m /= v.Length;
+            double s = 0; for (int i = 0; i < v.Length; i++) { v[i] -= m; s += v[i] * v[i]; }
+            s = Math.Sqrt(s); if (s < 1e-6) s = 1e-6;
+            for (int i = 0; i < v.Length; i++) v[i] /= s;
+        }
+
+        public static double Ncc(Frame f, Tpl t, int x, int y)
+        {
+            var w = new double[t.W * t.H * 3];
+            for (int j = 0; j < t.H; j++)
+                for (int i = 0; i < t.W; i++)
+                {
+                    int c = f.Get(x + i, y + j), k = 3 * (j * t.W + i);
+                    w[k] = Frame.R(c); w[k + 1] = Frame.G(c); w[k + 2] = Frame.B(c);
+                }
+            Normalise(w);
+            double d = 0; for (int i = 0; i < w.Length; i++) d += w[i] * t.V[i];
+            return d;
+        }
+
+        // Best match of a template inside a client rectangle (step px), returns score and centre.
+        public static double Search(Frame f, Tpl t, int x0, int y0, int x1, int y1, int step, out Point centre)
+        {
+            double best = -2; centre = Point.Empty;
+            for (int y = Math.Max(0, y0); y + t.H <= Math.Min(f.H, y1); y += step)
+                for (int x = Math.Max(0, x0); x + t.W <= Math.Min(f.W, x1); x += step)
+                {
+                    double s = Ncc(f, t, x, y);
+                    if (s > best) { best = s; centre = new Point(x + t.W / 2, y + t.H / 2); }
+                }
+            // refine around the best position
+            if (step > 1 && best > -2)
+            {
+                int bx = centre.X - t.W / 2, by = centre.Y - t.H / 2;
+                for (int y = by - step; y <= by + step; y++)
+                    for (int x = bx - step; x <= bx + step; x++)
+                    {
+                        if (x < 0 || y < 0 || x + t.W > f.W || y + t.H > f.H) continue;
+                        double s = Ncc(f, t, x, y);
+                        if (s > best) { best = s; centre = new Point(x + t.W / 2, y + t.H / 2); }
+                    }
+            }
+            return best;
+        }
+
+        // Buff icon (template made from a buff-sized icon) present in the buff row.
+        public static double BuffScore(Frame f, Bitmap buffIcon, int refBuffSize)
+        {
+            double best = -2;
+            foreach (double k in new[] { 0.92, 1.0, 1.08 })
+            {
+                int sz = Math.Max(8, (int)Math.Round(refBuffSize * f.S * k)) - 2 * f.L(3);
+                if (sz < 8) continue;
+                var t = Tpl.From(buffIcon, sz, sz, Math.Max(1, buffIcon.Width / 8));
+                Point p;
+                double s = Search(f, t, f.X(Ref.BuffX0, Anchor.Right), f.Y(Ref.BuffY0), f.X(Ref.BuffX1, Anchor.Right), f.Y(Ref.BuffY1), 2, out p);
+                best = Math.Max(best, s);
+            }
+            return best;
+        }
+
+        // ---- Action bars located on screen ----
+        // Each button has a thin tan frame (~ (100,85,65)); a bar is a row of 12 equally spaced frame tops
+        // with the matching bottom edges below (measured on the print of 30/11: tops y734/778, bottoms y771/815,
+        // pitch 42, first button x663-700).
+        static bool Tan(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return r >= 75 && r <= 140 && g - r <= -6 && g - r >= -32 && b - g <= -6 && b - g >= -32;
+        }
+
+        struct BarLine { public int Y, First, Last, Count; public double Pitch, Mid; }
+
+        static BarLine? BarLineAt(Frame f, int y)
+        {
+            // runs of tan pixels (gaps up to 2 px merged)
+            var starts = new List<int>(); var ends = new List<int>();
+            int runStart = -1, lastTan = -10;
+            for (int x = 0; x <= f.W; x++)
+            {
+                bool t = x < f.W && Tan(f.Px[y * f.W + x]);
+                if (t)
+                {
+                    if (runStart < 0 || x - lastTan > 3) { if (runStart >= 0) { starts.Add(runStart); ends.Add(lastTan); } runStart = x; }
+                    lastTan = x;
+                }
+            }
+            if (runStart >= 0) { starts.Add(runStart); ends.Add(lastTan); }
+            int minLen = f.L(14), maxLen = f.L(70);
+            var sx = new List<int>(); var ex = new List<int>();
+            for (int i = 0; i < starts.Count; i++)
+            {
+                int len = ends[i] - starts[i] + 1;
+                if (len >= minLen && len <= maxLen) { sx.Add(starts[i]); ex.Add(ends[i]); }
+            }
+            // longest chain of equally spaced segments
+            BarLine? best = null;
+            for (int i = 0; i + 1 < sx.Count; i++)
+            {
+                double p = sx[i + 1] - sx[i];
+                int len0 = ex[i] - sx[i];
+                if (p < len0 + 3 || p > 2.2 * len0) continue;
+                int n = 1, j = i;
+                while (j + 1 < sx.Count && Math.Abs(sx[j + 1] - sx[j] - p) <= 2 && Math.Abs((ex[j + 1] - sx[j + 1]) - len0) <= 4)
+                { j++; n++; }
+                if (n >= 12 && (best == null || n > best.Value.Count))
+                {
+                    double pitch = (sx[j] - sx[i]) / (double)(n - 1);
+                    double m0 = 0; for (int k = i; k <= j; k++) m0 += (sx[k] + ex[k]) / 2.0 - (k - i) * pitch;
+                    best = new BarLine { Y = y, First = sx[i], Last = ex[j], Count = n, Pitch = pitch, Mid = m0 / n };
+                }
+            }
+            return best;
+        }
+
+        public struct Bar { public double Cx, Cy, Pitch, Size; public int Count; }
+
+        // Finds the 12-button action bars. Returns them bottom first.
+        public static List<Bar> FindBars(Frame f)
+        {
+            var lines = new List<BarLine>();
+            for (int y = (int)(f.H * 0.35); y < f.H; y++)
+            {
+                var l = BarLineAt(f, y);
+                if (l.HasValue) lines.Add(l.Value);
+            }
+            var bars = new List<Bar>();
+            var used = new bool[lines.Count];
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (used[i]) continue;
+                var a = lines[i];
+                for (int j = i + 1; j < lines.Count; j++)
+                {
+                    var b = lines[j];
+                    int dy = b.Y - a.Y;
+                    if (dy < a.Pitch * 0.7) continue;
+                    if (dy > a.Pitch * 1.05) break;
+                    if (Math.Abs(b.Mid - a.Mid) > 3 || Math.Abs(b.Pitch - a.Pitch) > 1.5) continue;
+                    used[i] = used[j] = true;
+                    bars.Add(new Bar { Cx = a.Mid, Cy = (a.Y + b.Y) / 2.0, Pitch = a.Pitch, Size = dy - 2, Count = Math.Min(a.Count, b.Count) });
+                    break;
+                }
+            }
+            bars.Sort((p, q) => q.Cy.CompareTo(p.Cy));
+            return bars;
+        }
+
+        // Updates Ref.* bar positions from the screen. Returns a log line, or null when no bar was found.
+        public static string LocateBars(Frame f)
+        {
+            var bars = FindBars(f);
+            if (bars.Count == 0)
+            {   // padrão da 1ª gravação (barra principal com moldura contínua)
+                Ref.TopRowX = 824; Ref.TopRowY = 681; Ref.MainRowX = 770; Ref.MainRowY = 721; Ref.SlotPitch = 33; Ref.IconSize = 30; Ref.TopCount = 7;
+                return null;
+            }
+            var main = bars[0];
+            Ref.MainRowX = (int)Math.Round(f.RefX((int)Math.Round(main.Cx), Anchor.Center));
+            Ref.MainRowY = (int)Math.Round(f.RefY((int)Math.Round(main.Cy)));
+            Ref.SlotPitch = (int)Math.Round(main.Pitch / f.S);
+            Ref.IconSize = (int)Math.Round(main.Size / f.S);
+            if (bars.Count > 1)
+            {
+                var top = bars[1];
+                Ref.TopRowX = (int)Math.Round(f.RefX((int)Math.Round(top.Cx), Anchor.Center));
+                Ref.TopRowY = (int)Math.Round(f.RefY((int)Math.Round(top.Cy)));
+                Ref.TopCount = 12;
+            }
+            else Ref.TopCount = 0;
+            return string.Format("Barras de ação achadas: {0} barra(s), principal em {1},{2}, ícones de {3} px.",
+                bars.Count, Ref.MainRowX, Ref.MainRowY, Ref.IconSize);
+        }
+
+        public static Point SlotCenter(Frame f, bool topRow, int index)
+        {
+            int rx = (topRow ? Ref.TopRowX : Ref.MainRowX) + index * Ref.SlotPitch;
+            int ry = topRow ? Ref.TopRowY : Ref.MainRowY;
+            return new Point(f.X(rx, Anchor.Center), f.Y(ry));
+        }
+
+        // Finds the action-bar icon that looks like the given icon. Returns ref coordinates,
+        // the best score and the best score of any other slot (to judge ambiguity).
+        public static double FindOnBars(Frame f, Bitmap icon, out PointF refPos, out double second)
+        {
+            double best = -2; second = -2; refPos = PointF.Empty;
+            int inner = f.L(Ref.IconSize - 8);
+            var t = Tpl.From(icon, inner, inner, Math.Max(1, icon.Width / 8));
+            for (int row = 0; row < 2; row++)
+                for (int i = 0; i < (row == 0 ? Ref.TopCount : 12); i++)
+                {
+                    var c = SlotCenter(f, row == 0, i);
+                    double slotBest = -2; PointF slotPos = PointF.Empty;
+                    for (int dy = -3; dy <= 3; dy++)
+                        for (int dx = -3; dx <= 3; dx++)
+                        {
+                            double s = Ncc(f, t, c.X + dx - inner / 2, c.Y + dy - inner / 2);
+                            if (s > slotBest) { slotBest = s; slotPos = new PointF((float)f.RefX(c.X + dx, Anchor.Center), (float)f.RefY(c.Y + dy)); }
+                        }
+                    if (slotBest > best) { second = best; best = slotBest; refPos = slotPos; }
+                    else if (slotBest > second) second = slotBest;
+                }
+            return best;
+        }
+
+        // Brilho médio e vermelho/verde do ícone de um botão (para ver se a habilidade em loop está ligada:
+        // ligada, o ícone pisca vermelho e a animação de recarga gira — medido no 1º vídeo: parado 122 / 0,83,
+        // ligado 57–133 / 0,88–1,75).
+        public static void IconLook(Frame f, int refX, int refY, out double bright, out double redGreen)
+        {
+            int cx = f.X(refX, Anchor.Center), cy = f.Y(refY), r = f.L(11);
+            double sr = 0, sg = 0, sb = 0; int n = 0;
+            for (int y = cy - r; y < cy + r; y++)
+                for (int x = cx - r; x < cx + r; x++)
+                {
+                    int c = f.Get(x, y); sr += Frame.R(c); sg += Frame.G(c); sb += Frame.B(c); n++;
+                }
+            bright = (sr + sg + sb) / (3.0 * n);
+            redGreen = sr / (sg + 1);
+        }
+
+        // (G+B)/2R of an action-button icon. Out-of-range tint (red) makes this collapse.
+        public static double IconColorRatio(Frame f, int refX, int refY)
+        {
+            int cx = f.X(refX, Anchor.Center), cy = f.Y(refY), r = f.L(9);
+            double sr = 0, sg = 0, sb = 0;
+            for (int y = cy - r; y <= cy + r; y++)
+                for (int x = cx - r; x <= cx + r; x++)
+                {
+                    int c = f.Get(x, y); sr += Frame.R(c); sg += Frame.G(c); sb += Frame.B(c);
+                }
+            return (sg + sb) / (2 * sr + 1);
+        }
+    }
+}

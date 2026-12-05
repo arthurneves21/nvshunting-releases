@@ -1,6 +1,6 @@
-# Nvs Hunting — versões
+# Nvs Hunting
 
-Este repositório guarda só a versão atual do **Nvs Hunting** para a atualização automática.
-O app lê `version.txt` e, se for maior que a dele, baixa `NvsHunting.exe` e se reabre sozinho.
+App para o WoW Forever que lê a tela e caça (Windows, um único `.exe`).
 
-Versão atual: veja `version.txt`.
+- `NvsHunting.exe` e `version.txt` (raiz): versão publicada — o app se atualiza sozinho por aqui.
+- `codigo/`: código-fonte oficial. Para trabalhar no projeto (inclusive no Claude Code), leia `codigo/CLAUDE.md` e `codigo/HANDOFF.md`.

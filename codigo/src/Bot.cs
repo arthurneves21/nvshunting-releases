@@ -1,0 +1,1985 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+
+namespace NvsHunting
+{
+    public enum LogKind { Info, Action, Good, Warn, Error }
+    public enum RunState { Stopped, Running, Paused }
+
+    public sealed class Sensors
+    {
+        public int Buff = -1;          // 1 on, 0 off, -1 unknown
+        public double PetHp = -2;      // -1 no pet frame, -2 unknown
+        public bool Combat;
+        public double TargetHp = -1;
+        public double Mana = -1;
+        public string Pos = "—", Home = "—";
+        public bool WowFocused;
+    }
+
+    sealed class StopSignal : Exception { }
+
+    public sealed class Bot
+    {
+        readonly Config cfg;
+        public Bot(Config c) { cfg = c; }
+
+        volatile RunState state = RunState.Stopped;
+        public RunState State { get { return state; } }
+        public event Action<string, LogKind> OnLog;
+        public event Action<string> OnAlert;          // morte / parou por erro → WhatsApp e Discord
+        public DateTime LastProgress = DateTime.Now;  // última vez que matou, ganhou EXP ou pegou loot
+        void RaiseAlert(string m) { var h = OnAlert; if (h != null) h(m); }
+
+        public int Kills;
+        public long Xp;
+        public long Copper;            // ouro saqueado nesta caçada, em cobre
+        public int Items, Deaths;      // itens saqueados; mortes
+        public int LootMissed;         // kills em que nem a conferência achou loot entrando no chat
+        bool lootConfirmed;
+        public bool BagFull;           // o WoW disse que a bolsa está cheia → para de lotear
+        DateTime huntStart; DateTime nextHistorySave;
+        public volatile string Step = "Parado";
+        public volatile Sensors Snap = new Sensors();
+        public Rectangle Avoid;    // this app's window on screen (never click or read under it)
+        readonly Stopwatch clock = new Stopwatch();
+        public TimeSpan Elapsed { get { return clock.Elapsed; } }
+
+        Thread worker;
+        IntPtr wowHwnd;
+        Bitmap buffIcon;              // what the buff looks like
+        double rangeBase = double.NaN; // icon colour ratio of the opener with no out-of-range tint
+        DateTime lastCombatFlash = DateTime.MinValue, petMissingSince = DateTime.MaxValue, deadSince = DateTime.MaxValue;
+        DateTime nextBuffCheck = DateTime.MinValue, buffRetryAfter = DateTime.MinValue, petRetryAfter = DateTime.MinValue;
+        bool buffOn = true;
+        MapPos? home;
+        bool[][] chatBase;          // chat antes da luta (para achar só a linha de EXP nova)
+        readonly Dictionary<string, DateTime> warnedOnce = new Dictionary<string, DateTime>();
+        readonly List<KeyValuePair<Point, DateTime>> badSpots = new List<KeyValuePair<Point, DateTime>>();
+        volatile bool reloadBuffIcon;
+
+        // ---------------- control (UI thread) ----------------
+
+        public void Start()
+        {
+            if (state == RunState.Running) return;
+            if (state == RunState.Paused) { Resume(); return; }
+            Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
+            Kills = 0; Xp = 0; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN;
+            home = null;
+            clock.Reset(); clock.Start();
+            state = RunState.Running;
+            worker = new Thread(Run) { IsBackground = true, Name = "NvsHuntingBot" };
+            worker.Start();
+        }
+        public void Pause()
+        {
+            if (state != RunState.Running) return;
+            state = RunState.Paused; clock.Stop(); Input.ReleaseAll();
+            Log("Pausado — nenhuma tecla é enviada até continuar", LogKind.Warn);
+        }
+        public void Resume()
+        {
+            if (state != RunState.Paused) return;
+            LastProgress = DateTime.Now;      // pausa não conta como "sem novidade"
+            state = RunState.Running; clock.Start();
+            Log("Continuando", LogKind.Info);
+        }
+        public Hunt CurrentHunt()
+        {
+            if (huntStart == default(DateTime)) return null;
+            return new Hunt { Start = huntStart, Secs = (int)clock.Elapsed.TotalSeconds, Kills = Kills, Xp = Xp, Copper = Copper, Items = Items, Deaths = Deaths, Levels = levelUps };
+        }
+
+        public void Stop()
+        {
+            if (state == RunState.Stopped) return;
+            state = RunState.Stopped; clock.Stop(); Input.ReleaseAll();
+        }
+
+        readonly List<KeyValuePair<string, LogKind>> recent = new List<KeyValuePair<string, LogKind>>();
+
+        // Últimas 40 linhas do Ao vivo (para a página do celular).
+        public KeyValuePair<string, LogKind>[] RecentLog() { lock (recent) return recent.ToArray(); }
+
+        void Log(string msg, LogKind k = LogKind.Info)
+        {
+            var h = OnLog; if (h != null) h(msg, k);
+            lock (recent)
+            {
+                recent.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + msg, k));
+                if (recent.Count > 40) recent.RemoveAt(0);
+            }
+            try
+            {
+                if (sessionDir != null)
+                    System.IO.File.AppendAllText(System.IO.Path.Combine(sessionDir, "ao_vivo.txt"),
+                        DateTime.Now.ToString("HH:mm:ss.f") + "  [" + Step + "]  " + msg + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        // ---------------- session recording (Área de Trabalho\NvsHunting_sessoes\<data>) ----------------
+        string sessionDir;
+        DateTime lastPeriodicShot = DateTime.MinValue;
+        int shots;
+        public string SessionDir { get { return sessionDir; } }
+
+        void StartSessionFolder()
+        {
+            try
+            {
+                string root = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "NvsHunting_sessoes");
+                sessionDir = System.IO.Path.Combine(root, DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+                System.IO.Directory.CreateDirectory(sessionDir);
+                shots = 0;
+            }
+            catch { sessionDir = null; }
+        }
+
+        // Saves what the bot sees at an important moment (max 120 per session).
+        void Shot(string tag)
+        {
+            if (sessionDir == null || shots >= 120) return;
+            try
+            {
+                var f = Wow.Capture(wowHwnd);
+                if (f == null) return;
+                shots++;
+                string name = string.Format("{0:000}_{1}_{2}.jpg", shots, DateTime.Now.ToString("HHmmss"), tag);
+                using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(sessionDir, name), System.Drawing.Imaging.ImageFormat.Jpeg);
+                System.IO.File.AppendAllText(System.IO.Path.Combine(sessionDir, "ao_vivo.txt"), "            (print " + name + ")" + Environment.NewLine);
+            }
+            catch { }
+        }
+        void WarnOnce(string key, string msg, int everySec = 120)
+        {
+            DateTime t;
+            if (warnedOnce.TryGetValue(key, out t) && (DateTime.Now - t).TotalSeconds < everySec) return;
+            warnedOnce[key] = DateTime.Now; Log(msg, LogKind.Warn);
+        }
+
+        // ---------------- waiting / safety ----------------
+
+        // Sleeps while honouring Stop, Pause and "WoW must be in the foreground".
+        void Wait(int ms)
+        {
+            var end = DateTime.Now.AddMilliseconds(ms);
+            do
+            {
+                Gate();
+                int left = (int)(end - DateTime.Now).TotalMilliseconds;
+                if (left > 0) Thread.Sleep(Math.Min(20, left));
+            } while (DateTime.Now < end);
+        }
+
+        void Gate()
+        {
+            if (state == RunState.Stopped) throw new StopSignal();
+            ushort[] heldBefore = null;
+            if (state == RunState.Paused)
+            {
+                heldBefore = Input.Held();
+                Input.ReleaseAll();
+                string before = Step; Step = "Pausado";
+                while (state == RunState.Paused) Thread.Sleep(50);
+                if (state == RunState.Stopped) throw new StopSignal();
+                Step = before;
+            }
+            var h = Wow.ForegroundWow();
+            if (h == IntPtr.Zero)
+            {
+                if (heldBefore == null) heldBefore = Input.Held();
+                Input.ReleaseAll();
+                string before = Step; Step = "Aguardando o WoW em primeiro plano";
+                var s = Snap; s.WowFocused = false;
+                var since = DateTime.Now; bool told = false;
+                while ((h = Wow.ForegroundWow()) == IntPtr.Zero)
+                {
+                    if (state == RunState.Stopped) throw new StopSignal();
+                    if (!told && (DateTime.Now - since).TotalSeconds > 6)
+                    {
+                        told = true;
+                        Log("Esperando o WoW. Janela ativa agora: \"" + Wow.ForegroundProcessName() + "\" — clique dentro do WoW.", LogKind.Warn);
+                    }
+                    Thread.Sleep(150);
+                }
+                Step = before; Snap.WowFocused = true;
+                Thread.Sleep(250);
+            }
+            wowHwnd = h;
+            if (heldBefore != null && heldBefore.Length > 0) Input.PressAgain(heldBefore);   // a walk/turn interrupted by pause continues
+        }
+
+        Frame Cap()
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                Gate();
+                var f = Wow.Capture(wowHwnd);
+                if (f != null) { Sense(f); lastFrame = f; return f; }
+                Thread.Sleep(100);
+            }
+            throw new InvalidOperationException("não consegui capturar a tela do WoW");
+        }
+
+        Frame lastFrame;
+        bool InCombat { get { return (DateTime.Now - lastCombatFlash).TotalSeconds < 2.5; } }
+        // Atacado DE NOVO depois do último kill (vida sua ou do pet caindo agora). O "em combate" (faixa vermelha)
+        // continua aceso uns segundos depois de todo kill e NÃO serve para decidir loot — bug de 05/12: o loot
+        // parava logo no começo e ficava tudo para trás.
+        // Loot primeiro mesmo com outro mob batendo (o loot com "Mover por clique" leva 1-3 s); só larga o loot
+        // para lutar se a SUA vida ou a do pet estiver baixa.
+        bool MustFightNow
+        {
+            get
+            {
+                if (!HitAfterKill) return false;
+                var f = lastFrame;
+                if (f == null) return true;
+                double me = Vision.PlayerHp(f), pet = Vision.PetHp(f);
+                return (me >= 0 && me < 0.45) || (pet >= 0 && pet < 0.25);
+            }
+        }
+
+        bool HitAfterKill
+        {
+            get
+            {
+                var k = killAt.AddMilliseconds(700);
+                return (MeAttacked && lastMeHit > k) || (PetAttacked && lastPetHit > k);
+            }
+        }
+        readonly List<KeyValuePair<DateTime, double>> petHist = new List<KeyValuePair<DateTime, double>>();
+        DateTime lastPetHit = DateTime.MinValue;
+        bool PetAttacked { get { return (DateTime.Now - lastPetHit).TotalSeconds < 4; } }
+        readonly List<KeyValuePair<DateTime, double>> meHist = new List<KeyValuePair<DateTime, double>>();
+        DateTime lastMeHit = DateTime.MinValue;
+        bool MeAttacked { get { return (DateTime.Now - lastMeHit).TotalSeconds < 4; } }   // minha vida caindo de verdade
+
+        // ---------------- previsão de nível (barra roxa de EXP) ----------------
+        double levelStart = -1, levelLast = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue;
+        public double LevelFill = -1;              // 0..1 do nível atual (-1 = sem barra)
+        public double LevelEtaHours = double.NaN;  // horas até subir (NaN = ainda calculando)
+
+        void TrackLevel(Frame f)
+        {
+            if (DateTime.Now < nextLevelRead) return;
+            nextLevelRead = DateTime.Now.AddSeconds(5);
+            double v = Vision.XpLevelFill(f);
+            if (v < 0) return;
+            if (levelStart < 0) { levelStart = v; levelLast = v; }
+            if (v < levelLast - 0.5) { levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!"); }
+            levelLast = v; LevelFill = v;
+            double progress = levelUps + v - levelStart, h = clock.Elapsed.TotalHours;
+            LevelEtaHours = progress > 0.004 && h > 0.05 ? (1 - v) / (progress / h) : double.NaN;
+        }
+
+        void Sense(Frame f)
+        {
+            if (Vision.CombatFlash(f)) lastCombatFlash = DateTime.Now;
+            double pet = Vision.PetHp(f);
+            if (pet >= 0)
+            {
+                var now = DateTime.Now;
+                petHist.Add(new KeyValuePair<DateTime, double>(now, pet));
+                petHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
+                // pet perdendo vida = algo batendo nele: queda de 3% em até 5 s, confirmada em 2 leituras (histórico zera a cada morte de mob)
+                int n = petHist.Count;
+                if (n >= 2 && petHist.Max(kv => kv.Value) - Math.Max(petHist[n - 1].Value, petHist[n - 2].Value) >= 0.03) lastPetHit = now;
+            }
+            if (pet < 0) { if (petMissingSince == DateTime.MaxValue) petMissingSince = DateTime.Now; }
+            else petMissingSince = DateTime.MaxValue;
+            double hp = Vision.PlayerHp(f);
+            if (hp >= 0)
+            {
+                var now = DateTime.Now;
+                meHist.Add(new KeyValuePair<DateTime, double>(now, hp));
+                meHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
+                int n = meHist.Count;
+                if (n >= 2 && meHist.Max(kv => kv.Value) - Math.Max(meHist[n - 1].Value, meHist[n - 2].Value) >= 0.02) lastMeHit = now;
+            }
+            if (hp < 0) { if (deadSince == DateTime.MaxValue) deadSince = DateTime.Now; }
+            else deadSince = DateTime.MaxValue;
+            double mana = Vision.PlayerMana(f);
+            TrackLevel(f);
+            var s = new Sensors
+            {
+                Buff = Snap.Buff, PetHp = pet, Combat = InCombat || PetAttacked, TargetHp = Vision.TargetHp(f), Mana = mana,
+                Pos = Snap.Pos, Home = home.HasValue ? home.Value.ToString() : "—", WowFocused = true
+            };
+            Snap = s;
+        }
+
+        Point Scr(Frame f, int x, int y) { return new Point(f.OX + x, f.OY + y); }
+
+        // Aceita combinações: "CTRL+1", "SHIFT+3", "ALT+F".
+        void Key(string k, int holdMs = 45)
+        {
+            Gate();
+            var parts = k.Split('+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+            if (parts.Length <= 1) { Input.Down(k); Thread.Sleep(holdMs); Input.Up(k); return; }
+            for (int i = 0; i < parts.Length - 1; i++) { Input.Down(parts[i]); Thread.Sleep(25); }
+            try { Input.Down(parts[parts.Length - 1]); Thread.Sleep(holdMs); Input.Up(parts[parts.Length - 1]); }
+            finally { for (int i = parts.Length - 2; i >= 0; i--) { Thread.Sleep(20); Input.Up(parts[i]); } }
+        }
+
+        // Mob "nosso": o bot (ou o pet mandado por ele) mexeu nele há pouco. Mob machucado que não é nosso
+        // está apanhando de outro jogador — não rouba (pedido de 04/12).
+        DateTime ownActionAt = DateTime.MinValue;
+        bool RecentlyOurs { get { return (DateTime.Now - ownActionAt).TotalSeconds < 20; } }
+
+        void Hold(string k, int ms) { Gate(); Input.Down(k); try { Wait(ms); } finally { Input.Up(k); } }
+
+        void ClickAt(Point p, bool right, bool shift = false)
+        {
+            Gate();
+            Input.MoveTo(p.X, p.Y);
+            Thread.Sleep(70);
+            if (shift) Input.Down("SHIFT");
+            try { if (right) Input.RightClick(); else Input.LeftClick(); }
+            finally { if (shift) { Thread.Sleep(30); Input.Up("SHIFT"); } }
+        }
+
+        // ---------------- main loop ----------------
+
+        void Run()
+        {
+            try
+            {
+                sessionDir = null;   // não grava mais a pasta NvsHunting_sessoes (pedido do usuário em 29/11)
+                Log("Iniciado. Deixe o WoW em primeiro plano.", LogKind.Good);
+                Gate();
+                Init();
+                int errors = 0; var errorWindow = DateTime.Now;
+                while (true)
+                {
+                  try
+                  {
+                    var f = Cap();
+                    if (DateTime.Now >= nextHistorySave) { nextHistorySave = DateTime.Now.AddMinutes(2); History.Save(CurrentHunt()); }
+                    if ((DateTime.Now - lastPeriodicShot).TotalSeconds >= 60) { lastPeriodicShot = DateTime.Now; Shot("a_cada_minuto"); }
+                    if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 3)
+                    {
+                        Deaths++;
+                        Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error);
+                        RaiseAlert("Seu personagem morreu. O bot parou.");
+                        Shot("personagem_morto");
+                        state = RunState.Stopped; clock.Stop(); return;
+                    }
+                    if (HostileAlive(f))
+                    {
+                        // só ataca o alvo selecionado se ele está brigando com a gente
+                        // (vida caindo só conta se fomos nós — senão é outro jogador matando)
+                        if ((Vision.TargetHp(f) < 0.995 && RecentlyOurs) || MeAttacked || PetAttacked) { AttackCurrent(); continue; }
+                        ClearTarget();
+                    }
+                    if (MeAttacked || PetAttacked || DamagedPlate(f) != null) { AcquireAttacker(); continue; }
+                    if (Idle(f)) continue;
+                    if (!cfg.OnlyDefend)
+                    {
+                        if (!ReadyToPull(f)) { Wait(500); continue; }
+                        var np = PickNameplate(f);
+                        if (np != null) { noMobSince = DateTime.MinValue; Engage(f, np); continue; }
+                        if (LookAround()) continue;
+                    }
+                    Step = cfg.OnlyDefend ? "Esperando algum mob atacar você ou o pet…" : "Esperando mob no alcance (respawn)…";
+                    Wait(300);
+                  }
+                  catch (StopSignal) { throw; }
+                  catch (Exception e)
+                  {
+                    // um erro passageiro (captura, OCR) não derruba a caçada: solta as teclas e segue
+                    Input.ReleaseAll();
+                    if ((DateTime.Now - errorWindow).TotalSeconds > 60) { errors = 0; errorWindow = DateTime.Now; }
+                    Log("Erro passageiro (" + e.Message + ") — continuando", LogKind.Warn);
+                    Shot("erro");
+                    if (++errors >= 5) throw;
+                    Wait(1000);
+                  }
+                }
+            }
+            catch (StopSignal) { }
+            catch (Exception e) { Log("Erro: " + e.Message, LogKind.Error); Shot("erro"); state = RunState.Stopped; clock.Stop(); RaiseAlert("O bot parou por erro: " + e.Message); }
+            finally
+            {
+                Input.ReleaseAll();
+                Step = "Parado";
+                History.Save(CurrentHunt());
+                Log(string.Format("Parado. {0} mobs, {1} EXP em {2:hh\\:mm\\:ss}.", Kills, Xp, clock.Elapsed), LogKind.Info);
+            }
+        }
+
+        void Init()
+        {
+            Step = "Preparando";
+            var f = Cap();
+            Log(string.Format("WoW encontrado ({0}x{1}).", f.W, f.H));
+            if (Math.Abs(f.W / (double)f.H - 16.0 / 9.0) > 0.05)
+                Log("A tela não é 16:9 — as posições foram medidas em 1920x1080; confira o Ao vivo.", LogKind.Warn);
+
+            var bars = Vision.LocateBars(f);
+            if (bars != null) Log(bars, LogKind.Good);
+            else Log("Não achei barras de 12 botões separados — usando as posições da 1ª gravação.", LogKind.Info);
+            var barRect = Rectangle.FromLTRB(Vision.SlotCenter(f, false, 0).X - f.L(Ref.IconSize), Math.Min(Vision.SlotCenter(f, true, 0).Y, Vision.SlotCenter(f, false, 0).Y) - f.L(Ref.IconSize),
+                                             Vision.SlotCenter(f, false, 11).X + f.L(Ref.IconSize), Vision.SlotCenter(f, false, 0).Y + f.L(Ref.IconSize));
+            if (bars != null && (barRect.IntersectsWith(Rectangle.FromLTRB(f.X(Ref.TargetBannerX0, Anchor.Center), f.Y(Ref.TargetBannerY0), f.X(Ref.TargetBarRight, Anchor.Center), f.Y(Ref.TargetBarY)))
+                || barRect.IntersectsWith(Rectangle.FromLTRB(f.X(Ref.PlayerBarLeft, Anchor.Center), f.Y(Ref.PlayerBannerY0), f.X(Ref.PlayerBarRight, Anchor.Center), f.Y(Ref.PlayerBarY)))))
+                Log("ATENÇÃO: a barra de ações está em cima do quadro do alvo/personagem. O bot pode ler vida errada — mande um print com um mob selecionado.", LogKind.Warn);
+
+            var regions = new[]
+            {
+                Tuple.Create("as coordenadas do minimapa", Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1))),
+                Tuple.Create("os buffs", Rectangle.FromLTRB(f.X(Ref.BuffX0, Anchor.Right), f.Y(Ref.BuffY0), f.X(Ref.BuffX1, Anchor.Right), f.Y(Ref.BuffY1))),
+                Tuple.Create("o chat de Saque", Rectangle.FromLTRB(f.X(Ref.ChatX0, Anchor.Right), f.Y(Ref.ChatY0), f.X(Ref.ChatX1, Anchor.Right), f.Y(Ref.ChatY1))),
+                Tuple.Create("a barra de EXP", Rectangle.FromLTRB(f.X(Ref.XpBarLeft, Anchor.Center), f.Y(Ref.XpBarY - 6), f.X(Ref.XpBarRight, Anchor.Center), f.Y(Ref.XpBarY + 6))),
+                Tuple.Create("as barras de vida / ações", Rectangle.FromLTRB(f.X(640, Anchor.Center), f.Y(670), f.X(1375, Anchor.Center), f.Y(940))),
+            };
+            foreach (var r in regions)
+            {
+                var sr = r.Item2; sr.Offset(f.OX, f.OY);
+                if (sr.IntersectsWith(Avoid)) Log("A janela do Nvs Hunting está cobrindo " + r.Item1 + " — arraste ela para outro lugar.", LogKind.Warn);
+            }
+
+            // Buff ativo = o ícone em cima do minimapa, recortado da gravação (buff.png).
+            // Até a v1.24 o ícone marcado com F7 (botão da barra, com moldura/tecla/contador) substituía esse
+            // desenho: o bot deixava de reconhecer o buff ativo — bug relatado em 02/12.
+            if (buffIcon == null)
+                using (var s = typeof(Bot).Assembly.GetManifestResourceStream("buff.png")) buffIcon = new Bitmap(s);
+            RelocateMarks(f);
+
+            // Opener icon colour without out-of-range tint.
+            var slot = OpenerSlot();
+            if (slot >= 0)
+            {
+                rangeBase = Vision.IconColorRatio(f, Ref.MainRowX + slot * Ref.SlotPitch, Ref.MainRowY);
+                MeasureLoopIdle(f);
+                if (Vision.TargetHp(f) > 0) Log("Já existe um alvo: a referência de alcance foi medida com ele.", LogKind.Warn);
+            }
+            else Log("Primeira tecla de ataque não é 1–0: checagem de alcance desligada.", LogKind.Warn);
+            Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys) + " → " + cfg.KeyLoop + " (loop)", LogKind.Info);
+
+            journal.Clear(); lootPending = 0; lootSeen = null; tooFar.Clear();
+            LoadLearned();
+            if (cfg.TurnCalibrated != DateTime.Now.ToString("yyyy-MM-dd")) CalibrateTurn();
+            if (!WinOcr.Available) Log("OCR do Windows indisponível (" + WinOcr.Error + "): contagem de EXP desligada.", LogKind.Warn);
+            else
+            {
+                home = ReadPos(5);
+                if (home.HasValue) Log("Ponto inicial: " + home.Value + " (o bot volta pelo mesmo caminho que andar)", LogKind.Good);
+            }
+            Log("Loot pela Tecla de interação (" + cfg.InteractKey + "). No WoW: Opções → Controles → Ativar tecla de interação.", LogKind.Info);
+            nextBuffCheck = DateTime.MinValue;
+            Step = "Pronto";
+        }
+
+
+        MapPos? ReadPos(int tries)
+        {
+            for (int i = 0; i < tries; i++)
+            {
+                var p = GameText.ReadCoords(Cap());
+                if (p.HasValue) { var s = Snap; s.Pos = p.Value.ToString(); return p; }
+                Wait(150);
+            }
+            return null;
+        }
+
+        // ---------------- idle duties (never while fighting/looting) ----------------
+
+        bool Idle(Frame f)
+        {
+            if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available) { LootSweep(); return true; }
+            lootPending = WinOcr.Available ? lootPending : 0;
+            if (cfg.ReturnHome && GoHome()) return true;
+            if (!cfg.ReturnHome) journal.Clear();
+            if (cfg.AutoPet && petMissingSince != DateTime.MaxValue && (DateTime.Now - petMissingSince).TotalSeconds > 2.5 && DateTime.Now > petRetryAfter)
+            { SummonPet(); return true; }
+
+            if (reloadBuffIcon)
+            {
+                reloadBuffIcon = false;
+                buffRetryAfter = DateTime.MinValue;
+            }
+            if (cfg.AutoBuff && DateTime.Now >= nextBuffCheck)
+            {
+                nextBuffCheck = DateTime.Now.AddSeconds(3);
+                double sc = Vision.BuffScore(f, buffIcon, 25);
+                buffOn = sc >= 0.6;
+                Snap.Buff = buffOn ? 1 : 0;
+                if (!buffOn && DateTime.Now > buffRetryAfter) { Rebuff(); return true; }
+            }
+
+            return false;
+        }
+
+        // Os ícones marcados (F7 buff / F8 pet) mudam de lugar quando o usuário mexe nas barras:
+        // procura o desenho salvo deles nas barras e corrige a posição.
+        void RelocateMarks(Frame f)
+        {
+            if (string.IsNullOrEmpty(cfg.BuffKey) && cfg.HasBuffSlot)
+            {
+                Bitmap bar = LoadBuffBarIcon();
+                if (bar != null) using (bar) Relocate(f, bar, "buff", ref cfg.BuffSlotX, ref cfg.BuffSlotY);
+            }
+            if (cfg.HasPetSlot)
+            {
+                Bitmap pet = null;
+                try { if (System.IO.File.Exists(Config.PetIconPath)) using (var b = new Bitmap(Config.PetIconPath)) pet = new Bitmap(b); } catch { }
+                if (pet == null)
+                    Log("Marque o pet de novo uma vez (mouse no ícone de invocar o pet + F8): agora o bot guarda o desenho dele e acha sozinho se mudar de lugar.", LogKind.Warn);
+                else using (pet) Relocate(f, pet, "pet", ref cfg.PetSlotX, ref cfg.PetSlotY);
+            }
+        }
+
+        void Relocate(Frame f, Bitmap icon, string what, ref double sx, ref double sy)
+        {
+            PointF pos; double second;
+            double best = Vision.FindOnBars(f, icon, out pos, out second);
+            if (best >= 0.5 && best - second >= 0.12)
+            {
+                if (Math.Abs(pos.X - sx) > 4 || Math.Abs(pos.Y - sy) > 4)
+                {
+                    sx = Math.Round(pos.X, 1); sy = Math.Round(pos.Y, 1); cfg.Save();
+                    Log(string.Format("Ícone do {0} mudou de lugar — achei na barra ({1:0.00}) e atualizei.", what, best), LogKind.Good);
+                }
+            }
+            else Log(string.Format("Não achei o ícone do {0} na barra com segurança ({1:0.00}). Se ele mudou de lugar, marque de novo (F7 buff / F8 pet).", what, best), LogKind.Warn);
+        }
+
+        void SummonPet()
+        {
+            if (!cfg.HasPetSlot)
+            {
+                WarnOnce("petslot", "Pet morto, mas o ícone de invocar o pet não foi marcado. Ajustes → Marcar pet (F8).");
+                petRetryAfter = DateTime.Now.AddSeconds(30);
+                return;
+            }
+            var f = Cap();
+            Step = "Invocando o pet";
+            Log("Pet sumiu — invocando (botão direito no ícone marcado)", LogKind.Action);
+            WaitGcd();
+            lastSpellAt = DateTime.Now;
+            ClickAt(Scr(f, f.X(cfg.PetSlotX, Anchor.Center), f.Y(cfg.PetSlotY)), true);
+            Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.15));
+            var end = DateTime.Now.AddMilliseconds(cfg.PetWaitMs);
+            while (DateTime.Now < end)
+            {
+                Wait(300);
+                if (Vision.PetHp(Cap()) > 0) { Log("Pet de volta", LogKind.Good); return; }
+            }
+            Log("O pet não apareceu após " + cfg.PetWaitMs / 1000 + " s. Tento de novo em 20 s.", LogKind.Warn);
+            petRetryAfter = DateTime.Now.AddSeconds(20);
+        }
+
+        // Desenho do botão do buff na barra (marcado com F7). NÃO serve para ver se o buff está ativo:
+        // o botão tem moldura, tecla e contador escritos em cima; o buff ativo (em cima do minimapa) é o buff.png.
+        static Bitmap LoadBuffBarIcon()
+        {
+            try { if (System.IO.File.Exists(Config.BuffIconPath)) using (var b = new Bitmap(Config.BuffIconPath)) return new Bitmap(b); } catch { }
+            return null;
+        }
+
+        void Rebuff()
+        {
+            var f = Cap();
+            if (!string.IsNullOrEmpty(cfg.BuffKey))
+            {
+                Step = "Renovando o buff";
+                Log("Buff acabou — renovando (tecla " + cfg.BuffKey + ")", LogKind.Action);
+                WaitGcd();
+                lastSpellAt = DateTime.Now;
+                Key(cfg.BuffKey);
+                if (WaitBuffOn()) return;
+                Log("O buff não apareceu depois da tecla " + cfg.BuffKey + ". Tento de novo em 15 s.", LogKind.Warn);
+                buffRetryAfter = DateTime.Now.AddSeconds(15);
+                return;
+            }
+            PointF pos;
+            if (cfg.HasBuffSlot) pos = new PointF((float)cfg.BuffSlotX, (float)cfg.BuffSlotY);
+            else
+            {
+                double second;
+                double best;
+                var bar = LoadBuffBarIcon();
+                using (bar) best = Vision.FindOnBars(f, bar ?? buffIcon, out pos, out second);
+                if (best < 0.40 || best - second < 0.08)
+                {
+                    WarnOnce("buffslot", string.Format("Buff acabou, mas não achei o ícone dele na barra com segurança ({0:0.00}). Ajustes → Marcar buff (F8).", best));
+                    buffRetryAfter = DateTime.Now.AddSeconds(30);
+                    return;
+                }
+                cfg.BuffSlotX = Math.Round(pos.X, 1); cfg.BuffSlotY = Math.Round(pos.Y, 1); cfg.Save();
+                Log(string.Format("Ícone do buff achado na barra ({0:0.00}).", best));
+            }
+            Step = "Renovando o buff";
+            Log("Buff acabou — renovando (botão direito na barra)", LogKind.Action);
+            WaitGcd();
+            lastSpellAt = DateTime.Now;
+            ClickAt(Scr(f, f.X(pos.X, Anchor.Center), f.Y(pos.Y)), true);
+            Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.15));
+            if (WaitBuffOn()) return;
+            Log("O buff não apareceu. Tento de novo em 15 s.", LogKind.Warn);
+            buffRetryAfter = DateTime.Now.AddSeconds(15);
+        }
+
+        bool WaitBuffOn()
+        {
+            var end = DateTime.Now.AddSeconds(4);
+            while (DateTime.Now < end)
+            {
+                Wait(400);
+                if (Vision.BuffScore(Cap(), buffIcon, 25) >= 0.6) { buffOn = true; Snap.Buff = 1; Log("Buff ativo", LogKind.Good); return true; }
+            }
+            return false;
+        }
+
+        // ---------------- movement journal (to walk back exactly the same way) ----------------
+
+        // Every turn/walk the bot makes is recorded; going home replays it backwards.
+        // turn: +ms = E (direita), -ms = Q (esquerda); walk: ms of W.
+        readonly List<KeyValuePair<char, int>> journal = new List<KeyValuePair<char, int>>();
+
+        void TurnMs(int ms)
+        {
+            if (ms == 0) return;
+            Hold(ms > 0 ? cfg.TurnRightKey : cfg.TurnLeftKey, Math.Abs(ms));
+            journal.Add(new KeyValuePair<char, int>('T', ms));
+        }
+
+        // ---------------- anti-travamento ----------------
+        // Lê as coordenadas do minimapa enquanto anda. Andou 1,5 s e não saiu do lugar → pula (Espaço) andando;
+        // ainda preso → contorna (vira 45°, anda, desvira); ainda preso → desiste (devolve true).
+        MapPos? stuckRef; int stuckWalked, stuckTries;
+
+        void StuckReset()
+        {
+            stuckWalked = 0; stuckTries = 0;
+            stuckRef = WinOcr.Available ? GameText.ReadCoords(Cap()) : null;
+        }
+
+        bool StuckAfterWalk(int ms)
+        {
+            if (!WinOcr.Available) return false;
+            stuckWalked += ms;
+            if (stuckWalked < 1500) return false;
+            var p = GameText.ReadCoords(Cap());
+            if (!p.HasValue) { stuckWalked = 0; return false; }
+            if (!stuckRef.HasValue || p.Value.Dist(stuckRef.Value) >= 0.05) { stuckRef = p; stuckWalked = 0; stuckTries = 0; return false; }
+            stuckWalked = 0; stuckTries++;
+            if (stuckTries == 1)
+            {
+                Log("Parece preso (as coordenadas não mudam) — pulando", LogKind.Warn);
+                Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }
+                journal.Add(new KeyValuePair<char, int>('W', 700));
+                return false;
+            }
+            if (stuckTries == 2)
+            {
+                Log("Ainda preso — contornando o obstáculo", LogKind.Warn);
+                int q = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
+                TurnMs(q); WalkMs(800); TurnMs(-q);
+                return false;
+            }
+            Log("Preso — desisti de andar para lá", LogKind.Warn);
+            return true;
+        }
+
+        void WalkMs(int ms)
+        {
+            if (ms <= 0) return;
+            Hold("W", ms);
+            journal.Add(new KeyValuePair<char, int>('W', ms));
+        }
+
+        int WalkedMs { get { return journal.Where(j => j.Key == 'W').Sum(j => j.Value); } }
+
+        // Returns true if it walked.
+        bool GoHome()
+        {
+            if (WalkedMs == 0) { journal.Clear(); return false; }
+            Step = "Voltando ao ponto inicial";
+            Log(string.Format("Voltando pelo mesmo caminho ({0:0.0} s de caminhada)", WalkedMs / 1000.0), LogKind.Action);
+            int half = (int)Math.Round(180 / cfg.TurnDegPerSec * 1000);
+            var path = new List<KeyValuePair<char, int>>(journal);
+            journal.Clear();
+            Hold(cfg.TurnRightKey, half);                                   // meia-volta
+            for (int i = path.Count - 1; i >= 0; i--)
+            {
+                if (HitAfterKill) { Log("Fui atacado no caminho — volto depois da luta", LogKind.Warn); RestoreJournal(path, i, half); return true; }
+                if (path[i].Key == 'W') Hold("W", path[i].Value);
+                else Hold(path[i].Value > 0 ? cfg.TurnLeftKey : cfg.TurnRightKey, Math.Abs(path[i].Value));   // curva espelhada
+            }
+            Hold(cfg.TurnRightKey, half);                                   // olha para onde olhava no início
+            Log("No ponto inicial", LogKind.Good);
+            Shot("voltou_ao_ponto");
+            if (WinOcr.Available && home.HasValue)
+            {
+                var p = GameText.ReadCoords(Cap());
+                if (p.HasValue)
+                {
+                    Snap.Pos = p.Value.ToString();
+                    double d = p.Value.Dist(home.Value);
+                    if (d > cfg.HomeTolerance + 0.1) Log(string.Format("Ficou {0:0.0} longe do ponto ({1} → {2}). Se acontecer sempre, me avise.", d, home.Value, p.Value), LogKind.Warn);
+                }
+            }
+            return true;
+        }
+
+        // Interrupted while walking back: keep what is still missing (as if we had just walked it out).
+        void RestoreJournal(List<KeyValuePair<char, int>> path, int upTo, int half)
+        {
+            // we are facing backwards; turn around again so the remaining path is "outbound" again
+            Hold(cfg.TurnRightKey, half);
+            for (int i = 0; i <= upTo; i++) journal.Add(path[i]);
+        }
+
+        // ---------------- targeting ----------------
+
+        Nameplate PickNameplate(Frame f)
+        {
+            badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
+            Nameplate best = null; double bestScore = double.MinValue;
+            var plates = Vision.FindNameplates(f);
+            foreach (var np in plates)
+            {
+                // limite de distância (Ajustes → Distância máx.) e o que o bot aprendeu que é longe demais
+                if (!cfg.OnlyDefend && PlateDist(f, np) > HuntLimit()) continue;
+                // não puxa mob que está junto de outro (grupo): outra plaquinha perto dele na tela
+                if (plates.Any(o => o != np && Math.Abs(o.FullCx - np.FullCx) < f.L(260) && Math.Abs(o.Cy - np.Cy) < f.L(140))) continue;
+                if (badSpots.Any(kv => Math.Abs(kv.Key.X - np.FullCx) < f.L(40) && Math.Abs(kv.Key.Y - np.Cy) < f.L(25))) continue;
+                // vida já caindo sem ter sido a gente = outro jogador está matando: não rouba
+                if (!RecentlyOurs && (np.X1 - np.X0 + 1) < f.L(Ref.NpWidth) * 0.97) continue;
+                var av = Avoid; av.Inflate(f.L(70), f.L(20));
+                if (av.Contains(Scr(f, np.FullCx, np.Cy))) continue;   // under (or next to) the Nvs Hunting window
+                double score = np.Cy - 0.15 * Math.Abs(np.FullCx - f.W / 2);
+                if (score > bestScore) { bestScore = score; best = np; }
+            }
+            return best;
+        }
+
+        // Ângulo até o mob pela posição na tela RELATIVA AO PERSONAGEM (centro, ~55% da altura), não só pelo
+        // lado: mob perto e de lado está a 40-60°, mesmo com a plaquinha pouco deslocada (print de 05/12:
+        // o bot virava ~9° e o WoW continuava "O alvo precisa estar à sua frente").
+        int TurnMsFor(Frame f, int screenDx, int screenY = -1)
+        {
+            double deg;
+            if (screenY >= 0)
+            {
+                double up = f.H * 0.55 - screenY;                 // quanto a plaquinha está acima do personagem
+                deg = Math.Atan2(screenDx, Math.Max(f.H * 0.06, up) * 1.3) * 180 / Math.PI;
+            }
+            else deg = screenDx / (f.W / 2.0) * 45.0;           // ~90° horizontal field of view
+            int ms = (int)Math.Min(1000, Math.Max(40, Math.Abs(deg) / cfg.TurnDegPerSec * 1000));
+            return screenDx > 0 ? ms : -ms;
+        }
+
+        void Turn(Frame f, int screenDx, int screenY = -1) { TurnMs(TurnMsFor(f, screenDx, screenY)); }
+
+        bool OutOfRange(Frame f)
+        {
+            int slot = OpenerSlot();
+            if (slot < 0 || double.IsNaN(rangeBase) || rangeBase < 0.05) return false;
+            int rx = Ref.MainRowX + slot * Ref.SlotPitch;
+            if (Vision.IconColorRatio(f, rx, Ref.MainRowY) < rangeBase * cfg.RangeTintDrop) return true;
+            // hotkey number in the top-right corner of the button turns red out of range
+            int cx = f.X(rx, Anchor.Center), cy = f.Y(Ref.MainRowY), red = 0;
+            double k = Ref.IconSize / 30.0;
+            for (int y = cy - f.L(14 * k); y < cy - f.L(4 * k); y++)
+                for (int x = cx + f.L(3 * k); x < cx + f.L(14 * k); x++)
+                {
+                    int c = f.Get(x, y);
+                    if (Frame.R(c) > 170 && Frame.G(c) < 70 && Frame.B(c) < 70) red++;
+                }
+            return red >= f.L(5);
+        }
+
+        // Distância na tela entre o personagem (centro, um pouco abaixo do meio) e a plaquinha, em alturas de tela.
+        // É uma aproximação: mob mais longe fica mais perto do horizonte / da borda.
+        static double PlateDist(Frame f, Nameplate np)
+        {
+            double dx = np.FullCx - f.W / 2.0, dy = np.Cy - f.H * 0.55;
+            return Math.Sqrt(dx * dx + dy * dy) / f.H;
+        }
+        static readonly double[] HuntRadius = { 0, 0.25, 0.40, 0.60 };
+        readonly List<double> tooFar = new List<double>();   // distâncias em que já desistiu por "longe demais"
+        double pullDist = -1;
+
+        double HuntLimit()
+        {
+            double lim = HuntRadius[cfg.HuntRange];
+            if (tooFar.Count >= 2) { var t = tooFar.OrderBy(v => v).ToList(); lim = Math.Min(lim, Math.Max(0.15, t[t.Count / 2] * 0.95)); }
+            return lim;
+        }
+
+        // ---------------- olhar em volta (Q/E) ----------------
+        // Caçando e com vida/mana/pet prontos, mas nenhum mob na frente: gira 90° por vez com E (dá a volta inteira
+        // e para no rumo de antes). Sem girar o tempo todo: só depois de 6 s sem mob à frente e no máximo
+        // 1 volta a cada 25 s — pedido de 04/12.
+        DateTime noMobSince = DateTime.MinValue, nextLook = DateTime.MinValue;
+        int emptyLooks;
+
+        bool LookAround()
+        {
+            if (noMobSince == DateTime.MinValue) noMobSince = DateTime.Now;
+            if ((DateTime.Now - noMobSince).TotalSeconds < 6 || DateTime.Now < nextLook) return false;
+            int quarter = (int)Math.Round(90 / cfg.TurnDegPerSec * 1000);
+            Log("Nenhum mob na frente — olhando em volta (E)", LogKind.Action);
+            for (int i = 1; i <= 4; i++)
+            {
+                Step = "Olhando em volta (" + (i * 90) + "°)";
+                TurnMs(quarter);
+                if (i == 4) break;                       // voltou ao rumo inicial
+                Wait(900);                               // as plaquinhas aparecem depois de virar
+                var f = Cap();
+                if (MeAttacked || PetAttacked || DamagedPlate(f) != null) { nextLook = DateTime.Now.AddSeconds(25); return true; }
+                var np = PickNameplate(f);
+                if (np != null)
+                {
+                    Log("Achei mob olhando em volta", LogKind.Good);
+                    emptyLooks = 0; noMobSince = DateTime.MinValue; nextLook = DateTime.Now.AddSeconds(25);
+                    Engage(f, np);
+                    return true;
+                }
+            }
+            emptyLooks++;
+            nextLook = DateTime.Now.AddSeconds(25);     // sempre de 25 em 25 s (pedido de 04/12)
+            noMobSince = DateTime.MinValue;
+            Log("Nada em volta — olho de novo em 25 s", LogKind.Info);
+            // a volta completa não precisa ser desfeita ao voltar para o ponto
+            if (journal.Count >= 4) journal.RemoveRange(journal.Count - 4, 4);
+            return true;
+        }
+
+        void Engage(Frame f, Nameplate np)
+        {
+            pullDist = PlateDist(f, np);
+            Step = "Selecionando mob";
+            var p = Scr(f, np.FullCx, np.Cy);
+            ClickAt(p, false);
+            Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.12));   // tira o mouse de cima dos mobs
+            Wait(250);
+            f = Cap();
+            if (!HostileAlive(f))
+            {
+                badSpots.Add(new KeyValuePair<Point, DateTime>(new Point(np.FullCx, np.Cy), DateTime.Now.AddSeconds(4)));
+                Log("Cliquei no mob mas ele não virou alvo — tentando outro", LogKind.Warn);
+                return;
+            }
+            if (Vision.TargetHp(f) < 0.97 && !RecentlyOurs)
+            {
+                badSpots.Add(new KeyValuePair<Point, DateTime>(new Point(np.FullCx, np.Cy), DateTime.Now.AddSeconds(60)));
+                Log("Esse mob já está apanhando de outro jogador — deixo para ele", LogKind.Info);
+                ClearTarget();
+                return;
+            }
+            Log("Mob selecionado", LogKind.Action);
+            Attack(new Point(np.FullCx, np.Cy), false);
+        }
+
+
+        // ESC only when a target exists: with nothing selected ESC would open the game menu.
+        void ClearTarget()
+        {
+            var f = Cap();
+            if (Vision.TargetHp(f) > 0 || Vision.TargetFramePresent(f)) Key("ESC");
+        }
+
+        static bool HostileAlive(Frame f) { return Vision.TargetHp(f) > 0 && Vision.TargetFramePresent(f); }
+
+        // You or the pet are being hit and nothing is targeted: TAB until we find the attacker.
+        // The attacker of the pet is already hurt (hp < 100%); when you are hit, any hostile in front is accepted.
+        void AcquireAttacker()
+        {
+            Step = MeAttacked ? "Você está sendo atacado — pegando o alvo" : "O pet está sendo atacado — pegando o alvo";
+            // the mob fighting the pet already lost life: click its bar directly (faster than TAB)
+            var f0 = Cap();
+            var hurt = DamagedPlate(f0);
+            if (hurt != null)
+            {
+                ClickAt(Scr(f0, hurt.FullCx, hurt.Cy), false);
+                Input.MoveTo(f0.OX + f0.W / 2, f0.OY + (int)(f0.H * 0.12));
+                Wait(200);
+                if (HostileAlive(Cap())) { Log("Mob brigando com o pet — selecionado", LogKind.Action); AttackCurrent(); return; }
+            }
+            bool any = false;
+            for (int i = 0; i < 5; i++)
+            {
+                Key("TAB"); Wait(250);
+                var f = Cap();
+                if (!HostileAlive(f)) continue;
+                any = true;
+                if (Vision.TargetHp(f) < 0.995) { AttackCurrent(); return; }
+            }
+            if (any && MeAttacked) { AttackCurrent(); return; }
+            if (any) ClearTarget();
+            // the attacker may be behind the camera: turn a bit and try again next loop
+            Log("Algo está atacando mas o TAB não achou — virando um pouco", LogKind.Warn);
+            Shot("tab_nao_achou");
+            TurnMs(450);
+        }
+
+        // A hostile mob that already lost life, in the lower part of the view (near us): someone is fighting it.
+        Nameplate DamagedPlate(Frame f)
+        {
+            if (!RecentlyOurs && !PetAttacked && !MeAttacked) return null;   // machucado por outro jogador: não é com a gente
+            int full = f.L(Ref.NpWidth);
+            var av = Avoid; av.Inflate(f.L(70), f.L(20));
+            badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
+            return Vision.FindNameplates(f).FirstOrDefault(n =>
+                n.Cy > f.H * 0.22 && (n.X1 - n.X0 + 1) < full * 0.85 && !av.Contains(Scr(f, n.FullCx, n.Cy))
+                && !badSpots.Any(kv => Math.Abs(kv.Key.X - n.FullCx) < f.L(60) && Math.Abs(kv.Key.Y - n.Cy) < f.L(40)));
+        }
+
+        // A hostile target already selected (aggro / TAB): it is coming to us, never walk.
+        void AttackCurrent()
+        {
+            Log("Mob atacando — revidando", LogKind.Action);
+            Attack(null, true);
+        }
+
+        void Attack(Point? plate, bool aggro)
+        {
+            ownActionAt = DateTime.Now;
+            var f0 = Cap();
+            fightStart = new[] { Vision.PlayerHp(f0), Vision.PlayerMana(f0), Vision.PetHp(f0) };
+            if (WinOcr.Available) chatBase = GameText.ChatInk(f0);
+            rangeWalked = 0;
+            bool near = Approach(ref plate, aggro);
+            pullDist = -1;
+            if (!near) return;
+            Step = "Atacando";
+            if (!Opener()) return;
+            loopActiveAt = DateTime.MinValue;
+            EnsureLoopOn();
+            Fight(plate);
+        }
+
+        DateTime lastSpellAt = DateTime.MinValue;
+
+        // ---- o 1 (loop) está ligado? ----
+        double loopBright = double.NaN, loopRG = double.NaN;     // ícone do 1 parado (medido no Init)
+        DateTime loopActiveAt = DateTime.MinValue;
+
+        int SlotOfKey(string key)
+        {
+            var k = (key ?? "").Trim();
+            if (k.Length != 1 || !char.IsDigit(k[0])) return -1;
+            int d = k[0] - '0';
+            return d == 0 ? 9 : d - 1;
+        }
+
+        void MeasureLoopIdle(Frame f)
+        {
+            int slot = SlotOfKey(cfg.KeyLoop);
+            if (slot < 0) return;
+            double b, rg; Vision.IconLook(f, Ref.MainRowX + slot * Ref.SlotPitch, Ref.MainRowY, out b, out rg);
+            loopBright = b; loopRG = rg;
+        }
+
+        // Chamado a cada quadro na luta: guarda a última vez que o ícone do 1 piscou/girou.
+        void WatchLoop(Frame f)
+        {
+            int slot = SlotOfKey(cfg.KeyLoop);
+            if (slot < 0 || double.IsNaN(loopBright)) return;
+            double b, rg; Vision.IconLook(f, Ref.MainRowX + slot * Ref.SlotPitch, Ref.MainRowY, out b, out rg);
+            if (Math.Abs(rg - loopRG) > 0.2 || Math.Abs(b - loopBright) > 0.1 * loopBright) loopActiveAt = DateTime.Now;
+        }
+
+        // null = não dá para saber (tecla não é 1–0 ou sem medida parado)
+        bool? LoopOn
+        {
+            get
+            {
+                if (SlotOfKey(cfg.KeyLoop) < 0 || double.IsNaN(loopBright)) return null;
+                return (DateTime.Now - loopActiveAt).TotalSeconds < 3.0;
+            }
+        }
+
+        // Liga o 1 e confere em até 3 s que o ícone começou a piscar/girar; tenta 2 vezes.
+        void EnsureLoopOn()
+        {
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                if (LoopOn == true) return;
+                Key(cfg.KeyLoop);
+                lastSpellAt = DateTime.Now;
+                Log(attempt == 1 ? "Ataque " + cfg.KeyLoop + " (em loop)" : "O " + cfg.KeyLoop + " não ligou — apertando de novo", LogKind.Action);
+                if (LoopOn == null) return;
+                var end = DateTime.Now.AddSeconds(3);
+                while (DateTime.Now < end)
+                {
+                    Wait(120);
+                    var f = Cap();
+                    if (!HostileAlive(f)) return;
+                    WatchLoop(f);
+                    if (LoopOn == true) { Log("O " + cfg.KeyLoop + " está ligado (ícone girando)", LogKind.Good); return; }
+                    if (FacingError(f)) { Point? p = null; FixFacing(ref p, cfg.KeyLoop); break; }
+                }
+            }
+        }
+
+        // Waits the global cooldown left by the last spell we pressed (buff, pet, attack).
+        void WaitGcd()
+        {
+            int left = (int)(1700 - (DateTime.Now - lastSpellAt).TotalMilliseconds);
+            if (left > 0) Wait(left);
+        }
+
+        // Presses the opener until its debuff shows under the target frame.
+        // Teclas da abertura, na ordem: "3,2" = aperta 3 (confere o debuff), depois 2, e só então o loop (1).
+        string[] OpenerKeys
+        {
+            get
+            {
+                var keys = (cfg.KeyOpener ?? "").Split(new[] { ',', ' ', ';', '+' }, StringSplitOptions.RemoveEmptyEntries);
+                return keys.Length > 0 ? keys : new[] { "3" };
+            }
+        }
+
+        bool Opener()
+        {
+            var keys = OpenerKeys;
+            string first = keys[0];
+            WaitGcd();
+            bool landed = false;
+            for (int attempt = 1; attempt <= 4 && !landed; attempt++)
+            {
+                Key(first);
+                lastSpellAt = DateTime.Now;
+                Log(attempt == 1 ? "Ataque " + first : "Ataque " + first + " de novo (não pegou)", LogKind.Action);
+                var end = DateTime.Now.AddMilliseconds(Math.Max(700, cfg.OpenerDelayMs));
+                while (DateTime.Now < end)
+                {
+                    Wait(120);
+                    var f = Cap();
+                    if (!HostileAlive(f)) return false;
+                    if (Vision.TargetHasDebuff(f)) { landed = true; break; }
+                    string ek = ErrorKind(f);
+                    if (DropIfOutOfRange(f, ek, null)) return false;
+                    if (ek == "frente") { Point? p = null; FixFacing(ref p, first); break; }
+                }
+            }
+            if (!landed) Log("O ataque " + first + " não aplicou no alvo — seguindo", LogKind.Warn);
+            for (int i = 1; i < keys.Length; i++)
+                if (!NextSpell(keys[i])) return false;
+            WaitGcd();
+            return HostileAlive(Cap());
+        }
+
+        // Ataques seguintes da abertura (ex.: o 2). Espera o tempo de recarga, aperta e espera o feitiço
+        // terminar (um debuff novo aparece embaixo do alvo, ou até SecondDelayMs) antes do próximo — senão o 1 o cancelaria.
+        bool NextSpell(string key)
+        {
+            WaitGcd();
+            for (int attempt = 1; attempt <= 3; attempt++)
+            {
+                var f0 = Cap();
+                if (!HostileAlive(f0)) return false;
+                int before = Vision.TargetDebuffCount(f0);
+                Key(key);
+                lastSpellAt = DateTime.Now;
+                Log(attempt == 1 ? "Ataque " + key : "Ataque " + key + " de novo", LogKind.Action);
+                var end = DateTime.Now.AddMilliseconds(cfg.SecondDelayMs);
+                bool retry = false;
+                while (DateTime.Now < end)
+                {
+                    Wait(120);
+                    var f = Cap();
+                    if (!HostileAlive(f)) return false;
+                    if (Vision.TargetDebuffCount(f) > before) { Log("O " + key + " está em cima do mob", LogKind.Good); Wait(150); return true; }
+                    string ek = ErrorKind(f);
+                    if (DropIfOutOfRange(f, ek, null)) return false;
+                    if (ek == "frente") { Point? p = null; FixFacing(ref p, key); retry = true; break; }
+                    if (ek == "outro" && (DateTime.Now - lastSpellAt).TotalMilliseconds < 900) { Wait(600); retry = true; break; }   // "ainda não está pronto"
+                }
+                if (!retry && attempt == 3) break;
+                if (!retry) Log("O " + key + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
+                WaitGcd();
+            }
+            Log("O " + key + " não apareceu no mob depois de 3 tentativas — seguindo com o " + cfg.KeyLoop, LogKind.Warn);
+            return true;
+        }
+
+        int OpenerSlot()
+        {
+            var k = OpenerKeys[0].Trim();
+            if (k.Length != 1 || !char.IsDigit(k[0])) return -1;
+            int d = k[0] - '0';
+            return d == 0 ? 9 : d - 1;
+        }
+
+        // Turns until the target's nameplate (yellow border) is on screen and centred.
+        // Spells only go off with the mob in front of the character.
+        bool FaceTarget(ref Point? plate)
+        {
+            lastFaceAt = DateTime.Now;
+            int stepMs = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
+            // procura em leque: E 45°, Q 90° (fica em -45°), E 135°, Q 180°... até achar a barra do alvo
+            int[] offsets = { 0, 1, -1, 2, -2, 3, -3, 4 };
+            int cur = 0;
+            foreach (int o in offsets)
+            {
+                if (o != cur) { TurnMs((o - cur) * stepMs); cur = o; }
+                var f = Cap();
+                if (Vision.TargetHp(f) <= 0) return false;
+                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp != null)
+                {
+                    plate = new Point(tp.FullCx, tp.Cy);
+                    for (int i = 0; i < 4; i++)                 // centraliza com Q/E (câmera e personagem juntos)
+                    {
+                        int dx = tp.FullCx - f.W / 2;
+                        if (Math.Abs(dx) <= f.W * 0.05) break;
+                        if (i == 0) Log("Virando " + (dx > 0 ? "para a direita (E)" : "para a esquerda (Q)") + " para ficar de frente pro mob", LogKind.Action);
+                        Turn(f, dx, tp.Cy);
+                        f = Cap();
+                        tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                        if (tp == null) break;
+                        plate = new Point(tp.FullCx, tp.Cy);
+                    }
+                    lastFaceAt = DateTime.Now;
+                    return true;
+                }
+                if (o == 0) { Step = "Virando para achar o mob"; Log("Mob fora da tela — girando (Q/E) até ficar de frente", LogKind.Action); }
+            }
+            Log("Dei uma volta inteira e não vi a barra do alvo", LogKind.Warn);
+            return false;
+        }
+
+        DateTime lastFaceAt = DateTime.MinValue;
+
+        // "O alvo precisa estar à sua frente": a barra do mob pode estar no meio da tela e mesmo assim
+        // o mob estar atrás/do lado do personagem (colado nele, ou câmera girada). Então gira com Q/E
+        // em ângulos diferentes e, em cada um, aperta o ataque e espera a mensagem vermelha sumir.
+        // Os ângulos que já resolveram antes são tentados primeiro (o bot "aprende" com o que funciona).
+        readonly Dictionary<int, int> facingWins = new Dictionary<int, int>();
+
+        void LoadLearned()
+        {
+            facingWins.Clear();
+            foreach (var part in (cfg.FacingWins ?? "").Split(','))
+            {
+                var kv = part.Split(':'); int d, w;
+                if (kv.Length == 2 && int.TryParse(kv[0], out d) && int.TryParse(kv[1], out w)) facingWins[d] = w;
+            }
+        }
+
+        // Mede a velocidade real do giro (Q/E) pelo minimapa, que gira junto com o personagem.
+        // Dois pulsos (250 e 500 ms) para descontar o atraso de cada tecla. Volta para a mesma direção no fim.
+        void CalibrateTurn()
+        {
+            if (InCombat || PetAttacked || MeAttacked) return;
+            Step = "Medindo a velocidade do giro (minimapa)";
+            double s1, s2;
+            var a = Cap(); Hold(cfg.TurnRightKey, 250); Wait(250); var b = Cap();
+            double d1 = Vision.MinimapRotation(a, b, out s1);
+            Hold(cfg.TurnLeftKey, 250); Wait(250);
+            a = Cap(); Hold(cfg.TurnRightKey, 500); Wait(250); b = Cap();
+            double d2 = Vision.MinimapRotation(a, b, out s2);
+            Hold(cfg.TurnLeftKey, 500); Wait(200);
+            double rate = (d2 - d1) / 0.25;
+            if (s1 < 0.6 || s2 < 0.6 || d2 < 5)
+            {
+                Log(string.Format("Não deu para medir o giro pelo minimapa (o minimapa gira? confiança {0:0.00}/{1:0.00}). Uso {2:0}°/s.", s1, s2, cfg.TurnDegPerSec), LogKind.Warn);
+                return;
+            }
+            if (rate < 90 || rate > 400) { Log(string.Format("Medida de giro estranha ({0:0}°/s) — mantive {1:0}°/s", rate, cfg.TurnDegPerSec), LogKind.Warn); return; }
+            cfg.TurnDegPerSec = Math.Round(rate); cfg.TurnCalibrated = DateTime.Now.ToString("yyyy-MM-dd"); cfg.Save();
+            Log(string.Format("Giro medido: {0:0}°/s (250 ms = {1:0}°, 500 ms = {2:0}°)", rate, d1, d2), LogKind.Good);
+        }
+
+        void FixFacing(ref Point? plate, string attackKey)
+        {
+            lastFaceAt = DateTime.Now;
+            var f = Cap();
+            var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+            int sideTurned = 0;   // graus já virados para o lado do mob
+            if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.03)
+            {
+                // mob para um lado: vira o ângulo calculado e, se ainda não deu, mais 30° de cada vez para o mesmo lado
+                int dir = tp.FullCx > f.W / 2 ? 1 : -1;
+                int ms = TurnMsFor(f, tp.FullCx - f.W / 2, tp.Cy);
+                int deg0 = (int)Math.Round(Math.Abs(ms) * cfg.TurnDegPerSec / 1000);
+                Log("Virando " + (dir > 0 ? "para a direita (E) " : "para a esquerda (Q) ") + deg0 + "° — mob de lado", LogKind.Action);
+                TurnMs(ms); sideTurned = deg0 * dir;
+                if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
+                if (FacingOk()) { Log("De frente pro mob", LogKind.Good); return; }
+                for (int i = 0; i < 3; i++)
+                {
+                    if (!HostileAlive(Cap())) return;
+                    Log("Ainda não — mais 30° " + (dir > 0 ? "(E)" : "(Q)"), LogKind.Action);
+                    TurnMs(dir * (int)Math.Round(30 / cfg.TurnDegPerSec * 1000)); sideTurned += 30 * dir;
+                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
+                    if (FacingOk()) { Log("De frente pro mob", LogKind.Good); return; }
+                }
+            }
+            var tries = new List<int> { 180, 90, -90, 45, -45, 135, -135 };
+            tries.Sort((a, b) => Wins(b).CompareTo(Wins(a)));         // os que já deram certo primeiro
+            int stepPer45 = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
+            int cur = 0;
+            if (sideTurned != 0) { TurnMs(-(int)Math.Round(sideTurned / cfg.TurnDegPerSec * 1000)); }   // volta ao rumo inicial antes da lista
+            foreach (int deg in tries)
+            {
+                if (!HostileAlive(Cap())) return;
+                int delta = deg - cur;
+                Log("Não estou de frente — girando " + (delta > 0 ? "E (direita) " : "Q (esquerda) ") + Math.Abs(delta) + "°", LogKind.Action);
+                TurnMs(delta / 45 * stepPer45);
+                cur = deg;
+                if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
+                if (FacingOk())
+                {
+                    int w; facingWins.TryGetValue(deg, out w); facingWins[deg] = w + 1;
+                    cfg.FacingWins = string.Join(",", facingWins.Select(kv => kv.Key + ":" + kv.Value).ToArray()); cfg.Save();
+                    Log("De frente pro mob (" + deg + "°)", LogKind.Good);
+                    lastFaceAt = DateTime.Now;
+                    return;
+                }
+            }
+            Log("Tentei todos os lados e o WoW continua dizendo que não estou de frente", LogKind.Warn);
+            Shot("de_frente_falhou");
+            lastFaceAt = DateTime.Now;
+        }
+
+        int Wins(int deg) { int w; return facingWins.TryGetValue(deg, out w) ? w : 0; }
+
+        // Depois de virar e atacar: deu certo se a mensagem vermelha some e não volta por ~2 s.
+        bool FacingOk()
+        {
+            var end = DateTime.Now.AddSeconds(5);
+            DateTime clearSince = DateTime.MinValue;
+            while (DateTime.Now < end)
+            {
+                Wait(150);
+                var f = Cap();
+                if (!HostileAlive(f)) return true;
+                if (Vision.ErrorText(f)) clearSince = DateTime.MinValue;
+                else
+                {
+                    if (clearSince == DateTime.MinValue) clearSince = DateTime.Now;
+                    if ((DateTime.Now - clearSince).TotalSeconds >= 1.5) return true;
+                }
+            }
+            return false;
+        }
+
+        // Red WoW message about facing ("...de frente...") → turn with Q/E. Other errors (alcance, pronto) are not about facing.
+        // Mensagem vermelha do WoW: "frente" (virar), "alcance" (longe), "outro" ou "" (nenhuma).
+        string ErrorKind(Frame f)
+        {
+            if ((DateTime.Now - lastFaceAt).TotalSeconds < 2.5) return "";   // a mensagem fica alguns segundos na tela
+            if (!Vision.ErrorText(f)) return "";
+            if (!WinOcr.Available) return "frente";
+            string msg = GameText.ReadErrorText(f);
+            if (msg.Length > 0 && msg != lastErrorLogged) { lastErrorLogged = msg; Log("WoW disse: \"" + msg + "\"", LogKind.Warn); }
+            string m = msg.ToLowerInvariant();
+            if (m.Contains("alcance") || m.Contains("longe") || m.Contains("distante")) return "alcance";
+            if (m.Contains("frente") || m.Contains("olhando") || m.Contains("virad") || m.Length == 0) return "frente";
+            return "outro";
+        }
+
+        bool FacingError(Frame f) { return ErrorKind(f) == "frente"; }
+
+        // "Fora de alcance" num mob que nem foi tocado (100%): não é quem está batendo — larga.
+        int rangeWalked;          // ms andados nesta puxada por causa de "Fora de alcance"
+        const int HuntWalkMaxMs = 6000;
+
+        bool DropIfOutOfRange(Frame f, string kind, Point? plate)
+        {
+            if (kind != "alcance") return false;
+            // caçando: o mob foi escolhido por nós — anda até ele (pedido de 04/12) em vez de largar.
+            // (vale também com o pet já batendo nele: a vida dele não está mais em 100%)
+            if (!cfg.OnlyDefend && RecentlyOurs && rangeWalked < HuntWalkMaxMs)
+            {
+                if (rangeWalked == 0) { Log("Fora de alcance — andando até o mob (W)", LogKind.Action); StuckReset(); }
+                Step = "Andando até o mob";
+                WalkMs(700); rangeWalked += 700;
+                if (StuckAfterWalk(700)) { rangeWalked = HuntWalkMaxMs; if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(60))); ClearTarget(); return true; }
+                lastFaceAt = DateTime.Now;          // a mensagem antiga continua na tela por uns segundos
+                return false;
+            }
+            if (Vision.TargetHp(f) < 0.995) return false;
+            Log("Mob fora de alcance e sem briga com a gente — larguei ele", LogKind.Info);
+            if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(30)));
+            lastFaceAt = DateTime.Now;
+            ClearTarget();
+            return true;
+        }
+
+        string lastErrorLogged = "";
+
+        bool Approach(ref Point? plate, bool aggro)
+        {
+            Step = "Mirando no mob";
+            int maxWalk = aggro ? 0 : (int)(cfg.MaxWalkSec * 1000);
+            if (!aggro && !cfg.OnlyDefend) maxWalk = Math.Max(maxWalk, HuntWalkMaxMs);
+            int walked = 0, turns = 0;
+            var giveUp = DateTime.Now.AddSeconds(10);
+            while (true)
+            {
+                var f = Cap();
+                if (Vision.TargetHp(f) <= 0) { Log("Alvo sumiu antes do ataque", LogKind.Warn); return false; }
+                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp != null)
+                {
+                    plate = new Point(tp.FullCx, tp.Cy);
+                    int dx = tp.FullCx - f.W / 2;
+                    if (Math.Abs(dx) > f.W * 0.07 && turns < 6) { Turn(f, dx, tp.Cy); turns++; continue; }
+                }
+                else if (turns < 6) { turns = 6; FaceTarget(ref plate); continue; }
+                if (!OutOfRange(f)) return true;
+                if (aggro) { Step = "Esperando o mob chegar"; if (DateTime.Now > giveUp) return true; Wait(200); continue; }
+                if (walked >= maxWalk)
+                {
+                    Log(maxWalk == 0 ? "Mob fora de alcance — não ando (Ajustes → Andar até)" : "Mob longe demais — largando esse", LogKind.Info);
+                    if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(cfg.OnlyDefend ? 20 : 60)));
+                    if (!cfg.OnlyDefend && pullDist > 0)
+                    {
+                        tooFar.Add(pullDist); if (tooFar.Count > 5) tooFar.RemoveAt(0);
+                        Log(string.Format("Aprendi: mob a {0:0.00} da tela é longe demais — limite agora {1:0.00}", pullDist, HuntLimit()), LogKind.Info);
+                    }
+                    ClearTarget();
+                    return false;
+                }
+                if (walked == 0) { Log("Fora de alcance — andando um pouco até o mob", LogKind.Action); StuckReset(); }
+                Step = "Andando até o mob";
+                int step = Math.Min(300, maxWalk - walked);
+                WalkMs(step); walked += step;
+                if (StuckAfterWalk(step)) { walked = maxWalk; continue; }
+            }
+        }
+
+        // ---------------- fight / loot ----------------
+
+        int debuffMax; DateTime debuffLowSince = DateTime.MaxValue, lastReapply = DateTime.MinValue;
+
+        void Fight(Point? plate)
+        {
+            Step = "Matando o mob";
+            var start = DateTime.Now;
+            double lastHp = 2; var lastChange = DateTime.Now;
+            int restarts = 0, goneCount = 0;
+            bool frameSeen = false;
+            debuffMax = 0; debuffLowSince = DateTime.MaxValue;
+            while (true)
+            {
+                var f = Cap();
+                double hp = Vision.TargetHp(f);
+                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp != null) plate = new Point(tp.FullCx, tp.Cy);
+                if (hp > 0)
+                {
+                    goneCount = 0; frameSeen = true;
+                    if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
+                    WatchLoop(f);
+                    int deb = Vision.TargetDebuffCount(f);
+                    debuffMax = Math.Max(debuffMax, deb);
+                    if (deb < debuffMax) { if (debuffLowSince == DateTime.MaxValue) debuffLowSince = DateTime.Now; }
+                    else debuffLowSince = DateTime.MaxValue;
+                    // um debuff acabou (o 2 que segura o mob, ou o 3) e o mob ainda tem vida: reaplica e religa o 1
+                    if (debuffLowSince != DateTime.MaxValue && (DateTime.Now - debuffLowSince).TotalSeconds > 1.0
+                        && hp > 0.15 && (DateTime.Now - lastReapply).TotalSeconds > 6)
+                    {
+                        lastReapply = DateTime.Now; debuffLowSince = DateTime.MaxValue;
+                        Log("Um debuff saiu do mob (" + deb + "/" + debuffMax + ") — reaplicando " + string.Join(" e ", OpenerKeys.Skip(1).DefaultIfEmpty(OpenerKeys[0]).ToArray()), LogKind.Action);
+                        foreach (var k in OpenerKeys.Skip(1).DefaultIfEmpty(OpenerKeys[0])) if (!NextSpell(k)) break;
+                        loopActiveAt = DateTime.MinValue;
+                        EnsureLoopOn();
+                        lastChange = DateTime.Now;
+                        Wait(150); continue;
+                    }
+                    if (LoopOn == false && (DateTime.Now - lastSpellAt).TotalSeconds > 3)
+                    {
+                        Log("O " + cfg.KeyLoop + " desligou — ligando de novo", LogKind.Warn);
+                        EnsureLoopOn();
+                        lastChange = DateTime.Now;
+                    }
+                    string ek = ErrorKind(f);
+                    if (DropIfOutOfRange(f, ek, plate)) return;
+                    if (ek == "frente")
+                    {
+                        FixFacing(ref plate, cfg.KeyLoop);
+                        lastChange = DateTime.Now;
+                    }
+                    else if ((DateTime.Now - lastChange).TotalSeconds > 3)
+                    {
+                        if (++restarts > 5)
+                        {
+                            Log("5 tentativas e o mob não perde vida — largo ele e procuro outro que esteja atacando", LogKind.Warn);
+                            if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(30)));
+                            ClearTarget(); return;
+                        }
+                        Log("O mob não está perdendo vida — virando de frente pra ele", LogKind.Warn);
+                        FaceTarget(ref plate);
+                        if (LoopOn != true) { loopActiveAt = DateTime.MinValue; EnsureLoopOn(); }
+                        lastChange = DateTime.Now;
+                    }
+                }
+                else if (++goneCount >= 2)
+                {
+                    bool frame = Vision.TargetFramePresent(f);
+                    if (frameSeen && (lastHp <= 0.35 || frame)) break;      // died
+                    Log("Alvo perdido", LogKind.Warn);
+                    Shot("alvo_perdido");
+                    return;
+                }
+                if ((DateTime.Now - start).TotalSeconds > 150) { Log("Luta passou de 150 s — largando", LogKind.Warn); ClearTarget(); return; }
+                Wait(150);
+            }
+
+            Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now;
+            RecordFightCost();
+            Log("Mob morto! (" + Kills + ")", LogKind.Good);
+            petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
+            ReadXp();
+            ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
+            if (cfg.AutoLoot) Loot(plate);
+        }
+
+        // ---------------- descanso: dá para puxar mais um mob? ----------------
+        // Guarda quanto de vida / mana / vida do pet as últimas lutas gastaram. Só puxa o próximo mob se,
+        // depois de mais uma luta igual, ainda sobrar margem; senão espera encher (pedido de 04/12).
+        double[] fightStart;
+        readonly List<double[]> fightCosts = new List<double[]>();
+        bool resting;
+        readonly bool[] restLow = new bool[3];
+        DateTime restKeyAt = DateTime.MinValue, restSince;
+        static readonly string[] ResName = { "vida", "mana", "vida do pet" };
+        static readonly double[] ResMargin = { 0.30, 0.15, 0.30 };       // o que tem que sobrar depois da luta
+        static readonly double[] ResDefault = { 0.60, 0.40, 0.60 };      // antes de ter lutas medidas
+
+        void RecordFightCost()
+        {
+            if (fightStart == null) return;
+            var f = Cap();
+            var now = new[] { Vision.PlayerHp(f), Vision.PlayerMana(f), Vision.PetHp(f) };
+            var c = new double[3];
+            for (int i = 0; i < 3; i++) c[i] = fightStart[i] >= 0 && now[i] >= 0 ? Math.Max(0, fightStart[i] - now[i]) : double.NaN;
+            fightCosts.Add(c);
+            if (fightCosts.Count > 6) fightCosts.RemoveAt(0);
+            fightStart = null;
+        }
+
+        double Need(int i)
+        {
+            var v = fightCosts.Select(c => c[i]).Where(x => !double.IsNaN(x)).ToList();
+            if (v.Count == 0) return ResDefault[i];
+            return Math.Max(0.25, Math.Min(0.95, v.Average() * 1.3 + ResMargin[i]));
+        }
+
+        // true = pode puxar. false = descansando (Step mostra o porquê).
+        bool ReadyToPull(Frame f)
+        {
+            if (!cfg.RestBeforePull) { resting = false; return true; }
+            var cur = new[] { Vision.PlayerHp(f), Vision.PlayerMana(f), Vision.PetHp(f) };
+            var low = new List<string>();
+            bool any = false;
+            for (int i = 0; i < 3; i++)
+            {
+                if (cur[i] < 0) continue;                        // barra não achada: não trava a caçada por ela
+                double goal = resting ? (restLow[i] ? 0.95 : Need(i)) : Need(i);   // descansando: enche o que estava baixo
+                if (cur[i] < goal) { any = true; low.Add(ResName[i] + " " + (int)(cur[i] * 100) + "%"); }
+            }
+            if (!any)
+            {
+                if (resting) Log("Descansado — voltando a caçar", LogKind.Good);
+                resting = false; return true;
+            }
+            if (!resting)
+            {
+                for (int i = 0; i < 3; i++) restLow[i] = cur[i] >= 0 && cur[i] < Need(i);
+                resting = true; restSince = DateTime.Now;
+                Log("Não dá para mais um mob agora (" + string.Join(", ", low) + ") — descansando até encher", LogKind.Info);
+                if (!string.IsNullOrEmpty(cfg.RestKey) && cur[1] >= 0 && cur[1] < 0.7 && DateTime.Now > restKeyAt)
+                {
+                    restKeyAt = DateTime.Now.AddSeconds(30);
+                    Key(cfg.RestKey);
+                    Log("Apertei " + cfg.RestKey + " para recuperar mana", LogKind.Action);
+                }
+            }
+            else if ((DateTime.Now - restSince).TotalMinutes > 3)
+            {
+                Log("Descansei 3 min e não encheu — voltando a caçar assim mesmo", LogKind.Warn);
+                resting = false; restSince = DateTime.Now; return true;
+            }
+            Step = "Descansando: " + string.Join(" · ", low);
+            return false;
+        }
+
+        void ReadXp()
+        {
+            if (!WinOcr.Available) return;
+            var end = DateTime.Now.AddSeconds(3);
+            bool changed = false;
+            while (DateTime.Now < end)
+            {
+                var f = Cap();
+                var now = GameText.ChatInk(f);
+                double c0;
+                int s = GameText.ChatScroll(chatBase, now, out c0);
+                if (s != 0)
+                {
+                    changed = true;
+                    // s > 0: só as linhas que entraram embaixo; s = -1: chat estava vazio/apagado → a última linha de EXP
+                    var lines = s > 0 ? GameText.ReadXpLines(f, now.Length - s - 4) : GameText.ReadXpLines(f);
+                    if (s < 0 && lines.Count > 1) lines = lines.GetRange(lines.Count - 1, 1);
+                    int got = lines.Sum(l => GameText.ParseXp(l));
+                    if (got > 0) { Xp += got; chatBase = now; Log("+" + got + " EXP", LogKind.Good); return; }
+                }
+                Wait(400);
+            }
+            chatBase = GameText.ChatInk(Cap());
+            if (changed) WarnOnce("xp", "Não li a mensagem de EXP no chat \"Saque / Negociar\" desta vez.", 60);
+            else Log("Sem mensagem de EXP nesse mob (mob cinza?)", LogKind.Info);
+        }
+
+        int lootPending;                 // corpses left behind because another mob attacked
+        DateTime killAt = DateTime.MinValue;
+        bool[][] lootChatBase;           // chat no começo do loot: saque novo = o chat rolou com linha amarela/verde
+        List<string> lootSeen;           // loot lines already in the chat
+
+        bool LootAppeared(int waitMs)
+        {
+            if (!WinOcr.Available) { Wait(waitMs); return false; }
+            var end = DateTime.Now.AddMilliseconds(waitMs);
+            do
+            {
+                Wait(300);
+                var f = Cap();
+                // 1) o chat rolou e as linhas novas têm cor de saque (funciona com linhas iguais e com loot só de itens)
+                if (lootChatBase != null)
+                {
+                    var now = GameText.ChatInk(f);
+                    double c0; int sc = GameText.ChatScroll(lootChatBase, now, out c0);
+                    if (sc != 0 && GameText.LootInk(f, sc > 0 ? now.Length - sc - 2 : 0) > 15)
+                    { lootChatBase = now; lootConfirmed = true; LastProgress = DateTime.Now; Log("Loot pego", LogKind.Good); return true; }
+                }
+                // 2) jeito antigo: texto amarelo novo
+                var cur = GameText.ReadLootLines(f);
+                var got = lootSeen == null ? new List<string>() : GameText.NewLines(lootSeen, cur);
+                if (cur.Count > 0 || lootSeen == null) lootSeen = cur;
+                if (got.Count > 0) { lootChatBase = GameText.ChatInk(f); lootConfirmed = true; LastProgress = DateTime.Now; Log("Loot: " + string.Join(" · ", got.Select(GameText.ShortLoot)), LogKind.Good); return true; }
+            } while (DateTime.Now < end);
+            return false;
+        }
+
+        // Loot right after a kill. Tries, in order, checking the chat ("Você saqueia…") after each:
+        // A) Interact key on the dead target, B) Interact key on the nearest corpse in front,
+        // C) right-click where the mob was standing.
+        // ---------------- loot com "Mover por clique" (05/12) ----------------
+        // Com a opção do WoW ligada, Interagir (F) com o corpo selecionado faz o personagem ANDAR SOZINHO até ele e
+        // pegar o loot (testado pelo usuário). O bot mede quanto tempo o personagem andou (coordenadas mudando).
+        // Se parar no meio do caminho sem loot (cerca, pedra — print de 05/12), contorna: 1º pula andando,
+        // 2º recua e vai de lado pela esquerda (A), 3º pela direita (D), e aperta F de novo depois de cada um.
+        // Cada movimento fica numa lista e, no fim, é desfeito de trás para frente para voltar onde estava
+        // (andar para a frente se desfaz com 180° + W + 180°, pulando se travar). Isso não entra no diário.
+        // Devolve 1 = pegou o loot, 2 = foi até o corpo e não veio loot, 0 = o F não fez o personagem andar.
+        int ClickMoveLoot(Point? plate)
+        {
+            var f0 = Cap();
+            // tempo de caminhada esperado pela distância da última plaquinha (mesma conta do WalkToCorpse)
+            double expectMs = 2500;
+            if (plate.HasValue)
+            {
+                double dx = plate.Value.X - f0.W / 2.0, dy = plate.Value.Y - f0.H * 0.55;
+                expectMs = Math.Min(7000, 1500 + Math.Sqrt(dx * dx + dy * dy) / f0.H * 9000);
+            }
+            var moves = new List<KeyValuePair<char, int>>();   // C = andou pelo F, J = pulou p/ frente, B = recuou, L/R = de lado
+            bool got = false; double walkedTotal = 0;
+            Step = "Indo até o corpo (Mover por clique)";
+            for (int attempt = 0; attempt < 4 && !got; attempt++)
+            {
+                bool moved; int ms = ClickWalk(out got, out moved);
+                if (moved || ms >= 700) { moves.Add(new KeyValuePair<char, int>('C', ms)); walkedTotal += ms; }
+                if (got || MustFightNow) break;
+                if (attempt == 0 && !moved) return 0;                                    // o F não andou
+                if (walkedTotal >= expectMs * 0.7) break;                               // chegou: o mob não tinha loot
+                var g = Cap();
+                if (!(Vision.TargetFramePresent(g) && Vision.TargetHp(g) <= 0)) break;   // perdeu o corpo selecionado
+                if (attempt == 0)
+                {
+                    Log("Parou no caminho até o corpo (obstáculo?) — pulando", LogKind.Action);
+                    JumpForward(700); moves.Add(new KeyValuePair<char, int>('J', 700));
+                }
+                else if (attempt == 1)
+                {
+                    Log("Ainda bloqueado — contornando pela esquerda", LogKind.Action);
+                    Hold("S", 400); moves.Add(new KeyValuePair<char, int>('B', 400));
+                    Hold("A", 1000); moves.Add(new KeyValuePair<char, int>('L', 1000));
+                }
+                else if (attempt == 2)
+                {
+                    Log("Ainda bloqueado — contornando pela direita", LogKind.Action);
+                    Hold("D", 2000); moves.Add(new KeyValuePair<char, int>('R', 2000));
+                }
+                else break;
+            }
+            if (moves.Count > 0 && moves.Sum(m => m.Value) >= 700)
+            {
+                Log(string.Format("Andei {0:0.0} s até o corpo — voltando para onde eu estava", moves.Sum(m => m.Value) / 1000.0), LogKind.Action);
+                Step = "Voltando do corpo";
+                int half = (int)Math.Round(180 / cfg.TurnDegPerSec * 1000);
+                for (int i = moves.Count - 1; i >= 0; i--)
+                {
+                    var m = moves[i];
+                    if (m.Key == 'C' || m.Key == 'J')
+                    {
+                        Hold(cfg.TurnRightKey, half);
+                        ForwardJumpingIfStuck(m.Value);
+                        Hold(cfg.TurnRightKey, half);
+                    }
+                    else if (m.Key == 'B') Hold("W", m.Value);
+                    else if (m.Key == 'L') Hold("D", m.Value);
+                    else if (m.Key == 'R') Hold("A", m.Value);
+                }
+            }
+            if (!got) Log("Não peguei loot desse corpo (sem loot ou caminho bloqueado)", LogKind.Info);
+            return got ? 1 : 2;
+        }
+
+        // Aperta F e acompanha a caminhada do "Mover por clique": devolve quantos ms andou.
+        int ClickWalk(out bool got, out bool moved)
+        {
+            got = false; moved = false;
+            var start = DateTime.Now;
+            MapPos? last = GameText.ReadCoords(Cap());
+            Key(cfg.InteractKey);
+            DateTime lastChange = DateTime.MinValue, lootAt = DateTime.MinValue;
+            bool pressedAgain = false;
+            while ((DateTime.Now - start).TotalSeconds < 10)
+            {
+                if (LootAppeared(250)) { got = true; lootAt = DateTime.Now; break; }
+                if (MustFightNow) break;
+                var p = GameText.ReadCoords(Cap());
+                if (p.HasValue && last.HasValue && p.Value.Dist(last.Value) >= 0.05) { moved = true; lastChange = DateTime.Now; }
+                if (p.HasValue) last = p;
+                double since = (DateTime.Now - (moved ? lastChange : start)).TotalSeconds;
+                // parado e sem loot: corpo colado (não precisa andar) ou o loot ainda não liberou — aperta F de novo
+                if (!moved && !pressedAgain && since > 0.9) { pressedAgain = true; Key(cfg.InteractKey); }
+                if (!moved && since > 2.2) break;
+                if (moved && since > 1.5) { Key(cfg.InteractKey); if (LootAppeared(900)) { got = true; lootAt = DateTime.Now; } break; }
+            }
+            double ms = moved ? (lastChange - start).TotalMilliseconds + 300 : 0;
+            if (got) ms = Math.Max(ms, (lootAt - start).TotalMilliseconds - 500);
+            return (int)Math.Max(0, Math.Min(9000, ms));
+        }
+
+        void JumpForward(int ms)
+        {
+            Input.Down("W");
+            try { Wait(60); Key("SPACE"); Wait(ms - 60); }
+            finally { Input.Up("W"); }
+        }
+
+        // Anda para a frente; se as coordenadas não mudarem por ~1,2 s, pula (para passar a cerca de volta).
+        void ForwardJumpingIfStuck(int ms)
+        {
+            var p0 = WinOcr.Available ? GameText.ReadCoords(Cap()) : null;
+            var lastMove = DateTime.Now;
+            Input.Down("W");
+            try
+            {
+                var end = DateTime.Now.AddMilliseconds(ms);
+                while (DateTime.Now < end)
+                {
+                    Wait(Math.Min(300, Math.Max(1, (int)(end - DateTime.Now).TotalMilliseconds)));
+                    if (!WinOcr.Available) continue;
+                    var p = GameText.ReadCoords(Cap());
+                    if (p.HasValue && p0.HasValue && p.Value.Dist(p0.Value) >= 0.05) { p0 = p; lastMove = DateTime.Now; }
+                    else if ((DateTime.Now - lastMove).TotalSeconds > 1.2) { Key("SPACE"); lastMove = DateTime.Now; end = end.AddMilliseconds(500); }
+                }
+            }
+            finally { Input.Up("W"); }
+        }
+
+        // Pegar o loot: chega do lado do corpo (pedido de 04/12 — print: corpo a uns metros e o F não pegava).
+        // Vira para onde o mob morreu (última plaquinha) e anda para a frente (W) em passos de 400 ms apertando
+        // Interagir a cada passo. Não depende da mensagem "longe demais" (nem sempre aparece). Com a mensagem anda
+        // até 4 s; sem ela até 2,4 s (o mob pode não ter loot — EXP vale mais que loot). O caminho volta pelo diário.
+        bool WalkToCorpse(Point? plate)
+        {
+            if (!WinOcr.Available) return false;
+            var f = Cap();
+            if (plate.HasValue)
+            {
+                int dx = plate.Value.X - f.W / 2;
+                if (Math.Abs(dx) > f.W * 0.06) { Turn(f, dx, plate.Value.Y); Wait(150); }
+            }
+            lastFaceAt = DateTime.MinValue;
+            bool farMsg = ErrorKind(Cap()) == "alcance";
+            int walked = 0;
+            // mob de longe (que ataca à distância) morre longe: quanto mais longe a última plaquinha, mais pode andar
+            int limit = farMsg ? 4000 : 2400;
+            if (plate.HasValue)
+            {
+                double dx = plate.Value.X - f.W / 2.0, dy = plate.Value.Y - f.H * 0.55;
+                double d = Math.Sqrt(dx * dx + dy * dy) / f.H;
+                limit = Math.Max(limit, Math.Min(7000, (int)(1500 + d * 9000)));
+            }
+            Log(farMsg ? "Corpo longe — andando até ele para pegar o loot" : "Indo até o corpo para pegar o loot", LogKind.Action);
+            StuckReset();
+            while (walked < (farMsg ? Math.Max(limit, 4000) : limit))
+            {
+                if (MustFightNow) return false;
+                Step = "Andando até o corpo";
+                WalkMs(400); walked += 400;
+                if (StuckAfterWalk(400)) return false;
+                lastFaceAt = DateTime.MinValue;
+                Key(cfg.InteractKey);
+                if (LootAppeared(700)) return true;
+                string ek = ErrorKind(Cap());
+                if (ek == "alcance") farMsg = true;
+                else if (ek == "frente") { Point? p = null; FixFacing(ref p, cfg.InteractKey); }
+            }
+            Log("Não cheguei no corpo (ou o mob não tinha loot) — seguindo", LogKind.Info);
+            return false;
+        }
+
+        // Conta ouro e itens das linhas novas do chat depois do loot (mesmo método da EXP: quanto o chat rolou),
+        // e para de lotear se o WoW disser que a bolsa está cheia.
+        void Loot(Point? plate)
+        {
+            if (BagFull) return;
+            bool[][] before = WinOcr.Available ? GameText.ChatInk(Cap()) : null;
+            lootConfirmed = false;
+            int pendingBefore = lootPending;
+            LootInner(plate);
+            if (before == null) return;
+            // Conferência (05/12): se nada de saque entrou no chat, tenta de novo uma vez — G (corpo) + F.
+            if (!lootConfirmed && lootPending == pendingBefore && !MustFightNow && !BagFull)
+            {
+                Wait(700);
+                if (!LootAppeared(300))
+                {
+                    Log("Conferência: o loot não entrou no chat — tentando de novo (G + F)", LogKind.Action);
+                    Key(cfg.LastTargetKey); Wait(300);
+                    var g = Cap();
+                    if (HostileAlive(g)) ClearTarget();
+                    else if (Vision.TargetFramePresent(g) || Vision.TargetHp(g) == 0)
+                    {
+                        if (cfg.ClickMoveLoot) ClickMoveLoot(null);
+                        else { Key(cfg.InteractKey); LootAppeared(1500); }
+                    }
+                }
+                if (!lootConfirmed)
+                {
+                    LootMissed++;
+                    Log("Conferência: esse corpo ficou sem loot (" + LootMissed + " na caçada) — pode ser mob sem loot", LogKind.Warn);
+                }
+            }
+            Wait(500);
+            var f = Cap();
+            if (Vision.ErrorText(f))
+            {
+                string e = GameText.ReadErrorText(f).ToLowerInvariant();
+                if (e.Contains("chei") || e.Contains("espaço") || e.Contains("espaco"))
+                {
+                    BagFull = true;
+                    Log("Bolsa cheia! Parei de pegar loot — a caçada segue só pela EXP.", LogKind.Warn);
+                    RaiseAlert("Bolsa cheia no WoW — o bot parou de pegar loot.");
+                }
+            }
+            var now = GameText.ChatInk(f);
+            double c0; int sc = GameText.ChatScroll(before, now, out c0);
+            if (sc == 0) return;
+            var lines = GameText.ReadChatLines(f, sc > 0 ? now.Length - sc - 4 : -1);
+            if (sc < 0 && lines.Count > 3) lines = lines.GetRange(lines.Count - 3, 3);
+            long cu = lines.Sum(l => GameText.ParseMoney(l)); int it = lines.Sum(l => GameText.ParseItems(l));
+            if (cu > 0 || it > 0)
+            {
+                Copper += cu; Items += it;
+                Log("Saque: " + (cu > 0 ? History.Money(cu) : "") + (cu > 0 && it > 0 ? " · " : "") + (it > 0 ? it + " item(ns)" : ""), LogKind.Good);
+            }
+        }
+
+        void LootInner(Point? plate)
+        {
+            if (WinOcr.Available && lootSeen == null) lootSeen = GameText.ReadLootLines(Cap());
+            lootChatBase = GameText.ChatInk(Cap());
+            // Só deixa o loot para depois se OUTRO mob está batendo: vida (sua ou do pet) caindo depois do kill.
+            // Antes usava "em combate", que continua aceso uns segundos depois de todo kill — o loot era adiado
+            // e às vezes perdido (bug achado em 05/12).
+            Wait(400); Cap();
+            if (MustFightNow)
+            {
+                lootPending++;
+                Log("Outro mob atacando e vida baixa — luto primeiro e pego o loot depois", LogKind.Info);
+                return;
+            }
+            if (HitAfterKill) Log("Outro mob atacando — pego o loot rapidinho antes de lutar", LogKind.Info);
+            Step = "Pegando o loot";
+            Shot("corpo_no_chao");
+            Wait(300);
+            // A: seleciona o corpo com "Selecionar último inimigo" (G) e aperta Interagir (F)
+            if (!string.IsNullOrEmpty(cfg.LastTargetKey))
+            {
+                var g = Cap();
+                if (!(Vision.TargetFramePresent(g) && Vision.TargetHp(g) <= 0)) { Key(cfg.LastTargetKey); Wait(250); }
+                g = Cap();
+                if (HostileAlive(g)) ClearTarget();                   // pegou um mob vivo: não é o corpo
+                else if (cfg.ClickMoveLoot && WinOcr.Available)
+                {
+                    int r = ClickMoveLoot(plate);
+                    if (r == 1) return;                                 // pegou
+                    if (r == 2) return;                                 // andou até o corpo e não tinha loot
+                    if (WalkToCorpse(plate)) return;                    // o F não andou: "Mover por clique" desligado?
+                    plate = null;
+                }
+                else
+                {
+                    Key(cfg.InteractKey);
+                    if (LootAppeared(1200)) return;
+                    if (WalkToCorpse(plate)) return;
+                    plate = null;                                       // andou: a posição antiga na tela não vale mais
+                }
+            }
+            else
+            {
+                Key(cfg.InteractKey);
+                if (LootAppeared(1200)) return;
+            }
+            if (!WinOcr.Available) { Log("Loot: apertei " + cfg.InteractKey + " (sem leitura do chat para confirmar)", LogKind.Action); return; }
+
+            // B: botão direito onde o mob caiu — NÃO com "Mover por clique": o clique no chão faria o personagem andar
+            if (plate.HasValue && !cfg.ClickMoveLoot)
+            {
+                var f = Cap();
+                foreach (int dy in new[] { 70, 45, 100 })
+                {
+                    var p = Scr(f, plate.Value.X, plate.Value.Y + f.L(dy));
+                    if (Avoid.Contains(p)) continue;
+                    ClickAt(p, true);
+                    Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.12));
+                    if (LootAppeared(900)) { if (HostileAlive(Cap())) ClearTarget(); return; }
+                    if (HostileAlive(Cap())) { ClearTarget(); break; }  // clicked a living mob by mistake
+                }
+            }
+            // C: gira primeiro para o lado onde o mob estava (esquerda se não sei), apertando F
+            bool left = !plate.HasValue || plate.Value.X <= Cap().W / 2;
+            if (ScanLoot(left) > 0) return;
+            Log("Nenhum loot encontrado em volta (mob sem loot ou corpo longe)", LogKind.Info);
+            Shot("loot_falhou");
+        }
+
+        // Turns in 45° steps pressing the Interact key at each heading: first 3 steps to one side,
+        // then 3 to the other, then behind; finally turns back to the original heading.
+        // Giro: Q = esquerda, E = direita (no WoW do usuário); A/D andam de lado. Returns how many loots appeared.
+        int ScanLoot(bool leftFirst)
+        {
+            Step = "Procurando o corpo (girando " + (leftFirst ? "para a esquerda" : "para a direita") + ")";
+            ClearTarget();
+            int stepMs = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
+            int sgn = leftFirst ? -1 : 1;
+            int[] offsets = { 0, 1, 2, 3, -1, -2, -3, 4 };
+            int cur = 0, found = 0;
+            foreach (int o in offsets)
+            {
+                if (MustFightNow) { Log("Combate — paro de procurar loot", LogKind.Warn); break; }
+                int target = o * sgn;
+                if (target != cur) { TurnMs((target - cur) * stepMs); cur = target; }
+                Key(cfg.InteractKey);
+                if (LootAppeared(800))
+                {
+                    found++;
+                    Key(cfg.InteractKey);                   // pode ter outro corpo na mesma direção
+                    if (LootAppeared(700)) found++;
+                    if (lootPending <= 1) break;            // um corpo só: achou, para
+                }
+            }
+            if (cur != 0) TurnMs(-cur * stepMs);              // volta a olhar para onde olhava
+            return found;
+        }
+
+        // Out of combat: look for corpses left behind during a fight.
+        void LootSweep()
+        {
+            Log("Procurando loot que ficou para trás (" + lootPending + ")", LogKind.Action);
+            int found = 0;
+            // 1º: G (último inimigo = o corpo) + F, que com "Mover por clique" anda até ele
+            if (!string.IsNullOrEmpty(cfg.LastTargetKey) && cfg.ClickMoveLoot)
+            {
+                Key(cfg.LastTargetKey); Wait(300);
+                var g = Cap();
+                if (HostileAlive(g)) ClearTarget();
+                else if (Vision.TargetFramePresent(g) && ClickMoveLoot(null) == 1) found++;
+            }
+            if (found == 0) found = ScanLoot(true);
+            Shot(found > 0 ? "volta_loot_ok" : "volta_loot_nada");
+            Log(found > 0 ? "Pegou " + found + " loot(s) em volta" : "Nenhum corpo com loot ao alcance", found > 0 ? LogKind.Good : LogKind.Info);
+            lootPending = 0;
+        }
+
+        // ---------------- diagnostics (F6) ----------------
+
+        // Saves exactly what the bot sees of the WoW window, plus what it read from it.
+        public string SaveSnapshot()
+        {
+            string proc;
+            var h = Wow.ForegroundWow();
+            if (h == IntPtr.Zero) h = Wow.WindowUnderMouse(out proc);
+            if (h == IntPtr.Zero) return "!Clique no WoW e aperte F6 de novo.";
+            var f = Wow.Capture(h);
+            if (f == null) return "!Não consegui capturar a janela do WoW.";
+            string dir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string name = "NvsHunting_print_" + DateTime.Now.ToString("HHmmss") + ".png";
+            using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(dir, name), System.Drawing.Imaging.ImageFormat.Png);
+            var plates = Vision.FindNameplates(f);
+            return string.Format("Print salvo na Área de Trabalho: {0} — placas vistas: {1}, alvo {2:0}%, pet {3:0}%, combate {4}",
+                name, plates.Count, Math.Max(0, Vision.TargetHp(f)) * 100, Math.Max(0, Vision.PetHp(f)) * 100, Vision.CombatFlash(f) ? "sim" : "não");
+        }
+
+        // ---------------- calibration (F8) ----------------
+
+        // Marks the action-bar icon under the mouse. Returns a message for the log.
+        public string MarkIcon(bool buff)
+        {
+            string proc;
+            var h = Wow.WindowUnderMouse(out proc);
+            if (h == IntPtr.Zero) return "!O mouse está em cima do Nvs Hunting. Coloque o mouse em cima do ícone dentro do WoW e aperte a tecla de novo.";
+            var f = Wow.Capture(h);
+            if (f == null) return "!Não consegui capturar a janela debaixo do mouse (" + proc + ").";
+            Vision.LocateBars(f);
+            Native.POINT c; Native.GetCursorPos(out c);
+            int x = c.X - f.OX, y = c.Y - f.OY;
+            if (!f.In(x, y)) return "!O mouse não está dentro do WoW.";
+            if (!proc.StartsWith("Wow", StringComparison.OrdinalIgnoreCase))
+                Log("Aviso: a janela debaixo do mouse é \"" + proc + "\", não parece o WoW.", LogKind.Warn);
+            // snap to the nearest action-button centre when the mouse is on one
+            for (int row = 0; row < 2; row++)
+                for (int i = 0; i < (row == 0 ? Ref.TopCount : 12); i++)
+                {
+                    var sc = Vision.SlotCenter(f, row == 0, i);
+                    if (Math.Abs(sc.X - x) <= f.L(Ref.IconSize * 0.45) && Math.Abs(sc.Y - y) <= f.L(Ref.IconSize * 0.45)) { x = sc.X; y = sc.Y; }
+                }
+            double rx = Math.Round(f.RefX(x, Anchor.Center), 1), ry = Math.Round(f.RefY(y), 1);
+            if (buff)
+            {
+                // snap to the icon centre: crop a bar-icon-sized square around the mouse
+                int half = f.L(Ref.IconSize) / 2;
+                using (var crop = f.Crop(x - half, y - half, 2 * half, 2 * half))
+                {
+                    System.IO.Directory.CreateDirectory(Config.Dir);
+                    crop.Save(Config.BuffIconPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                cfg.BuffSlotX = rx; cfg.BuffSlotY = ry; cfg.Save();
+                reloadBuffIcon = true;
+                return string.Format("Ícone do BUFF marcado (posição {0:0}, {1:0}).", rx, ry);
+            }
+            {
+                int half = f.L(Ref.IconSize) / 2;
+                using (var crop = f.Crop(x - half, y - half, 2 * half, 2 * half))
+                {
+                    System.IO.Directory.CreateDirectory(Config.Dir);
+                    crop.Save(Config.PetIconPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            cfg.PetSlotX = rx; cfg.PetSlotY = ry; cfg.Save();
+            return string.Format("Ícone do PET marcado (posição {0:0}, {1:0}).", rx, ry);
+        }
+
+    }
+}

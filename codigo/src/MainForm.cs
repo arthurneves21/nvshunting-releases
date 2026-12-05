@@ -1,0 +1,726 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace NvsHunting
+{
+    static class Theme
+    {
+        public static readonly Color Bg = Color.FromArgb(20, 18, 28);
+        public static readonly Color Panel = Color.FromArgb(30, 26, 43);
+        public static readonly Color Panel2 = Color.FromArgb(39, 34, 56);
+        public static readonly Color Line = Color.FromArgb(52, 46, 74);
+        public static readonly Color Text = Color.FromArgb(234, 231, 243);
+        public static readonly Color Muted = Color.FromArgb(142, 136, 166);
+        public static readonly Color Purple = Color.FromArgb(155, 107, 255);
+        public static readonly Color Fel = Color.FromArgb(132, 226, 102);
+        public static readonly Color Amber = Color.FromArgb(245, 185, 66);
+        public static readonly Color Red = Color.FromArgb(255, 92, 108);
+        public static readonly Color Blue = Color.FromArgb(110, 168, 255);
+        public static Font F(float size, FontStyle st = FontStyle.Regular) { return new Font("Segoe UI", size, st, GraphicsUnit.Point); }
+        public static Font Icons(float size) { return new Font("Segoe MDL2 Assets", size, FontStyle.Regular, GraphicsUnit.Point); }
+
+        public static GraphicsPath Round(RectangleF r, float rad)
+        {
+            var p = new GraphicsPath(); float d = rad * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure(); return p;
+        }
+    }
+
+    sealed class FlatButton : Control
+    {
+        public Color Accent = Theme.Purple;
+        public string Glyph = "";
+        bool hover, down;
+        public FlatButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            Cursor = Cursors.Hand; Font = Theme.F(9f, FontStyle.Bold); BackColor = Color.Transparent;
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            Color fill = !Enabled ? Theme.Panel : down ? ControlPaint.Dark(Accent, 0.1f) : hover ? Accent : Color.FromArgb(46, Accent);
+            Color fg = !Enabled ? Theme.Muted : (hover || down) ? Theme.Bg : Accent;
+            using (var p = Theme.Round(r, 7))
+            using (var b = new SolidBrush(fill))
+            using (var pen = new Pen(Enabled ? Color.FromArgb(150, Accent) : Theme.Line))
+            { g.FillPath(b, p); g.DrawPath(pen, p); }
+            using (var ib = new SolidBrush(fg))
+            {
+                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                if (Glyph.Length > 0)
+                {
+                    var ts = g.MeasureString(Text, Font);
+                    float total = 16 + ts.Width;
+                    float x0 = (Width - total) / 2;
+                    using (var gf = Theme.Icons(9f)) g.DrawString(Glyph, gf, ib, new RectangleF(x0 - 2, 0, 18, Height), sf);
+                    g.DrawString(Text, Font, ib, new RectangleF(x0 + 16, 0, ts.Width + 2, Height), sf);
+                }
+                else g.DrawString(Text, Font, ib, new RectangleF(0, 0, Width, Height), sf);
+            }
+        }
+    }
+
+    sealed class DarkCheck : Control
+    {
+        bool on;
+        public bool Checked { get { return on; } set { on = value; Invalidate(); } }
+        public event EventHandler CheckedChanged;
+        public DarkCheck()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent; Cursor = Cursors.Hand; Font = Theme.F(8.5f); Height = 22;
+        }
+        protected override void OnClick(EventArgs e) { Checked = !on; var h = CheckedChanged; if (h != null) h(this, e); base.OnClick(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var track = new RectangleF(1, 4, 28, 14);
+            using (var p = Theme.Round(track, 7)) using (var b = new SolidBrush(on ? Theme.Fel : Theme.Line)) g.FillPath(b, p);
+            float kx = on ? track.Right - 12 : track.X + 2;
+            using (var b = new SolidBrush(on ? Theme.Bg : Theme.Muted)) g.FillEllipse(b, kx, track.Y + 2, 10, 10);
+            using (var b = new SolidBrush(Theme.Text)) g.DrawString(Text, Font, b, 36, 3);
+        }
+    }
+
+    public sealed class MainForm : Form
+    {
+        readonly Config cfg;
+        readonly Bot bot;
+        readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 250 };
+        readonly ListBox log = new ListBox();
+        readonly Panel settings = new Panel();
+        readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
+        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabAlert = new FlatButton(), tabHist = new FlatButton();
+        readonly ListBox hist = new ListBox();
+        readonly Panel alerts = new Panel();
+        Notifier notifier;
+        int tab;   // 0 ao vivo, 1 ajustes, 2 avisos
+        readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
+        Label lblBuffMark, lblPetMark, lblRemote;
+        RemoteServer remote;
+        Rectangle pinRect, minRect, closeRect;
+
+        const int W = 300, HeaderH = 38;
+        // F7 marca buff, F8 marca pet, F9 iniciar/pausar, F10 parar
+        static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75 };   // F7 F8 F9 F10 F6
+        readonly bool[] hotRegistered = new bool[5], hotWasDown = new bool[5];
+
+        public MainForm(Config c)
+        {
+            cfg = c;
+            bot = new Bot(cfg);
+            bot.OnLog += (m, k) => { lock (pending) pending.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + m, k)); };
+
+            Text = "Nvs Hunting";
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Theme.Bg; ForeColor = Theme.Text;
+            ClientSize = new Size(W, BaseH);
+            DoubleBuffered = true;
+            Font = Theme.F(9f);
+            TopMost = cfg.TopMost;
+            ShowInTaskbar = true;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            Location = cfg.WindowX >= 0 && cfg.WindowY >= 0 && SystemInformation.VirtualScreen.Contains(cfg.WindowX + 20, cfg.WindowY + 20)
+                ? new Point(cfg.WindowX, cfg.WindowY) : new Point(wa.Left + 8, wa.Top + 140);
+
+            int y = 254;
+            Btn(btnStart, "Iniciar", "", Theme.Fel, new Rectangle(12, y, 88, 32), (s, e) => { bot.Avoid = Bounds; bot.Start(); });
+            Btn(btnPause, "Pausar", "", Theme.Amber, new Rectangle(106, y, 88, 32), (s, e) =>
+            {
+                if (bot.State == RunState.Running) bot.Pause(); else if (bot.State == RunState.Paused) bot.Resume();
+            });
+            Btn(btnStop, "Parar", "", Theme.Red, new Rectangle(200, y, 88, 32), (s, e) => bot.Stop());
+
+            y = 326;
+            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 65, 26), (s, e) => { tab = 0; UpdateTabs(); });
+            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(81, y, 65, 26), (s, e) => { tab = 1; UpdateTabs(); });
+            Btn(tabAlert, "Avisos", "", Theme.Purple, new Rectangle(150, y, 65, 26), (s, e) => { tab = 2; UpdateTabs(); });
+            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(219, y, 69, 26), (s, e) => { tab = 3; UpdateTabs(); });
+            foreach (var tb in new[] { tabLive, tabSet, tabAlert, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
+
+            log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
+            log.BorderStyle = BorderStyle.None;
+            log.BackColor = Theme.Panel; log.ForeColor = Theme.Text;
+            log.DrawMode = DrawMode.OwnerDrawVariable; log.Font = Theme.F(8.25f);
+            log.MeasureItem += (s, e) =>
+            {
+                var it = (KeyValuePair<string, LogKind>)log.Items[e.Index];
+                string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
+                // largura fixa: com a aba Ajustes aberta a lista fica escondida e a largura dela pode vir errada
+                var sz = e.Graphics.MeasureString(msg, log.Font, W - 24 - 58 - SystemInformation.VerticalScrollBarWidth);
+                e.ItemHeight = Math.Min(120, Math.Max(17, (int)Math.Ceiling(sz.Height) + 2));
+            };
+            log.IntegralHeight = false;
+            log.DrawItem += DrawLog;
+            Controls.Add(log);
+
+            settings.Bounds = log.Bounds; settings.BackColor = Theme.Panel; settings.AutoScroll = false; settings.Visible = false;
+            BuildSettings();
+            Controls.Add(settings);
+            alerts.Bounds = log.Bounds; alerts.BackColor = Theme.Panel; alerts.AutoScroll = false; alerts.Visible = false;
+            BuildAlerts();
+            Controls.Add(alerts);
+            hist.Bounds = log.Bounds; hist.BorderStyle = BorderStyle.None; hist.BackColor = Theme.Panel; hist.ForeColor = Theme.Text;
+            hist.DrawMode = DrawMode.OwnerDrawFixed; hist.ItemHeight = 34; hist.Font = Theme.F(8.25f); hist.IntegralHeight = false; hist.Visible = false;
+            hist.DrawItem += DrawHist;
+            Controls.Add(hist);
+            UpdateTabs();
+
+            if (cfg.RemoteEnabled) ApplyRemote();
+            notifier = new Notifier(bot, cfg, AddLog);
+            Background("Atualização", CheckUpdate);
+            tick.Tick += (s, e) => Refresh2();
+            tick.Start();
+            AddLog("Abra o WoW, posicione o personagem e clique Iniciar (F9).", LogKind.Info);
+            if (!cfg.HasPetSlot) AddLog("Marque o pet: no WoW, ponha o mouse em cima do ícone de invocar o pet e aperte F8.", LogKind.Warn);
+        }
+
+        void Btn(FlatButton b, string text, string glyph, Color accent, Rectangle r, EventHandler click)
+        {
+            b.Text = text; b.Glyph = glyph; b.Accent = accent; b.Bounds = r; b.Click += click; Controls.Add(b);
+        }
+
+        const int BaseH = 584, PanelTop = 358, PanelH = 202;
+
+        // Ajustes e Avisos sem barra de rolagem: a janela cresce até caber tudo (e volta ao tamanho normal no Ao vivo).
+        static int ContentBottom(Control p)
+        {
+            int b = 0;
+            foreach (Control c in p.Controls) if (c.Visible || !p.Visible) b = Math.Max(b, c.Bottom);
+            return b + 8;
+        }
+
+        void UpdateTabs()
+        {
+            log.Visible = tab == 0; settings.Visible = tab == 1; alerts.Visible = tab == 2; hist.Visible = tab == 3;
+            if (tab == 3) FillHist();
+            var panel = tab == 1 ? settings : tab == 2 ? alerts : null;
+            int h = panel == null ? PanelH : Math.Max(PanelH, ContentBottom(panel));
+            foreach (var pnl in new Control[] { settings, alerts })
+            {
+                ((Panel)pnl).AutoScroll = false;
+                pnl.Bounds = new Rectangle(12, PanelTop, W - 24, pnl == panel ? h : PanelH);
+            }
+            int newH = BaseH + (h - PanelH);
+            if (ClientSize.Height != newH)
+            {
+                ClientSize = new Size(W, newH);
+                var wa = Screen.FromControl(this).WorkingArea;
+                if (Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
+                Invalidate();
+            }
+            tabLive.Accent = tab == 0 ? Theme.Purple : Theme.Muted;
+            tabSet.Accent = tab == 1 ? Theme.Purple : Theme.Muted;
+            tabAlert.Accent = tab == 2 ? Theme.Purple : Theme.Muted;
+            tabHist.Accent = tab == 3 ? Theme.Purple : Theme.Muted;
+            tabLive.Invalidate(); tabSet.Invalidate(); tabAlert.Invalidate(); tabHist.Invalidate();
+        }
+
+        // ---------------- histórico ----------------
+        void FillHist()
+        {
+            var list = History.Load();
+            var cur = bot.CurrentHunt();
+            if (cur != null && cur.Secs >= 30) { list.RemoveAll(x => x.Start == cur.Start); list.Add(cur); }
+            hist.BeginUpdate(); hist.Items.Clear();
+            if (list.Count == 0) hist.Items.Add(new Hunt { Secs = -1 });
+            else
+            {
+                var tot = new Hunt { Start = DateTime.MinValue, Secs = list.Sum(x => x.Secs), Kills = list.Sum(x => x.Kills), Xp = list.Sum(x => x.Xp),
+                                     Copper = list.Sum(x => x.Copper), Items = list.Sum(x => x.Items), Deaths = list.Sum(x => x.Deaths), Levels = list.Sum(x => x.Levels) };
+                hist.Items.Add(tot);
+                foreach (var h in list.OrderByDescending(x => x.Start)) hist.Items.Add(h);
+            }
+            hist.EndUpdate();
+        }
+
+        void DrawHist(object sender, DrawItemEventArgs e)
+        {
+            var g = e.Graphics;
+            using (var bg = new SolidBrush(Theme.Panel)) g.FillRectangle(bg, e.Bounds);
+            if (e.Index < 0) return;
+            var h = (Hunt)hist.Items[e.Index];
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            int x = e.Bounds.X + 6, y = e.Bounds.Y + 2;
+            if (h.Secs < 0)
+            {
+                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("Nenhuma caçada guardada ainda. Ela entra aqui a cada 2 min e ao parar.", hist.Font, b, new RectangleF(x, y, e.Bounds.Width - 12, 32));
+                return;
+            }
+            bool total = h.Start == DateTime.MinValue;
+            string top = total ? "TOTAL (" + (hist.Items.Count - 1) + " caçadas) · " + History.Dur(h.Secs)
+                               : h.Start.ToString("dd/MM HH:mm") + " · " + History.Dur(h.Secs) + (h.Deaths > 0 ? " · morreu" : "") + (h.Levels > 0 ? " · +" + h.Levels + " nível" : "");
+            string bottom = h.Kills + " mobs · " + h.XpHour.ToString("N0") + " EXP/h · " + History.Money(h.Copper) + " · " + h.Items + " itens";
+            using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(total ? Theme.Purple : Theme.Text)) g.DrawString(top, f, b, x, y);
+            using (var b = new SolidBrush(Theme.Muted)) g.DrawString(bottom, hist.Font, b, x, y + 15);
+            using (var p = new Pen(Theme.Line)) g.DrawLine(p, e.Bounds.X + 4, e.Bounds.Bottom - 1, e.Bounds.Right - 4, e.Bounds.Bottom - 1);
+        }
+
+        Label Lbl(string t, int x, int y, int w, Color c, float size = 8.25f)
+        {
+            var l = new Label { Text = t, Left = x, Top = y, Width = w, Height = 18, ForeColor = c, BackColor = Color.Transparent, Font = Theme.F(size) };
+            settings.Controls.Add(l); return l;
+        }
+
+        TextBox Box(string val, int x, int y, int w, Action<string> set)
+        {
+            var t = new TextBox
+            {
+                Text = val, Left = x, Top = y, Width = w, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), TextAlign = HorizontalAlignment.Center
+            };
+            t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
+            settings.Controls.Add(t); return t;
+        }
+
+        void Check(string text, bool val, int x, int y, Action<bool> set, int width = 128)
+        {
+            var c = new DarkCheck { Text = text, Checked = val, Left = x, Top = y, Width = width };
+            c.CheckedChanged += (s, e) => { set(c.Checked); cfg.Save(); };
+            settings.Controls.Add(c);
+        }
+
+        void BuildSettings()
+        {
+            int y = 6;
+            Lbl("Ataques", 6, y + 3, 58, Theme.Muted);
+            Box(cfg.KeyOpener, 66, y, 40, v => cfg.KeyOpener = v);
+            Lbl("Loop", 124, y + 3, 40, Theme.Muted);
+            Box(cfg.KeyLoop, 166, y, 22, v => cfg.KeyLoop = v);
+            y += 26;
+            Lbl("Interagir", 6, y + 3, 58, Theme.Muted);
+            Box(cfg.InteractKey, 66, y, 22, v => cfg.InteractKey = v);
+            Lbl("Último alvo", 124, y + 3, 76, Theme.Muted);
+            Box(cfg.LastTargetKey, 202, y, 22, v => cfg.LastTargetKey = v);
+            y += 30;
+            var od = new DarkCheck { Text = "Só se defender (desmarcado = caça)", Checked = cfg.OnlyDefend, Left = 6, Top = y, Width = 240 };
+            od.CheckedChanged += (s2, e2) => { cfg.OnlyDefend = od.Checked; cfg.Save(); };
+            settings.Controls.Add(od);
+            y += 24;
+            var rb = new DarkCheck { Text = "Descansar antes de puxar", Checked = cfg.RestBeforePull, Left = 6, Top = y, Width = 240 };
+            rb.CheckedChanged += (s2, e2) => { cfg.RestBeforePull = rb.Checked; cfg.Save(); };
+            settings.Controls.Add(rb);
+            y += 26;
+            Lbl("Tecla da mana", 6, y + 3, 90, Theme.Muted);
+            Box(cfg.RestKey, 98, y, 22, v => cfg.RestKey = v.Trim());
+            Lbl("(opcional: beber)", 126, y + 3, 120, Theme.Muted, 7.5f);
+            y += 26;
+            Lbl("Distância máx.", 6, y + 3, 90, Theme.Muted);
+            var dist = Lbl("", 98, y + 3, 150, Theme.Purple);
+            dist.Cursor = Cursors.Hand;
+            Action showDist = () => dist.Text = new[] { "", "◀ Perto ▶", "◀ Média ▶", "◀ Longe ▶" }[cfg.HuntRange];
+            showDist();
+            dist.Click += (s2, e2) => { cfg.HuntRange = cfg.HuntRange % 3 + 1; cfg.Save(); showDist(); };
+            y += 28;
+            Check("Manter buff", cfg.AutoBuff, 6, y, v => cfg.AutoBuff = v);
+            Check("Reviver pet", cfg.AutoPet, 140, y, v => cfg.AutoPet = v);
+            y += 24;
+            Check("Pegar loot", cfg.AutoLoot, 6, y, v => cfg.AutoLoot = v);
+            Check("Voltar ao ponto", cfg.ReturnHome, 140, y, v => cfg.ReturnHome = v);
+            y += 24;
+            Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 250);
+            y += 24;
+            Lbl("Tecla do buff", 6, y + 4, 80, Theme.Text);
+            Box(cfg.BuffKey, 88, y, 20, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
+            lblBuffMark = Lbl("", 116, y + 4, 148, Theme.Muted);
+            y += 22;
+            Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
+            lblPetMark = Lbl("", 176, y + 4, 88, Theme.Muted);
+            y += 24;
+            var rc = new DarkCheck { Text = "Ver pelo celular (mesmo Wi-Fi)", Checked = cfg.RemoteEnabled, Left = 6, Top = y, Width = 250 };
+            rc.CheckedChanged += (s2, e2) => { cfg.RemoteEnabled = rc.Checked; cfg.Save(); ApplyRemote(); };
+            settings.Controls.Add(rc);
+            y += 22;
+            lblRemote = Lbl("", 8, y, 248, Theme.Blue);
+            lblRemote.Cursor = Cursors.Hand;
+            lblRemote.Click += (s2, e2) => { if (remote != null && remote.Running) { try { Clipboard.SetText(remote.Url); AddLog("Endereço copiado: " + remote.Url, LogKind.Good); } catch { } } };
+            UpdateMarks();
+        }
+
+        Label ALbl(string t, int x, int y, int w, Color c, float size = 8.25f)
+        {
+            var l = new Label { Text = t, Left = x, Top = y, Width = w, Height = 18, ForeColor = c, BackColor = Color.Transparent, Font = Theme.F(size) };
+            alerts.Controls.Add(l); return l;
+        }
+
+        TextBox ABox(string val, int x, int y, int w, Action<string> set, bool secret = false)
+        {
+            var t = new TextBox
+            {
+                Text = val, Left = x, Top = y, Width = w, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(8.5f), UseSystemPasswordChar = secret
+            };
+            t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
+            alerts.Controls.Add(t); return t;
+        }
+
+        FlatButton ABtn(string text, int x, int y, int w, Color c, Action click)
+        {
+            var b = new FlatButton { Text = text, Accent = c, Bounds = new Rectangle(x, y, w, 22), Font = Theme.F(8f, FontStyle.Bold) };
+            b.Click += (s, e) => click();
+            alerts.Controls.Add(b); return b;
+        }
+
+        void Background(string what, Action work)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { work(); }
+                catch (Exception ex) { AddLog(what + " falhou: " + ex.Message, LogKind.Error); }
+            });
+        }
+
+        void BuildAlerts()
+        {
+            int y = 4;
+            ALbl("WhatsApp — seu nº com DDD", 6, y + 3, 190, Theme.Text);
+            ABtn("Testar", 200, y, 56, Theme.Blue, () => Background("WhatsApp", () => { notifier.TestWhatsApp(); AddLog("WhatsApp: teste enviado — confira o celular", LogKind.Good); }));
+            y += 24;
+            ABox(cfg.WhatsPhone, 6, y, 250, v => cfg.WhatsPhone = v);
+            y += 26;
+            ALbl("Opção 1 · CallMeBot apikey", 6, y + 3, 150, Theme.Muted);
+            ABox(cfg.WhatsKey, 160, y, 96, v => cfg.WhatsKey = v, true);
+            y += 24;
+            ALbl("Opção 2 · Green-API  id", 6, y + 3, 128, Theme.Muted);
+            ABox(cfg.GreenId, 136, y, 120, v => cfg.GreenId = v);
+            y += 24;
+            ALbl("token", 6, y + 3, 40, Theme.Muted);
+            ABox(cfg.GreenToken, 46, y, 210, v => cfg.GreenToken = v, true);
+            y += 24;
+            ALbl("apiUrl", 6, y + 3, 40, Theme.Muted);
+            ABox(cfg.GreenApiUrl, 46, y, 210, v => cfg.GreenApiUrl = v);
+            y += 26;
+            ALbl("Avisar se ficar", 6, y + 3, 84, Theme.Muted);
+            ABox(cfg.IdleAlertMin.ToString(), 92, y, 30, v => { int n; if (int.TryParse(v, out n)) cfg.IdleAlertMin = Math.Max(0, Math.Min(600, n)); });
+            ALbl("min sem novidade", 126, y + 3, 130, Theme.Muted);
+            y += 26;
+            ABtn("Procurar atualização", 6, y, 136, Theme.Fel, () => Background("Atualização", CheckUpdate));
+            ALbl("v" + Program.Version + " instalada", 148, y + 3, 110, Theme.Muted);
+        }
+
+        void CheckUpdate()
+        {
+            if (Updater.CheckAndUpdate(cfg.UpdateRepo, AddLog, () => bot.State == RunState.Stopped))
+                BeginInvoke(new Action(Close));
+        }
+
+        void ApplyRemote()
+        {
+            if (cfg.RemoteEnabled)
+            {
+                if (remote == null) remote = new RemoteServer(bot, cfg.RemoteCode);
+                if (remote.Start()) AddLog("No celular (mesmo Wi-Fi), abra: " + remote.Url, LogKind.Good);
+                else AddLog("Não consegui abrir a página do celular: " + remote.Error, LogKind.Error);
+            }
+            else if (remote != null) { remote.Stop(); AddLog("Página do celular desligada", LogKind.Info); }
+        }
+
+        void UpdateMarks()
+        {
+            bool byKey = !string.IsNullOrEmpty(cfg.BuffKey);
+            lblBuffMark.Text = byKey ? "✔ aperta a tecla" : (cfg.HasBuffSlot ? "vazio: clica (F7 ✔)" : "vazio: clica (F7)");
+            lblBuffMark.ForeColor = byKey || cfg.HasBuffSlot ? Theme.Fel : Theme.Muted;
+            lblPetMark.Text = cfg.HasPetSlot ? "✔ marcado" : "✖ falta";
+            lblPetMark.ForeColor = cfg.HasPetSlot ? Theme.Fel : Theme.Amber;
+            if (lblRemote != null)
+                lblRemote.Text = remote != null && remote.Running ? remote.Url.Replace("http://", "") + "  (copiar)" : "";
+        }
+
+        void AddLog(string m, LogKind k)
+        {
+            // uma linha só, sem quebras/espaços sobrando (o texto lido do jogo pode vir com quebras) — evita item vazio e alto
+            m = System.Text.RegularExpressions.Regex.Replace(m ?? "", @"\s+", " ").Trim();
+            if (m.Length == 0) return;
+            if (m.Length > 220) m = m.Substring(0, 220) + "…";
+            lock (pending) pending.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + m, k));
+        }
+
+        void Refresh2()
+        {
+            List<KeyValuePair<string, LogKind>> items;
+            lock (pending) { items = new List<KeyValuePair<string, LogKind>>(pending); pending.Clear(); }
+            if (items.Count > 0)
+            {
+                log.BeginUpdate();
+                foreach (var it in items) log.Items.Add(it);
+                while (log.Items.Count > 300) log.Items.RemoveAt(0);
+                log.EndUpdate();
+                log.TopIndex = Math.Max(0, log.Items.Count - 1);
+            }
+            bot.Avoid = WindowState == FormWindowState.Minimized ? Rectangle.Empty : Bounds;
+            var st = bot.State;
+            btnStart.Enabled = st != RunState.Running;
+            btnStart.Text = st == RunState.Paused ? "Continuar" : "Iniciar";
+            btnPause.Enabled = st != RunState.Stopped;
+            btnPause.Text = st == RunState.Paused ? "Continuar" : "Pausar";
+            btnPause.Glyph = st == RunState.Paused ? "" : "";
+            btnStop.Enabled = st != RunState.Stopped;
+            btnStart.Invalidate(); btnPause.Invalidate();
+            if (lblPetMark != null) UpdateMarks();
+            Invalidate(new Rectangle(0, 0, W, 196));
+            Invalidate(new Rectangle(0, 232, W, 34));
+        }
+
+        void DrawLog(object sender, DrawItemEventArgs e)
+        {
+            e.Graphics.FillRectangle(new SolidBrush(Theme.Panel), e.Bounds);
+            if (e.Index < 0) return;
+            var it = (KeyValuePair<string, LogKind>)log.Items[e.Index];
+            Color c = it.Value == LogKind.Good ? Theme.Fel : it.Value == LogKind.Warn ? Theme.Amber : it.Value == LogKind.Error ? Theme.Red
+                    : it.Value == LogKind.Action ? Theme.Blue : Theme.Text;
+            string time = it.Key.Length > 8 ? it.Key.Substring(0, 8) : "";
+            string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            using (var mb = new SolidBrush(Theme.Muted)) e.Graphics.DrawString(time, log.Font, mb, e.Bounds.X + 4, e.Bounds.Y + 1);
+            using (var b = new SolidBrush(c))
+            {
+                var r = new RectangleF(e.Bounds.X + 56, e.Bounds.Y + 1, W - 24 - 58 - SystemInformation.VerticalScrollBarWidth, e.Bounds.Height);
+                e.Graphics.DrawString(msg, log.Font, b, r);
+            }
+        }
+
+        // ---------------- painting ----------------
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            using (var pen = new Pen(Theme.Line)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+
+            // header
+            using (var hb = new LinearGradientBrush(new Rectangle(0, 0, W, HeaderH), Color.FromArgb(44, 32, 74), Theme.Bg, 0f)) g.FillRectangle(hb, 1, 1, W - 2, HeaderH);
+            DrawLogo(g, 12, 9, 20);
+            using (var f = Theme.F(11f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString("Nvs", f, b, 38, 9);
+            using (var f = Theme.F(11f)) using (var b = new SolidBrush(Theme.Fel)) g.DrawString("Hunting", f, b, 70, 9);
+            using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("v" + Program.Version, f, b, 136, 14);
+            pinRect = new Rectangle(W - 92, 7, 26, 24); minRect = new Rectangle(W - 62, 7, 26, 24); closeRect = new Rectangle(W - 32, 7, 26, 24);
+            using (var f = Theme.Icons(10f))
+            {
+                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                using (var b = new SolidBrush(TopMost ? Theme.Fel : Theme.Muted)) g.DrawString(TopMost ? "" : "", f, b, pinRect, sf);
+                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, minRect, sf);
+                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, closeRect, sf);
+            }
+
+            // status line
+            var st = bot.State;
+            Color sc = st == RunState.Running ? Theme.Fel : st == RunState.Paused ? Theme.Amber : Theme.Red;
+            string stText = st == RunState.Running ? "Rodando" : st == RunState.Paused ? "Pausado" : "Parado";
+            var pill = new RectangleF(12, 46, W - 24, 26);
+            using (var p = Theme.Round(pill, 13)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 22, 55, 9, 9);
+            using (var f = Theme.F(8.75f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(stText, f, b, 36, 51);
+            using (var f = Theme.F(8.5f)) using (var b = new SolidBrush(Theme.Muted))
+                g.DrawString(st == RunState.Stopped ? "pronto para iniciar" : bot.Step, f, b, new RectangleF(98, 52, W - 116, 16), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+
+            // stat cards
+            var el = bot.Elapsed;
+            double hours = el.TotalHours;
+            Card(g, new Rectangle(12, 80, 135, 52), "TEMPO", string.Format("{0:00}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds), Theme.Text);
+            Card(g, new Rectangle(153, 80, 135, 52), "MOBS", bot.Kills.ToString(), Theme.Purple);
+            Card(g, new Rectangle(12, 138, 135, 52), "EXP", bot.Xp.ToString("N0"), Theme.Fel);
+            Card(g, new Rectangle(153, 138, 135, 52), "EXP / HORA", hours > 0.005 ? (bot.Xp / hours).ToString("N0") : "—", Theme.Fel);
+
+            // level progress (barra roxa de EXP do WoW)
+            {
+                var lr = new RectangleF(12, 196, W - 24, 24);
+                using (var p = Theme.Round(lr, 9)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+                double lv = bot.LevelFill;
+                var bar = new RectangleF(20, 213, W - 40, 3);
+                using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, bar);
+                if (lv >= 0) using (var b = new SolidBrush(Theme.Purple)) g.FillRectangle(b, bar.X, bar.Y, (float)(bar.Width * lv), bar.Height);
+                string eta = double.IsNaN(bot.LevelEtaHours) ? (st == RunState.Stopped ? "—" : "calculando…")
+                    : bot.LevelEtaHours >= 99 ? "muito tempo" : "~" + (int)bot.LevelEtaHours + "h" + ((int)((bot.LevelEtaHours % 1) * 60)).ToString("00");
+                string lt = lv >= 0 ? "Nível " + (int)(lv * 100) + "%   ·   sobe em " + eta : "Nível: barra de EXP não lida ainda";
+                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(lt, f, b, 20, 198);
+            }
+
+            // ouro / itens / bolsa
+            {
+                var lr = new RectangleF(12, 224, W - 24, 24);
+                using (var p = Theme.Round(lr, 9)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+                string lt = "Ouro " + History.Money(bot.Copper) + "  ·  " + bot.Items + " itens" + (bot.LootMissed > 0 ? "  ·  " + bot.LootMissed + " sem loot" : "");
+                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Amber)) g.DrawString(lt, f, b, 20, 229);
+                if (bot.BagFull) using (var f = Theme.F(7.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Red)) g.DrawString("BOLSA CHEIA", f, b, W - 98, 229);
+            }
+
+            // sensors
+            var s = bot.Snap;
+            int x = 12; int y = 296;
+            x = Chip(g, x, y, "Buff", s.Buff == 1 ? Theme.Fel : s.Buff == 0 ? Theme.Red : Theme.Muted);
+            x = Chip(g, x, y, s.PetHp >= 0 ? "Pet " + (int)(s.PetHp * 100) + "%" : "Pet", s.PetHp > 0 ? Theme.Fel : s.PetHp == -1 ? Theme.Red : Theme.Muted);
+            x = Chip(g, x, y, s.Mana >= 0 ? "Mana " + (int)(s.Mana * 100) + "%" : "Mana", s.Mana >= 0.4 ? Theme.Blue : s.Mana >= 0 ? Theme.Amber : Theme.Muted);
+            x = Chip(g, x, y, s.TargetHp > 0 ? "Alvo " + (int)(s.TargetHp * 100) + "%" : (s.Combat ? "Combate" : "Alvo"), s.Combat ? Theme.Red : s.TargetHp > 0 ? Theme.Amber : Theme.Muted);
+
+            using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(Theme.Muted))
+                g.DrawString("F6 print · F7 buff · F8 pet · F9 iniciar/pausar · F10 parar", f, b, new RectangleF(0, Height - 20, W, 16), new StringFormat { Alignment = StringAlignment.Center });
+        }
+
+        static void DrawLogo(Graphics g, int x, int y, int s)
+        {
+            using (var pen = new Pen(Theme.Fel, 2f))
+            {
+                g.DrawEllipse(pen, x + 3, y + 3, s - 6, s - 6);
+                g.DrawLine(pen, x + s / 2f, y, x + s / 2f, y + 5); g.DrawLine(pen, x + s / 2f, y + s - 5, x + s / 2f, y + s);
+                g.DrawLine(pen, x, y + s / 2f, x + 5, y + s / 2f); g.DrawLine(pen, x + s - 5, y + s / 2f, x + s, y + s / 2f);
+            }
+            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, x + s / 2f - 3, y + s / 2f - 3, 6, 6);
+        }
+
+        static void Card(Graphics g, Rectangle r, string label, string value, Color c)
+        {
+            using (var p = Theme.Round(r, 9)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+            using (var b = new SolidBrush(c)) g.FillRectangle(b, r.X, r.Y + 12, 3, r.Height - 24);
+            using (var f = Theme.F(7.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, f, b, r.X + 11, r.Y + 6);
+            using (var f = Theme.F(13f, FontStyle.Bold)) using (var b = new SolidBrush(c)) g.DrawString(value, f, b, r.X + 9, r.Y + 21);
+        }
+
+        int Chip(Graphics g, int x, int y, string text, Color c)
+        {
+            using (var f = Theme.F(7.75f))
+            {
+                int w = (int)g.MeasureString(text, f).Width + 20;
+                var r = new RectangleF(x, y, w, 22);
+                using (var p = Theme.Round(r, 11)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+                using (var b = new SolidBrush(c)) g.FillEllipse(b, x + 8, y + 8, 6, 6);
+                using (var b = new SolidBrush(Theme.Text)) g.DrawString(text, f, b, x + 15, y + 4);
+                return x + w + 5;
+            }
+        }
+
+        // ---------------- window behaviour ----------------
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (pinRect.Contains(e.Location)) { TopMost = !TopMost; cfg.TopMost = TopMost; cfg.Save(); Invalidate(); return; }
+            if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
+            if (closeRect.Contains(e.Location)) { Close(); return; }
+            if (e.Y < HeaderH + 40) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            var names = new[] { "F7", "F8", "F9", "F10", "F6" };
+            var failed = new List<string>();
+            for (int i = 0; i < 5; i++)
+            {
+                try { hotRegistered[i] = Native.RegisterHotKey(Handle, i + 1, 0, (uint)HotVk[i]); } catch { hotRegistered[i] = false; }
+                if (!hotRegistered[i]) failed.Add(names[i]);
+            }
+            if (failed.Count > 0) AddLog("Atalho " + string.Join("/", failed) + " já usado por outro programa — vou ler a tecla direto do teclado.", LogKind.Warn);
+            var poll = new System.Windows.Forms.Timer { Interval = 40 };
+            poll.Tick += (s2, e2) =>
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    if (hotRegistered[i]) continue;
+                    bool down;
+                    try { down = (Native.GetAsyncKeyState(HotVk[i]) & 0x8000) != 0; } catch { return; }
+                    if (down && !hotWasDown[i]) HotKey(i);
+                    hotWasDown[i] = down;
+                }
+            };
+            poll.Start();
+        }
+
+        void HotKey(int i)
+        {
+            switch (i)
+            {
+                case 0: Mark(true); break;
+                case 1: Mark(false); break;
+                case 2:
+                    if (bot.State == RunState.Running) bot.Pause();
+                    else if (bot.State == RunState.Paused) bot.Resume();
+                    else { bot.Avoid = Bounds; bot.Start(); }
+                    break;
+                case 3: bot.Stop(); break;
+                case 4:
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        string m = bot.SaveSnapshot();
+                        bool fail = m.StartsWith("!");
+                        AddLog(fail ? m.Substring(1) : m, fail ? LogKind.Error : LogKind.Good);
+                    });
+                    break;
+            }
+        }
+
+        void Mark(bool buff)
+        {
+            string msg = bot.MarkIcon(buff);
+            bool fail = msg.StartsWith("!");
+            if (fail) msg = msg.Substring(1);
+            AddLog(msg, fail ? LogKind.Error : LogKind.Good);
+            try { (fail ? System.Media.SystemSounds.Hand : System.Media.SystemSounds.Asterisk).Play(); } catch { }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0312)
+            {
+                int id = m.WParam.ToInt32();
+                if (id >= 1 && id <= 5) HotKey(id - 1);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            bot.Stop();
+            Input.ReleaseAll();
+            if (remote != null) remote.Stop();
+            if (notifier != null) notifier.Dispose();
+            try { for (int i = 0; i < 5; i++) if (hotRegistered[i]) Native.UnregisterHotKey(Handle, i + 1); } catch { }
+            if (WindowState == FormWindowState.Normal) { cfg.WindowX = Left; cfg.WindowY = Top; }
+            cfg.Save();
+            base.OnFormClosing(e);
+        }
+    }
+
+    static class Program
+    {
+        public const string Version = "1.42";
+        [STAThread]
+        static void Main(string[] args)
+        {
+            try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }   // TLS 1.2 (GitHub, Discord)
+            bool created;
+            using (var mutex = new Mutex(true, "NvsHunting_single_instance", out created))
+            {
+                if (!created && Array.IndexOf(args, "--depois-de-atualizar") >= 0)
+                {
+                    try { created = mutex.WaitOne(20000); } catch (AbandonedMutexException) { created = true; }   // espera a versão velha fechar
+                }
+                if (!created) { MessageBox.Show("O Nvs Hunting já está aberto.", "Nvs Hunting"); return; }
+                Updater.CleanOld();
+                try { Native.SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                var cfg = Config.Load();
+                Application.Run(new MainForm(cfg));
+            }
+        }
+    }
+}
