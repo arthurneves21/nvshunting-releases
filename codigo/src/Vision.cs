@@ -614,6 +614,25 @@ namespace NvsHunting
                 bars.Count, Ref.MainRowX, Ref.MainRowY, Ref.IconSize);
         }
 
+        // Quanto a cena mudou entre dois quadros (média da diferença de brilho numa grade do meio da tela,
+        // sem a interface). Andando, o mundo desliza e o número sobe; parado, fica perto do "ruído".
+        // As coordenadas do minimapa só mudam de 0,1 em 0,1 (vários passos) — não servem para saber se está andando.
+        public static double SceneDiff(Frame a, Frame b)
+        {
+            if (a == null || b == null || a.W != b.W || a.H != b.H) return 0;
+            int x0 = (int)(a.W * 0.22), x1 = (int)(a.W * 0.78), y0 = (int)(a.H * 0.12), y1 = (int)(a.H * 0.62);
+            int step = Math.Max(4, a.L(6));
+            long sum = 0; int n = 0;
+            for (int y = y0; y < y1; y += step)
+                for (int x = x0; x < x1; x += step)
+                {
+                    int c = a.Px[y * a.W + x], d = b.Px[y * b.W + x];
+                    int la = Frame.R(c) + Frame.G(c) + Frame.B(c), lb = Frame.R(d) + Frame.G(d) + Frame.B(d);
+                    sum += Math.Abs(la - lb); n++;
+                }
+            return n == 0 ? 0 : sum / (3.0 * n);
+        }
+
         public static Point SlotCenter(Frame f, bool topRow, int index)
         {
             int rx = (topRow ? Ref.TopRowX : Ref.MainRowX) + index * Ref.SlotPitch;

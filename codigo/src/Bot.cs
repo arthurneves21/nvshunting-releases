@@ -1549,6 +1549,16 @@ namespace NvsHunting
             do
             {
                 Wait(300);
+                if (LootNow()) return true;
+            } while (DateTime.Now < end);
+            return false;
+        }
+
+        // Confere uma vez (sem esperar) se entrou saque no chat.
+        bool LootNow()
+        {
+            if (!WinOcr.Available) return false;
+            {
                 var f = Cap();
                 // 1) o chat rolou e as linhas novas têm cor de saque (funciona com linhas iguais e com loot só de itens)
                 if (lootChatBase != null)
@@ -1563,7 +1573,7 @@ namespace NvsHunting
                 var got = lootSeen == null ? new List<string>() : GameText.NewLines(lootSeen, cur);
                 if (cur.Count > 0 || lootSeen == null) lootSeen = cur;
                 if (got.Count > 0) { lootChatBase = GameText.ChatInk(f); lootConfirmed = true; LastProgress = DateTime.Now; Log("Loot: " + string.Join(" · ", got.Select(GameText.ShortLoot)), LogKind.Good); return true; }
-            } while (DateTime.Now < end);
+            }
             return false;
         }
 
@@ -1572,7 +1582,7 @@ namespace NvsHunting
         // C) right-click where the mob was standing.
         // ---------------- loot com "Mover por clique" (05/12) ----------------
         // Com a opção do WoW ligada, Interagir (F) com o corpo selecionado faz o personagem ANDAR SOZINHO até ele e
-        // pegar o loot (testado pelo usuário). O bot mede quanto tempo o personagem andou (coordenadas mudando).
+        // pegar o loot (testado pelo usuário). O bot mede quanto tempo o personagem andou (a tela mexendo).
         // Se parar no meio do caminho sem loot (cerca, pedra — print de 05/12), contorna: 1º pula andando,
         // 2º recua e vai de lado pela esquerda (A), 3º pela direita (D), e aperta F de novo depois de cada um.
         // Cada movimento fica numa lista e, no fim, é desfeito de trás para frente para voltar onde estava
@@ -1642,30 +1652,48 @@ namespace NvsHunting
         }
 
         // Aperta F e acompanha a caminhada do "Mover por clique": devolve quantos ms andou.
+        // Bug de 05/12 (o usuário viu): andar era medido pelas coordenadas, que só mudam a cada vários passos —
+        // o bot achava que o personagem tinha parado e começava a VOLTAR no meio do caminho, sem pegar o loot.
+        // Agora "andando" = a cena da tela mexendo (Vision.SceneDiff) comparada com o ruído medido parado.
+        // Só considera que chegou depois de 0,8 s com a tela parada; aí aperta F mais uma vez e confere o loot.
         int ClickWalk(out bool got, out bool moved)
         {
             got = false; moved = false;
+            var a = Cap(); Wait(150); var b = Cap();
+            double noise = Vision.SceneDiff(a, b);
+            double thr = Math.Max(noise * 2.2, noise + 1.5);   // cena escura andando dá ~2,5-4 (medido nos prints)
             var start = DateTime.Now;
-            MapPos? last = GameText.ReadCoords(Cap());
             Key(cfg.InteractKey);
-            DateTime lastChange = DateTime.MinValue, lootAt = DateTime.MinValue;
+            DateTime lastMoving = DateTime.MinValue, lootAt = DateTime.MinValue, nextLootCheck = DateTime.Now.AddMilliseconds(300);
             bool pressedAgain = false;
-            while ((DateTime.Now - start).TotalSeconds < 10)
+            var prev = Cap();
+            while ((DateTime.Now - start).TotalSeconds < 12)
             {
-                if (LootAppeared(250)) { got = true; lootAt = DateTime.Now; break; }
+                Wait(150);
+                var cur = Cap();
+                if (Vision.SceneDiff(prev, cur) > thr) { moved = true; lastMoving = DateTime.Now; }
+                prev = cur;
+                if (DateTime.Now >= nextLootCheck)
+                {
+                    nextLootCheck = DateTime.Now.AddMilliseconds(450);
+                    if (LootNow()) { got = true; lootAt = DateTime.Now; break; }
+                }
                 if (MustFightNow) break;
-                var p = GameText.ReadCoords(Cap());
-                if (p.HasValue && last.HasValue && p.Value.Dist(last.Value) >= 0.05) { moved = true; lastChange = DateTime.Now; }
-                if (p.HasValue) last = p;
-                double since = (DateTime.Now - (moved ? lastChange : start)).TotalSeconds;
-                // parado e sem loot: corpo colado (não precisa andar) ou o loot ainda não liberou — aperta F de novo
+                double since = (DateTime.Now - (moved ? lastMoving : start)).TotalSeconds;
+                // não saiu do lugar: corpo colado ou o loot ainda não liberou — aperta F de novo uma vez
                 if (!moved && !pressedAgain && since > 0.9) { pressedAgain = true; Key(cfg.InteractKey); }
-                if (!moved && since > 2.2) break;
-                if (moved && since > 1.5) { Key(cfg.InteractKey); if (LootAppeared(900)) { got = true; lootAt = DateTime.Now; } break; }
+                if (!moved && since > 2.4) { if (LootAppeared(600)) { got = true; lootAt = DateTime.Now; } break; }
+                // andou e parou: chegou (ou travou) — F mais uma vez e espera o loot entrar
+                if (moved && since > 0.8)
+                {
+                    Key(cfg.InteractKey);
+                    if (LootAppeared(1200)) { got = true; lootAt = DateTime.Now; }
+                    break;
+                }
             }
-            double ms = moved ? (lastChange - start).TotalMilliseconds + 300 : 0;
-            if (got) ms = Math.Max(ms, (lootAt - start).TotalMilliseconds - 500);
-            return (int)Math.Max(0, Math.Min(9000, ms));
+            double ms = moved ? (lastMoving - start).TotalMilliseconds : 0;
+            if (got && moved) ms = Math.Max(ms, Math.Min((lootAt - start).TotalMilliseconds - 600, ms + 400));
+            return (int)Math.Max(0, Math.Min(11000, ms));
         }
 
         void JumpForward(int ms)
