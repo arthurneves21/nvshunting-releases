@@ -1286,24 +1286,28 @@ namespace NvsHunting
 
         // "Fora de alcance" num mob que nem foi tocado (100%): não é quem está batendo — larga.
         int rangeWalked;          // ms andados nesta puxada por causa de "Fora de alcance"
-        const int HuntWalkMaxMs = 6000;
+        const int HuntWalkMaxMs = 6000;   // Approach: quanto pode andar até o mob escolhido na caça
+
+        // "Fora de alcance" no alvo atual: vira para o mob e anda até ele (W, 1 s por vez), em qualquer modo.
+        // Bug de 05/12 (o usuário viu): no modo "Só se defender", e depois de 20 s no modo caça, o bot não andava
+        // e ficava insistindo no ataque para sempre. Agora anda até 8 s por alvo; se mesmo assim continuar fora
+        // de alcance (ou travar num obstáculo), larga o alvo em vez de insistir.
+        const int RangeWalkMaxMs = 8000;
 
         bool DropIfOutOfRange(Frame f, string kind, Point? plate)
         {
             if (kind != "alcance") return false;
-            // caçando: o mob foi escolhido por nós — anda até ele (pedido de 04/12) em vez de largar.
-            // (vale também com o pet já batendo nele: a vida dele não está mais em 100%)
-            if (!cfg.OnlyDefend && RecentlyOurs && rangeWalked < HuntWalkMaxMs)
+            if (rangeWalked < RangeWalkMaxMs)
             {
+                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.06) { Turn(f, tp.FullCx - f.W / 2, tp.Cy); }
                 if (rangeWalked == 0) { Log("Fora de alcance — andando até o mob (W)", LogKind.Action); StuckReset(); }
                 Step = "Andando até o mob";
-                WalkMs(700); rangeWalked += 700;
-                if (StuckAfterWalk(700)) { rangeWalked = HuntWalkMaxMs; if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(60))); ClearTarget(); return true; }
-                lastFaceAt = DateTime.Now;          // a mensagem antiga continua na tela por uns segundos
-                return false;
+                WalkMs(1000); rangeWalked += 1000;
+                if (StuckAfterWalk(1000)) { rangeWalked = RangeWalkMaxMs; }
+                else { lastFaceAt = DateTime.Now; return false; }   // a mensagem antiga continua na tela por uns segundos
             }
-            if (Vision.TargetHp(f) < 0.995) return false;
-            Log("Mob fora de alcance e sem briga com a gente — larguei ele", LogKind.Info);
+            Log("Andei até o mob e ele continua fora de alcance — larguei ele", LogKind.Info);
             if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(30)));
             lastFaceAt = DateTime.Now;
             ClearTarget();
