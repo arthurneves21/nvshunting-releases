@@ -3,13 +3,13 @@
 ## Pedido do usuário (Arthur), resumido fiel
 App de um único `.exe` (abre como administrador) que **lê a tela** do **WoW Forever** (o usuário confirmou em 28/11; cliente pt-BR,
 1920x1080) e caça mobs do jeito que ele faz:
-- Personagem: Bruxo nível 17 "Nvs Art", pet voidwalker **Kragzazt**. Zona: Floresta de Pinhaprata
+- Personagem: Bruxo "Nvs Art" (nível 24 em 05/12), pet **Glynnys** (súcubo, desde 05/12; antes o voidwalker Kragzazt). O bot não usa o nome do pet: lê a barra em Ref.PetBar* (conferida no print de 05/12 com a Glynnys, mesma posição) e invoca pelo ícone marcado com F8 — trocar de pet = marcar de novo com F8. Zona: Floresta de Pinhaprata
   (Atracadouro da Maré do Norte), mobs **Glutão Lunafúria** (e Almanegra Lunafúria ao redor).
 - Ataque: **3** (instantâneo, aplica debuff), depois **2** (pedido em 28/11; ícone vermelho/laranja, slot 2 da barra principal; se tem cast é desconhecido), e por fim **1** (varinha em loop — apertar de novo DESLIGA). Config `KeyOpener=3,2`.
 - **Só atacar quem bate nele ou no pet** (pedido explícito, depois de o bot puxar mobs à toa). Não andar no meio dos mobs.
 - Loot: corpo com brilho dourado, "botão direito pega". Saque automático LIGADO no WoW.
 - Buff (ícone acima do minimapa com timer em min) sempre ativo: quando acabar, botão direito no mesmo ícone na barra.
-- Pet morto (frame do Kragzazt some): botão direito no ícone de invocar e esperar o cast.
+- Pet morto (frame do pet some): botão direito no ícone de invocar e esperar o cast.
 - **Nada interrompe luta/loot**: buff e pet só com o personagem parado.
 - App: Iniciar/Pausar/Parar, contador de EXP, mobs mortos, tempo (pausa junto), "Ao vivo", fixar no topo, pequeno e bonito.
 - Entregas: sempre **.zip com só o .exe dentro** (o chat dele não baixa .exe solto).
