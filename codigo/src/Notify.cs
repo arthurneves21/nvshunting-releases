@@ -52,6 +52,7 @@ namespace NvsHunting
                     if (quiet.TotalMinutes < cfg.IdleAlertMin) idleAlerted = false;
                 }
                 if (st != lastState && lastState == RunState.Running && st == RunState.Stopped) idleAlerted = false;
+                NtfyTick(st);
                 lastState = st;
 
                 if (!string.IsNullOrEmpty(cfg.DiscordWebhook) && (st != RunState.Stopped || cfg.DiscordMessageId.Length > 0))
@@ -63,9 +64,60 @@ namespace NvsHunting
 
         // ---------------- WhatsApp ----------------
 
+        // ---------------- ntfy (celular de qualquer lugar) ----------------
+        // Grátis, sem conta: o bot publica em https://ntfy.sh/<canal>. No celular abre esse endereço no navegador
+        // ou no app ntfy (assinando o canal) e vê o resumo a cada 10 min + avisos (morte/desconexão tocam alto).
+        // O ntfy.sh grátis limita mensagens por dia — por isso o resumo é a cada 10 min e não ao vivo de segundo em segundo.
+        public string NtfyUrl { get { return "https://ntfy.sh/" + cfg.NtfyTopic; } }
+        DateTime nextNtfyStatus = DateTime.MinValue;
+
+        void NtfyTick(RunState st)
+        {
+            if (!cfg.NtfyOn || cfg.NtfyTopic.Length == 0) return;
+            try
+            {
+                if (st == RunState.Running && lastState != RunState.Running && lastState != RunState.Paused)
+                { Ntfy("Nvs Hunting: começou", StatusText(), 2, "crossed_swords"); nextNtfyStatus = DateTime.Now.AddMinutes(10); }
+                else if (st == RunState.Stopped && lastState != RunState.Stopped)
+                    Ntfy("Nvs Hunting: parou", StatusText(), 3, "stop_sign");
+                else if (st == RunState.Running && DateTime.Now >= nextNtfyStatus)
+                { Ntfy("Nvs Hunting: resumo", StatusText(), 1, "bar_chart"); nextNtfyStatus = DateTime.Now.AddMinutes(10); }
+            }
+            catch (Exception e) { log("Celular (ntfy) não enviou: " + e.Message, LogKind.Warn); nextNtfyStatus = DateTime.Now.AddMinutes(10); }
+        }
+
+        public void Ntfy(string title, string text, int priority, string tags)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(NtfyUrl);
+            req.Method = "POST"; req.Timeout = 15000; req.ReadWriteTimeout = 15000; req.UserAgent = "NvsHunting";
+            req.Headers["Title"] = Ascii(title);
+            req.Headers["Priority"] = priority.ToString();
+            if (!string.IsNullOrEmpty(tags)) req.Headers["Tags"] = tags;
+            var body = Encoding.UTF8.GetBytes(text);
+            req.ContentType = "text/plain; charset=utf-8"; req.ContentLength = body.Length;
+            using (var rs = req.GetRequestStream()) rs.Write(body, 0, body.Length);
+            using (req.GetResponse()) { }
+        }
+
+        public void TestNtfy() { Ntfy("Nvs Hunting: teste", "Se você está vendo isto no celular, está tudo certo.\n\n" + StatusText(), 3, "white_check_mark"); }
+
+        // cabeçalho HTTP só aceita ASCII: tira acentos
+        static string Ascii(string s)
+        {
+            var n = s.Normalize(NormalizationForm.FormD); var sb = new StringBuilder();
+            foreach (char c in n) if (c < 128) sb.Append(c);
+            return sb.ToString();
+        }
+
         public void Alert(string text)
         {
             log("Aviso: " + text, LogKind.Warn);
+            if (cfg.NtfyOn && cfg.NtfyTopic.Length > 0)
+            {
+                bool urgent = text.Contains("morreu") || text.Contains("WoW") || text.Contains("desconect");
+                try { Ntfy(urgent ? "Nvs Hunting: URGENTE" : "Nvs Hunting: aviso", text + "\n\n" + StatusText(), urgent ? 5 : 3, urgent ? "rotating_light" : "warning"); log("Aviso enviado no celular (ntfy)", LogKind.Info); }
+                catch (Exception e) { log("Celular (ntfy) não enviou o aviso: " + e.Message, LogKind.Warn); }
+            }
             if (WhatsConfigured)
             {
                 try { SendWhatsApp("⚠️ Nvs Hunting: " + text); log("Aviso enviado no WhatsApp", LogKind.Info); }

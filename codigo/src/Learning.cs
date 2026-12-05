@@ -29,7 +29,7 @@ namespace NvsHunting
 
         static double Q(List<double> l, double q)
         {
-            var s = l.OrderBy(v => v).ToList();
+            var s = l.ToArray().OrderBy(v => v).ToList();
             return s[Math.Max(0, Math.Min(s.Count - 1, (int)Math.Round(q * (s.Count - 1))))];
         }
 
@@ -57,13 +57,19 @@ namespace NvsHunting
             return dist <= r ? 0 : (int)((dist - r) / v * 1000);
         }
 
+        string lastSummary = "ainda aprendendo";
         public string Summary()
+        {
+            try { return lastSummary = SummaryInner(); } catch { return lastSummary; }   // a tela lê enquanto o bot escreve
+        }
+
+        string SummaryInner()
         {
             var parts = new List<string>();
             double r = Reach, v = Speed;
             parts.Add(r > 0 ? string.Format("alcance {0:0.00} da tela", r) : "alcance ainda aprendendo");
             parts.Add(v > 0 ? string.Format("anda {0:0.00}/s", v) : "velocidade ainda aprendendo");
-            if (DebuffSig.Count > 0) parts.Add("ícones dos ataques " + string.Join(" e ", DebuffSig.Keys.OrderByDescending(k => k).ToArray()));
+            if (DebuffSig.Count > 0) parts.Add("ícone do " + string.Join(" e ", DebuffSig.Keys.ToArray().OrderByDescending(k => k).ToArray()) + " no mob");
             return string.Join(" · ", parts.ToArray());
         }
 
@@ -77,6 +83,8 @@ namespace NvsHunting
             }
             return r;
         }
+
+        public static void Delete() { try { File.Delete(FilePath); } catch { } }
 
         public void Save()
         {

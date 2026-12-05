@@ -32,6 +32,10 @@ namespace NvsHunting
         public string RestKey = "";          // tecla opcional para recuperar mana no descanso (beber etc.)
         public int HuntRange = 2;            // caçando: 1 perto, 2 média, 3 longe (distância na tela até a plaquinha)
         public bool ClickMoveLoot = true;    // "Mover por clique" ligado no WoW: o F anda sozinho até o corpo (testado pelo usuário em 05/12)
+        public int MobLevels = 1;            // caçando: 1 = só verde e amarelo, 2 = até laranja, 3 = todos (cor do nível na plaquinha)
+        public bool AlarmSound = true;       // alarme no PC quando morre ou o WoW desconecta
+        public bool NtfyOn = false;          // ao vivo e avisos no celular de qualquer lugar (ntfy.sh, grátis)
+        public string NtfyTopic = "";        // nome do canal no ntfy (gerado na primeira vez, difícil de adivinhar)
         public bool RemoteEnabled = false;   // página para ver pelo celular (mesmo Wi-Fi)
         public string RemoteCode = "";       // código no endereço, gerado na primeira vez
         public string DiscordWebhook = "", DiscordMessageId = "";   // ao vivo de qualquer lugar (canal seu)
@@ -86,6 +90,10 @@ namespace NvsHunting
                 sb.AppendLine("RestKey=" + RestKey);
                 sb.AppendLine("HuntRange=" + HuntRange);
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
+                sb.AppendLine("MobLevels=" + MobLevels);
+                sb.AppendLine("AlarmSound=" + AlarmSound);
+                sb.AppendLine("NtfyOn=" + NtfyOn);
+                sb.AppendLine("NtfyTopic=" + NtfyTopic);
                 sb.AppendLine("RemoteEnabled=" + RemoteEnabled);
                 sb.AppendLine("RemoteCode=" + RemoteCode);
                 sb.AppendLine("DiscordWebhook=" + DiscordWebhook);
@@ -151,6 +159,10 @@ namespace NvsHunting
                 if (kv.TryGetValue("RestKey", out v)) c.RestKey = v.Trim();
                 if (kv.TryGetValue("ClickMoveLoot", out v) && bool.TryParse(v, out b)) c.ClickMoveLoot = b;
                 int hr; if (kv.TryGetValue("HuntRange", out v) && int.TryParse(v, out hr) && hr >= 1 && hr <= 3) c.HuntRange = hr;
+                int ml; if (kv.TryGetValue("MobLevels", out v) && int.TryParse(v, out ml) && ml >= 1 && ml <= 3) c.MobLevels = ml;
+                if (kv.TryGetValue("AlarmSound", out v) && bool.TryParse(v, out b)) c.AlarmSound = b;
+                if (kv.TryGetValue("NtfyOn", out v) && bool.TryParse(v, out b)) c.NtfyOn = b;
+                if (kv.TryGetValue("NtfyTopic", out v)) c.NtfyTopic = v.Trim();
                 if (kv.TryGetValue("RemoteEnabled", out v) && bool.TryParse(v, out b)) c.RemoteEnabled = b;
                 if (kv.TryGetValue("RemoteCode", out v)) c.RemoteCode = v;
                 if (kv.TryGetValue("DiscordWebhook", out v)) c.DiscordWebhook = v;
@@ -177,6 +189,7 @@ namespace NvsHunting
             }
             catch { }
             if (string.IsNullOrEmpty(c.RemoteCode)) { c.RemoteCode = new Random().Next(1000, 9999).ToString(); c.Save(); }
+            if (string.IsNullOrEmpty(c.NtfyTopic)) { c.NtfyTopic = "nvs-" + Guid.NewGuid().ToString("N").Substring(0, 16); c.Save(); }
             return c;
         }
     }

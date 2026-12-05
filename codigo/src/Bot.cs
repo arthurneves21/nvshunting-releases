@@ -34,6 +34,8 @@ namespace NvsHunting
         public event Action<string> OnAlert;          // morte / parou por erro → WhatsApp e Discord
         public DateTime LastProgress = DateTime.Now;  // última vez que matou, ganhou EXP ou pegou loot
         void RaiseAlert(string m) { var h = OnAlert; if (h != null) h(m); }
+        public event Action<string> OnAlarm;          // morreu / desconectou: alarme no PC + aviso urgente no celular
+        void RaiseAlarm(string m) { var h = OnAlarm; if (h != null) h(m); RaiseAlert(m); }
 
         public int Kills;
         public long Xp;
@@ -48,11 +50,13 @@ namespace NvsHunting
         public Rectangle Avoid;    // this app's window on screen (never click or read under it)
         readonly Stopwatch clock = new Stopwatch();
         public TimeSpan Elapsed { get { return clock.Elapsed; } }
+        public string LearnSummary { get { return learn.Summary(); } }
+        public void ResetLearning() { Learning.Delete(); learn = new Learning(); }
 
         Thread worker;
         IntPtr wowHwnd;
         Bitmap buffIcon;              // what the buff looks like
-        readonly Learning learn = Learning.Load();   // alcance, velocidade e ícones aprendidos jogando
+        Learning learn = Learning.Load();   // alcance, velocidade e ícones aprendidos jogando
         double rangeBase = double.NaN; // icon colour ratio of the opener with no out-of-range tint
         DateTime lastCombatFlash = DateTime.MinValue, petMissingSince = DateTime.MaxValue, deadSince = DateTime.MaxValue;
         DateTime nextBuffCheck = DateTime.MinValue, buffRetryAfter = DateTime.MinValue, petRetryAfter = DateTime.MinValue;
@@ -199,9 +203,22 @@ namespace NvsHunting
                 string before = Step; Step = "Aguardando o WoW em primeiro plano";
                 var s = Snap; s.WowFocused = false;
                 var since = DateTime.Now; bool told = false;
+                var lastWowSeen = DateTime.Now; var nextProcCheck = DateTime.MinValue;
                 while ((h = Wow.ForegroundWow()) == IntPtr.Zero)
                 {
                     if (state == RunState.Stopped) throw new StopSignal();
+                    if (DateTime.Now >= nextProcCheck)
+                    {
+                        nextProcCheck = DateTime.Now.AddSeconds(3);
+                        if (Wow.Running()) lastWowSeen = DateTime.Now;
+                        else if ((DateTime.Now - lastWowSeen).TotalSeconds > 15)
+                        {
+                            Log("O WoW fechou (caiu ou desconectou). Bot parado.", LogKind.Error);
+                            RaiseAlarm("O WoW fechou (caiu ou desconectou). O bot parou.");
+                            state = RunState.Stopped; clock.Stop();
+                            throw new StopSignal();
+                        }
+                    }
                     if (!told && (DateTime.Now - since).TotalSeconds > 6)
                     {
                         told = true;
@@ -366,9 +383,18 @@ namespace NvsHunting
                     if ((DateTime.Now - lastPeriodicShot).TotalSeconds >= 60) { lastPeriodicShot = DateTime.Now; Shot("a_cada_minuto"); }
                     if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 3)
                     {
-                        Deaths++;
-                        Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error);
-                        RaiseAlert("Seu personagem morreu. O bot parou.");
+                        // sem barra de vida E sem as barras de ação = não é morte, é a tela de login/carregando (desconectou)
+                        if (Vision.FindBars(f).Count == 0)
+                        {
+                            Log("O WoW parece desconectado (a interface sumiu da tela). Bot parado.", LogKind.Error);
+                            RaiseAlarm("O WoW desconectou (a interface sumiu da tela). O bot parou.");
+                        }
+                        else
+                        {
+                            Deaths++;
+                            Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error);
+                            RaiseAlarm("Seu personagem morreu. O bot parou.");
+                        }
                         Shot("personagem_morto");
                         state = RunState.Stopped; clock.Stop(); return;
                     }
@@ -748,6 +774,7 @@ namespace NvsHunting
         // far = nenhum mob dentro da distância: aceita os que aparecem mais longe (até o bot calcular que anda
         // no máximo FarWalkMaxMs até ele) — pedido de 05/12: "não tem mob em volta, mas tem outros com a barra de vida".
         bool farPull;
+        DateTime lastLevelSkipLog = DateTime.MinValue;
         Nameplate PickNameplate(Frame f, bool far = false)
         {
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
@@ -771,6 +798,22 @@ namespace NvsHunting
                 if (!RecentlyOurs && (np.X1 - np.X0 + 1) < f.L(Ref.NpWidth) * 0.97) continue;
                 var av = Avoid; av.Inflate(f.L(70), f.L(20));
                 if (av.Contains(Scr(f, np.FullCx, np.Cy))) continue;   // under (or next to) the Nvs Hunting window
+                // cor do nível (Ajustes → Mobs): laranja/vermelho = forte demais; cinza = não dá EXP
+                if (cfg.MobLevels < 3)
+                {
+                    var lv = Vision.PlateLevel(f, np);
+                    bool strong = lv == Vision.Difficulty.Red || (lv == Vision.Difficulty.Orange && cfg.MobLevels < 2);
+                    if (strong || lv == Vision.Difficulty.Grey)
+                    {
+                        if ((DateTime.Now - lastLevelSkipLog).TotalSeconds > 30)
+                        {
+                            lastLevelSkipLog = DateTime.Now;
+                            Log(strong ? "Pulei um mob forte (nível " + (lv == Vision.Difficulty.Red ? "vermelho" : "laranja") + ")"
+                                       : "Pulei um mob cinza (fraco demais, não dá EXP)", LogKind.Info);
+                        }
+                        continue;
+                    }
+                }
                 double score = np.Cy - 0.15 * Math.Abs(np.FullCx - f.W / 2);
                 if (score > bestScore) { bestScore = score; best = np; }
             }

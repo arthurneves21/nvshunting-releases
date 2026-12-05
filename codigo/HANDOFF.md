@@ -1,4 +1,4 @@
-# HANDOFF — Nvs Hunting (v1.45, 2026-12-05)
+# HANDOFF — Nvs Hunting (v1.46, 2026-12-05)
 
 ## Pedido do usuário (Arthur), resumido fiel
 App de um único `.exe` (abre como administrador) que **lê a tela** do **WoW Forever** (o usuário confirmou em 28/11; cliente pt-BR,
@@ -96,6 +96,12 @@ Build: `build.cmd` (Windows, csc do .NET Framework — sem instalar nada) ou `bu
   - Caça: sem mob dentro da distância, vai até um visível mais longe (até 0,95 da tela e no máx. 20 s andando previstos) e volta depois.
   - Learning (src/Learning.cs, %APPDATA%\NvsHunting\aprendizado.ini): alcance (distâncias em que pegou / "fora de alcance"), velocidade (queda da distância na tela por s de W), ícones dos debuffs. Log "Aprendizado: ..." ao iniciar.
   - Não verificado no jogo.
+1.46 (05/12) Pedidos do usuário: evitar mob forte, painel do aprendizado, som ao morrer/desconectar, ver de longe.
+  - Nível do mob pela COR do número na caixinha à direita da plaquinha (Vision.PlateLevel; Ref.PlateLevelDx0/Dx1/Dy = 71/87/5 a partir de FullCx/Cy). Medido: "20" e "18" verdes, "21" amarelo, "13" cinza. Ajustes → "Mobs (nível)": verde e amarelo (padrão) / até laranja / todos. Cinza (não dá EXP) é pulado fora do "todos". Desconhecido = permitido.
+  - Ajustes → "O que ele já aprendeu jogando" (Learning.Summary) + botão Zerar (só parado; apaga aprendizado.ini).
+  - Morte x desconexão: barra de vida sumida + sem barras de ação = desconectou; WoW fechado 15 s esperando a janela = caiu. OnAlarm → alarme no PC (Avisos → "Alarme no PC…", padrão ligado) + aviso urgente.
+  - Celular de qualquer lugar: ntfy.sh (grátis, sem conta), canal aleatório cfg.NtfyTopic. Resumo (StatusText) ao começar/parar e a cada 10 min (limite diário do ntfy grátis), avisos com prioridade 5 para morte/desconexão. Abrir https://ntfy.sh/<canal> no navegador do celular ou assinar no app ntfy. A página do Wi-Fi (RemoteServer) continua.
+  - Não verificado no jogo; envio ao ntfy não testado daqui (sem rede para o ntfy.sh).
 
 ## Como publicar uma versão nova (depois que o repo existir)
 No repo `arthurneves21/nvshunting-releases` (branch main): substituir `NvsHunting.exe` e escrever a versão em `version.txt` (ex.: `1.20`), igual a `Program.Version`. Os apps abertos atualizam ao abrir de novo (ou em Avisos → Procurar atualização).

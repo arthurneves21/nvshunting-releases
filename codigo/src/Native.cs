@@ -55,6 +55,14 @@ namespace NvsHunting
     {
         static readonly Dictionary<uint, bool> isWow = new Dictionary<uint, bool>();
 
+        // Algum processo do WoW aberto? (para saber se o jogo fechou/caiu)
+        public static bool Running()
+        {
+            try { foreach (var p in Process.GetProcesses()) { try { if (p.ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)) return true; } catch { } } }
+            catch { return true; }
+            return false;
+        }
+
         public static IntPtr ForegroundWow()
         {
             IntPtr h = Native.GetForegroundWindow();

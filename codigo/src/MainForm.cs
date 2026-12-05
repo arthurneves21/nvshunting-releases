@@ -111,7 +111,7 @@ namespace NvsHunting
         Notifier notifier;
         int tab;   // 0 ao vivo, 1 ajustes, 2 avisos
         readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
-        Label lblBuffMark, lblPetMark, lblRemote;
+        Label lblBuffMark, lblPetMark, lblRemote, lblLearn, lblNtfy;
         RemoteServer remote;
         Rectangle pinRect, minRect, closeRect;
 
@@ -185,6 +185,7 @@ namespace NvsHunting
 
             if (cfg.RemoteEnabled) ApplyRemote();
             notifier = new Notifier(bot, cfg, AddLog);
+            bot.OnAlarm += Alarm;
             Background("Atualização", CheckUpdate);
             tick.Tick += (s, e) => Refresh2();
             tick.Start();
@@ -328,6 +329,13 @@ namespace NvsHunting
             Action showDist = () => dist.Text = new[] { "", "◀ Perto ▶", "◀ Média ▶", "◀ Longe ▶" }[cfg.HuntRange];
             showDist();
             dist.Click += (s2, e2) => { cfg.HuntRange = cfg.HuntRange % 3 + 1; cfg.Save(); showDist(); };
+            y += 24;
+            Lbl("Mobs (nível)", 6, y + 3, 90, Theme.Muted);
+            var lv = Lbl("", 98, y + 3, 160, Theme.Purple);
+            lv.Cursor = Cursors.Hand;
+            Action showLv = () => lv.Text = new[] { "", "◀ Verde e amarelo ▶", "◀ Até laranja ▶", "◀ Todos ▶" }[cfg.MobLevels];
+            showLv();
+            lv.Click += (s2, e2) => { cfg.MobLevels = cfg.MobLevels % 3 + 1; cfg.Save(); showLv(); };
             y += 28;
             Check("Manter buff", cfg.AutoBuff, 6, y, v => cfg.AutoBuff = v);
             Check("Reviver pet", cfg.AutoPet, 140, y, v => cfg.AutoPet = v);
@@ -351,6 +359,18 @@ namespace NvsHunting
             lblRemote = Lbl("", 8, y, 248, Theme.Blue);
             lblRemote.Cursor = Cursors.Hand;
             lblRemote.Click += (s2, e2) => { if (remote != null && remote.Running) { try { Clipboard.SetText(remote.Url); AddLog("Endereço copiado: " + remote.Url, LogKind.Good); } catch { } } };
+            y += 24;
+            Lbl("O que ele já aprendeu jogando", 6, y + 3, 180, Theme.Text);
+            var zr = new FlatButton { Text = "Zerar", Accent = Theme.Red, Bounds = new Rectangle(200, y, 56, 22), Font = Theme.F(8f, FontStyle.Bold) };
+            settings.Controls.Add(zr);
+            y += 24;
+            lblLearn = Lbl("", 8, y, 248, Theme.Muted, 7.5f);
+            lblLearn.Height = 30;
+            zr.Click += (s2, e2) =>
+            {
+                if (bot.State != RunState.Stopped) { AddLog("Pare o bot antes de zerar o aprendizado", LogKind.Warn); return; }
+                bot.ResetLearning(); lblLearn.Text = bot.LearnSummary; AddLog("Aprendizado zerado — ele recomeça a aprender na próxima caçada", LogKind.Good);
+            };
             UpdateMarks();
         }
 
@@ -411,8 +431,43 @@ namespace NvsHunting
             ABox(cfg.IdleAlertMin.ToString(), 92, y, 30, v => { int n; if (int.TryParse(v, out n)) cfg.IdleAlertMin = Math.Max(0, Math.Min(600, n)); });
             ALbl("min sem novidade", 126, y + 3, 130, Theme.Muted);
             y += 26;
+            var al = new DarkCheck { Text = "Alarme no PC se morrer ou desconectar", Checked = cfg.AlarmSound, Left = 6, Top = y, Width = 250 };
+            al.CheckedChanged += (s2, e2) => { cfg.AlarmSound = al.Checked; cfg.Save(); };
+            alerts.Controls.Add(al);
+            y += 24;
+            var nt = new DarkCheck { Text = "Celular de qualquer lugar (ntfy)", Checked = cfg.NtfyOn, Left = 6, Top = y, Width = 196 };
+            nt.CheckedChanged += (s2, e2) => { cfg.NtfyOn = nt.Checked; cfg.Save(); ShowNtfy(); if (nt.Checked) AddLog("No celular abra " + NtfyLink + " (navegador ou app ntfy) — resumo a cada 10 min e avisos", LogKind.Good); };
+            alerts.Controls.Add(nt);
+            ABtn("Testar", 200, y, 56, Theme.Blue, () => Background("Celular (ntfy)", () => { notifier.TestNtfy(); AddLog("Teste enviado — abra " + NtfyLink + " no celular", LogKind.Good); }));
+            y += 24;
+            lblNtfy = ALbl("", 8, y, 248, Theme.Blue, 7.5f);
+            lblNtfy.Cursor = Cursors.Hand;
+            lblNtfy.Click += (s2, e2) => { try { Clipboard.SetText(NtfyLink); AddLog("Endereço copiado: " + NtfyLink, LogKind.Good); } catch { } };
+            ShowNtfy();
+            y += 22;
             ABtn("Procurar atualização", 6, y, 136, Theme.Fel, () => Background("Atualização", CheckUpdate));
             ALbl("v" + Program.Version + " instalada", 148, y + 3, 110, Theme.Muted);
+        }
+
+        string NtfyLink { get { return "https://ntfy.sh/" + cfg.NtfyTopic; } }
+
+        void ShowNtfy()
+        {
+            if (lblNtfy != null) lblNtfy.Text = cfg.NtfyOn ? NtfyLink.Replace("https://", "") + "  (copiar)" : "";
+        }
+
+        void Alarm(string msg)
+        {
+            if (!cfg.AlarmSound) return;
+            new System.Threading.Thread(() =>
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    try { System.Media.SystemSounds.Hand.Play(); } catch { }
+                    try { Console.Beep(1300, 350); Console.Beep(900, 350); } catch { System.Threading.Thread.Sleep(700); }
+                    System.Threading.Thread.Sleep(500);
+                }
+            }) { IsBackground = true, Name = "NvsHuntingAlarme" }.Start();
         }
 
         void CheckUpdate()
@@ -441,6 +496,7 @@ namespace NvsHunting
             lblPetMark.ForeColor = cfg.HasPetSlot ? Theme.Fel : Theme.Amber;
             if (lblRemote != null)
                 lblRemote.Text = remote != null && remote.Running ? remote.Url.Replace("http://", "") + "  (copiar)" : "";
+            if (lblLearn != null) { string ls = bot.LearnSummary; if (lblLearn.Text != ls) lblLearn.Text = ls; }
         }
 
         void AddLog(string m, LogKind k)
@@ -452,8 +508,14 @@ namespace NvsHunting
             lock (pending) pending.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + m, k));
         }
 
+        DateTime nextLearnShow = DateTime.MinValue;
         void Refresh2()
         {
+            if (lblLearn != null && DateTime.Now >= nextLearnShow)
+            {
+                nextLearnShow = DateTime.Now.AddSeconds(3);
+                string ls = bot.LearnSummary; if (lblLearn.Text != ls) lblLearn.Text = ls;
+            }
             List<KeyValuePair<string, LogKind>> items;
             lock (pending) { items = new List<KeyValuePair<string, LogKind>>(pending); pending.Clear(); }
             if (items.Count > 0)
@@ -701,7 +763,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.45";
+        public const string Version = "1.46";
         [STAThread]
         static void Main(string[] args)
         {

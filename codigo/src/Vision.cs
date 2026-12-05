@@ -92,6 +92,8 @@ namespace NvsHunting
         public const int PlayerBarLeft = 714, PlayerBarRight = 831, PlayerBarY = 860;
         // Quadro do alvo: o usuário o moveu em 30/11 (print com "Protetora de Dalaran"): mesmo desenho, deslocado
         // +279 px na horizontal e -74 px na vertical (barra verde x1187-1304 y703; faixa do nome y678-691).
+        // Número do nível do mob, relativo ao centro da plaquinha (FullCx, Cy) — medido em 05/12.
+        public const int PlateLevelDx0 = 71, PlateLevelDx1 = 87, PlateLevelDy = 5;
         public const int TargetBarLeft = 1187, TargetBarRight = 1304, TargetBarY = 703;
         public const int TargetBannerX0 = 1191, TargetBannerX1 = 1299, TargetBannerY0 = 683, TargetBannerY1 = 692;
         // Fileira de debuffs embaixo do quadro do alvo (células de 23 px), mesma posição relativa da 1ª gravação.
@@ -199,6 +201,34 @@ namespace NvsHunting
                 if (sd > 30 && mean > 40) n++; else break;
             }
             return n;
+        }
+
+        // Cor do número do nível na caixinha à direita da plaquinha do mob — o WoW pinta pela dificuldade em relação
+        // ao seu nível: cinza (fácil demais), verde, amarelo (parecido), laranja, vermelho (forte / caveira).
+        // Medido nos prints de 05/12: "20" verde, "21" amarelo, "18" verde, "13" cinza; dígitos em FullCx+70..+88.
+        public enum Difficulty { Unknown, Grey, Green, Yellow, Orange, Red }
+
+        public static Difficulty PlateLevel(Frame f, Nameplate np)
+        {
+            int x0 = np.FullCx + f.L(Ref.PlateLevelDx0), x1 = np.FullCx + f.L(Ref.PlateLevelDx1);
+            int y0 = np.Cy - f.L(Ref.PlateLevelDy), y1 = np.Cy + f.L(Ref.PlateLevelDy);
+            var n = new int[6];
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    if (x < 0 || y < 0 || x >= f.W || y >= f.H) continue;
+                    int c = f.Get(x, y), r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    int mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b));
+                    if (mx < 100) continue;                                         // fundo escuro da caixinha
+                    if (mx - mn < 35) n[(int)Difficulty.Grey]++;
+                    else if (g > 100 && g > r + 40 && g > b + 40) n[(int)Difficulty.Green]++;
+                    else if (r > 140 && g < 0.45 * r && b < 0.45 * r) n[(int)Difficulty.Red]++;
+                    else if (r > 150 && g >= 0.45 * r && g < 0.78 * r && b < 0.5 * r) n[(int)Difficulty.Orange]++;
+                    else if (r > 120 && g >= 0.78 * r && b < 0.6 * r) n[(int)Difficulty.Yellow]++;
+                }
+            int best = 0;
+            for (int i = 1; i < 6; i++) if (n[i] > n[best]) best = i;
+            return best > 0 && n[best] >= 5 ? (Difficulty)best : Difficulty.Unknown;
         }
 
         // "Assinatura" de cada ícone de debuff embaixo do quadro do alvo: cor relativa (r,g,b / soma) numa grade 3x3
