@@ -1,4 +1,4 @@
-# HANDOFF — Nvs Hunting (v1.47, 2026-12-05)
+# HANDOFF — Nvs Hunting (v1.48, 2026-12-05)
 
 ## Pedido do usuário (Arthur), resumido fiel
 App de um único `.exe` (abre como administrador) que **lê a tela** do **WoW Forever** (o usuário confirmou em 28/11; cliente pt-BR,
@@ -103,6 +103,11 @@ Build: `build.cmd` (Windows, csc do .NET Framework — sem instalar nada) ou `bu
   - Celular de qualquer lugar: ntfy.sh (grátis, sem conta), canal aleatório cfg.NtfyTopic. Resumo (StatusText) ao começar/parar e a cada 10 min (limite diário do ntfy grátis), avisos com prioridade 5 para morte/desconexão. Abrir https://ntfy.sh/<canal> no navegador do celular ou assinar no app ntfy. A página do Wi-Fi (RemoteServer) continua.
   - Não verificado no jogo; envio ao ntfy não testado daqui (sem rede para o ntfy.sh).
 1.47 (05/12) Texto de status do WoW ligado ("1.051 / 1.051" em cima das barras) quebrava BarFill: as letras cortavam a sequência verde → vida 30%, mana 20%, pet 13% com tudo cheio, e o bot ficava "descansando até encher" para sempre. BarFill agora pega o pixel colorido mais à direita nas linhas y±5 (as bordas da barra quase não têm letra). Testado: print com texto 1,00/1,00/1,00; barra cortada sinteticamente em 26/39/64/73% leu 0,26/0,39/0,64/0,73; prints antigos iguais à versão anterior.
+1.48 (05/12) "Não viu o EXP/loot, saiu andando, puxou outros e se perdeu" + "mais inteligência":
+  - HomeByCoords: volta pelas coordenadas do minimapa (anda, vê para onde as coordenadas andaram, vira o ângulo até o ponto, repete; até 40 s; leitura absurda >3 ignorada; preso = pula/vira 45°). Usado quando o caminho de volta erra (> tolerância+0,1), quando não há caminho gravado mas está longe, e como coleira: a cada 10 s parado, mais de 3,0 do ponto inicial → volta antes de puxar outro. Simulação da navegação converge em 4–13 passos. Sinal: X leste, Y sul → ângulo positivo = virar à direita.
+  - EXP plano B: sem a linha no chat, conta pela barra de EXP × EXP de um nível inteiro (Learning.XpLevel, aprendido nas lutas em que o chat foi lido; zera ao trocar de nível).
+  - Autoconferência no descanso: 40 s descansando sem nada subir ≥3% = leitura errada → volta a caçar e não confia no descanso por 5 min.
+  - Não verificado no jogo.
 
 ## Como publicar uma versão nova (depois que o repo existir)
 No repo `arthurneves21/nvshunting-releases` (branch main): substituir `NvsHunting.exe` e escrever a versão em `version.txt` (ex.: `1.20`), igual a `Program.Version`. Os apps abertos atualizam ao abrir de novo (ou em Avisos → Procurar atualização).

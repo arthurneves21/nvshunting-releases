@@ -20,11 +20,15 @@ namespace NvsHunting
         public readonly List<double> InRange = new List<double>();    // distâncias em que o ataque pegou
         public readonly List<double> OutRange = new List<double>();   // distâncias com "Fora de alcance"
         public readonly List<double> WalkRate = new List<double>();   // distância de tela por segundo andando
+        public readonly List<double> XpLevel = new List<double>();    // EXP de um nível inteiro (EXP lida no chat ÷ quanto a barra andou)
         public readonly Dictionary<string, double[]> DebuffSig = new Dictionary<string, double[]>();
 
+        void Push2(double v) { if (v > 50) Push(XpLevel, v); }
         static void Push(List<double> l, double v) { l.Add(v); while (l.Count > Keep) l.RemoveAt(0); }
         public void AddIn(double d) { if (d > 0 && d < 2) Push(InRange, d); }
         public void AddOut(double d) { if (d > 0 && d < 2) Push(OutRange, d); }
+        public void AddXpPerLevel(double v) { if (v > 50 && v < 10000000) { if (XpLevel.Count > 0 && Math.Abs(v / Q(XpLevel, 0.5) - 1) > 0.3 && XpLevel.Count >= 3) { /* subiu de nível: o nível novo vale outro tanto */ XpLevel.Clear(); } Push(XpLevel, v); } }
+        public double XpPerLevel { get { return XpLevel.Count < 2 ? -1 : Q(XpLevel, 0.5); } }
         public void AddWalk(double rate) { if (rate > 0.005 && rate < 1) Push(WalkRate, rate); }
 
         static double Q(List<double> l, double q)
@@ -96,6 +100,7 @@ namespace NvsHunting
                 sb.AppendLine("InRange=" + Join(InRange));
                 sb.AppendLine("OutRange=" + Join(OutRange));
                 sb.AppendLine("WalkRate=" + Join(WalkRate));
+                sb.AppendLine("XpLevel=" + Join(XpLevel));
                 foreach (var kv in DebuffSig) sb.AppendLine("Debuff_" + kv.Key + "=" + Join(kv.Value));
                 File.WriteAllText(FilePath, sb.ToString());
             }
@@ -117,6 +122,7 @@ namespace NvsHunting
                     if (k == "InRange") foreach (var d in Split(v)) l.AddIn(d);
                     else if (k == "OutRange") foreach (var d in Split(v)) l.AddOut(d);
                     else if (k == "WalkRate") foreach (var d in Split(v)) l.AddWalk(d);
+                    else if (k == "XpLevel") foreach (var d in Split(v)) l.Push2(d);
                     else if (k.StartsWith("Debuff_"))
                     {
                         var sig = Split(v);

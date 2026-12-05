@@ -527,6 +527,13 @@ namespace NvsHunting
             if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available) { LootSweep(); return true; }
             lootPending = WinOcr.Available ? lootPending : 0;
             if (cfg.ReturnHome && GoHome()) return true;
+            // coleira: se as lutas/perseguições me levaram longe do ponto inicial, volta pelo mapa antes de puxar outro
+            if (cfg.ReturnHome && home.HasValue && WinOcr.Available && DateTime.Now >= nextLeashCheck)
+            {
+                nextLeashCheck = DateTime.Now.AddSeconds(10);
+                var p = GameText.ReadCoords(f);
+                if (p.HasValue && p.Value.Dist(home.Value) > LeashMap && p.Value.Dist(home.Value) < 30 && HomeByCoords(false)) return true;
+            }
             if (!cfg.ReturnHome) journal.Clear();
             if (cfg.AutoPet && petMissingSince != DateTime.MaxValue && (DateTime.Now - petMissingSince).TotalSeconds > 2.5 && DateTime.Now > petRetryAfter)
             { SummonPet(); return true; }
@@ -729,10 +736,13 @@ namespace NvsHunting
 
         int WalkedMs { get { return journal.Where(j => j.Key == 'W').Sum(j => j.Value); } }
 
+        DateTime nextLeashCheck = DateTime.MinValue;
+        const double LeashMap = 3.0;   // distância (coordenadas do mapa) do ponto inicial que faz ele voltar antes de puxar outro
+
         // Returns true if it walked.
         bool GoHome()
         {
-            if (WalkedMs == 0) { journal.Clear(); return false; }
+            if (WalkedMs == 0) { journal.Clear(); return HomeByCoords(false); }
             Step = "Voltando ao ponto inicial";
             Log(string.Format("Voltando pelo mesmo caminho ({0:0.0} s de caminhada)", WalkedMs / 1000.0), LogKind.Action);
             int half = (int)Math.Round(180 / cfg.TurnDegPerSec * 1000);
@@ -755,10 +765,66 @@ namespace NvsHunting
                 {
                     Snap.Pos = p.Value.ToString();
                     double d = p.Value.Dist(home.Value);
-                    if (d > cfg.HomeTolerance + 0.1) Log(string.Format("Ficou {0:0.0} longe do ponto ({1} → {2}). Se acontecer sempre, me avise.", d, home.Value, p.Value), LogKind.Warn);
+                    if (d > cfg.HomeTolerance + 0.1)
+                    {
+                        Log(string.Format("O caminho de volta errou por {0:0.0} ({1} → {2}) — corrigindo pelas coordenadas do mapa", d, p.Value, home.Value), LogKind.Warn);
+                        HomeByCoords(true);
+                    }
                 }
             }
             return true;
+        }
+
+        // Volta pelas coordenadas do minimapa (bug de 05/12: depois de várias lutas o "mesmo caminho de volta" errou
+        // e ele se perdeu). Anda um pouco, vê para onde as coordenadas andaram (= para onde está olhando), vira o
+        // ângulo até o ponto inicial e repete. Coordenadas do WoW: X cresce para leste, Y para sul (como a tela),
+        // então ângulo positivo = virar à direita. Devolve true se andou.
+        bool HomeByCoords(bool force)
+        {
+            if (!WinOcr.Available || !home.HasValue) return false;
+            var start = GameText.ReadCoords(Cap());
+            if (!start.HasValue) return false;
+            double tol = cfg.HomeTolerance;
+            if (start.Value.Dist(home.Value) <= tol + (force ? 0 : 0.1)) return false;
+            Step = "Voltando ao ponto inicial (pelo mapa)";
+            if (!force) Log(string.Format("Estou a {0:0.0} do ponto inicial — voltando pelas coordenadas do mapa", start.Value.Dist(home.Value)), LogKind.Action);
+            int walked = 0, still = 0, misses = 0, stepMs = 800;
+            while (walked < 40000)
+            {
+                if (HitAfterKill) { Log("Fui atacado no caminho — volto depois da luta", LogKind.Warn); return true; }
+                var a = GameText.ReadCoords(Cap());
+                if (!a.HasValue) { if (++misses > 4) break; Wait(300); continue; }
+                if (a.Value.Dist(home.Value) <= tol) break;
+                Hold("W", stepMs); walked += stepMs;
+                var b = GameText.ReadCoords(Cap());
+                if (!b.HasValue) { if (++misses > 4) break; continue; }
+                double mx = b.Value.X - a.Value.X, my = b.Value.Y - a.Value.Y, moved = Math.Sqrt(mx * mx + my * my);
+                if (moved > 3) { if (++misses > 4) break; continue; }   // leitura errada das coordenadas (ninguém anda isso em 1,5 s)
+                double tx = home.Value.X - b.Value.X, ty = home.Value.Y - b.Value.Y, dist = Math.Sqrt(tx * tx + ty * ty);
+                if (dist <= tol) break;
+                if (moved < 0.02)
+                {
+                    if (++still >= 3) { Log("Preso voltando pelo mapa — parei aqui", LogKind.Warn); break; }
+                    Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }   // pula o obstáculo
+                    Hold(still == 1 ? cfg.TurnRightKey : cfg.TurnLeftKey, (int)(45 / cfg.TurnDegPerSec * 1000));
+                    continue;
+                }
+                still = 0;
+                double ang = Math.Atan2(mx * ty - my * tx, mx * tx + my * ty) * 180 / Math.PI;
+                int ms = (int)Math.Round(Math.Abs(ang) / cfg.TurnDegPerSec * 1000);
+                if (ms > 25) Hold(ang > 0 ? cfg.TurnRightKey : cfg.TurnLeftKey, ms);
+                // passo do tamanho do que falta (velocidade medida neste passo), entre 0,3 e 1,5 s
+                stepMs = Math.Max(300, Math.Min(1500, (int)(dist / (moved / stepMs))));
+            }
+            journal.Clear();
+            var end = GameText.ReadCoords(Cap());
+            if (end.HasValue)
+            {
+                Snap.Pos = end.Value.ToString();
+                double d = end.Value.Dist(home.Value);
+                Log(d <= tol + 0.05 ? "No ponto inicial (pelo mapa)" : string.Format("Parei a {0:0.0} do ponto inicial", d), d <= tol + 0.05 ? LogKind.Good : LogKind.Warn);
+            }
+            return walked > 0;
         }
 
         // Interrupted while walking back: keep what is still missing (as if we had just walked it out).
@@ -1014,6 +1080,7 @@ namespace NvsHunting
             ownActionAt = DateTime.Now;
             var f0 = Cap();
             fightStart = new[] { Vision.PlayerHp(f0), Vision.PlayerMana(f0), Vision.PetHp(f0) };
+            xpFillAtStart = Vision.XpLevelFill(f0);
             if (WinOcr.Available) chatBase = GameText.ChatInk(f0);
             rangeWalked = 0;
             bool near = Approach(ref plate, aggro);
@@ -1650,7 +1717,7 @@ namespace NvsHunting
         // true = pode puxar. false = descansando (Step mostra o porquê).
         bool ReadyToPull(Frame f)
         {
-            if (!cfg.RestBeforePull) { resting = false; return true; }
+            if (!cfg.RestBeforePull || DateTime.Now < distrustRestUntil) { resting = false; return true; }
             var cur = new[] { Vision.PlayerHp(f), Vision.PlayerMana(f), Vision.PetHp(f) };
             var low = new List<string>();
             bool any = false;
@@ -1668,13 +1735,26 @@ namespace NvsHunting
             if (!resting)
             {
                 for (int i = 0; i < 3; i++) restLow[i] = cur[i] >= 0 && cur[i] < Need(i);
-                resting = true; restSince = DateTime.Now;
+                resting = true; restSince = DateTime.Now; restStart = cur; restChecked = false;
                 Log("Não dá para mais um mob agora (" + string.Join(", ", low) + ") — descansando até encher", LogKind.Info);
                 if (!string.IsNullOrEmpty(cfg.RestKey) && cur[1] >= 0 && cur[1] < 0.7 && DateTime.Now > restKeyAt)
                 {
                     restKeyAt = DateTime.Now.AddSeconds(30);
                     Key(cfg.RestKey);
                     Log("Apertei " + cfg.RestKey + " para recuperar mana", LogKind.Action);
+                }
+            }
+            else if (!restChecked && (DateTime.Now - restSince).TotalSeconds > 40)
+            {
+                // autoconferência: descansando, o que estava baixo tem que subir. Se nada subiu, a leitura está errada
+                // (bug de 05/12: texto em cima das barras fazia ler 25% com tudo cheio e ele descansava para sempre).
+                restChecked = true;
+                bool rose = false;
+                for (int i = 0; i < 3; i++) if (restLow[i] && cur[i] >= 0 && restStart != null && restStart[i] >= 0 && cur[i] - restStart[i] >= 0.03) rose = true;
+                if (!rose)
+                {
+                    Log("Autoconferência: descansei 40 s e as barras não subiram nada — a leitura deve estar errada (barra coberta ou mudou de lugar?). Voltando a caçar; me mande um print se repetir.", LogKind.Warn);
+                    resting = false; restSince = DateTime.Now; distrustRestUntil = DateTime.Now.AddMinutes(5); return true;
                 }
             }
             else if ((DateTime.Now - restSince).TotalMinutes > 3)
@@ -1686,9 +1766,33 @@ namespace NvsHunting
             return false;
         }
 
+        double xpFillAtStart = -1;
+        double[] restStart; bool restChecked; DateTime distrustRestUntil = DateTime.MinValue;
+
+        // Quanto a barra de EXP andou nesta luta (0..1 do nível); -1 = não dá para saber (sem barra ou subiu de nível).
+        double XpBarDelta()
+        {
+            double now = Vision.XpLevelFill(Cap());
+            if (xpFillAtStart < 0 || now < 0 || now < xpFillAtStart) return -1;
+            return now - xpFillAtStart;
+        }
+
+        // Plano B (bug de 05/12: "não identificou que subiu XP"): sem a linha de EXP no chat, conta pela barra
+        // de EXP usando quanto EXP vale um nível inteiro — aprendido nas lutas em que o chat foi lido.
+        bool XpFromBar()
+        {
+            double d = XpBarDelta(), per = learn.XpPerLevel;
+            if (d < 0.002 || per <= 0) return false;
+            int got = (int)Math.Round(d * per);
+            if (got <= 0) return false;
+            Xp += got;
+            Log("+" + got + " EXP (pela barra — não achei a linha no chat)", LogKind.Good);
+            return true;
+        }
+
         void ReadXp()
         {
-            if (!WinOcr.Available) return;
+            if (!WinOcr.Available) { XpFromBar(); return; }
             var end = DateTime.Now.AddSeconds(3);
             bool changed = false;
             while (DateTime.Now < end)
@@ -1704,11 +1808,18 @@ namespace NvsHunting
                     var lines = s > 0 ? GameText.ReadXpLines(f, now.Length - s - 4) : GameText.ReadXpLines(f);
                     if (s < 0 && lines.Count > 1) lines = lines.GetRange(lines.Count - 1, 1);
                     int got = lines.Sum(l => GameText.ParseXp(l));
-                    if (got > 0) { Xp += got; chatBase = now; Log("+" + got + " EXP", LogKind.Good); return; }
+                    if (got > 0)
+                    {
+                        Xp += got; chatBase = now; Log("+" + got + " EXP", LogKind.Good);
+                        double d = XpBarDelta();
+                        if (d >= 0.004) learn.AddXpPerLevel(got / d);   // aprende quanto EXP vale o nível inteiro
+                        return;
+                    }
                 }
                 Wait(400);
             }
             chatBase = GameText.ChatInk(Cap());
+            if (XpFromBar()) return;
             if (changed) WarnOnce("xp", "Não li a mensagem de EXP no chat \"Saque / Negociar\" desta vez.", 60);
             else Log("Sem mensagem de EXP nesse mob (mob cinza?)", LogKind.Info);
         }
