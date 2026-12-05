@@ -172,12 +172,15 @@ namespace NvsHunting
             int greenLeft = 0;
             for (int x = x0 - 2; x <= x0 + 3; x++) if (IsBarGreen(f.Get(x, y)) || IsBarGreen(f.Get(x, y - 1))) greenLeft++;
             if (greenLeft == 0) return -1;
-            int last = x0;
-            int gap = 0;
-            for (int x = x0; x <= x1 + 3; x++)
+            // Bug de 05/12: com o "texto de status" do WoW ligado (1.051 / 1.051 em cima da barra) as letras brancas
+            // cortavam a sequência verde e a leitura caía para ~25% (vida, mana e pet). Agora vale o pixel colorido
+            // mais à direita em várias linhas da barra (as letras não são verdes/azuis; a parte vazia é escura).
+            int last = x0, dy = Math.Max(2, f.L(5));   // barra de vida tem ~11 px (855–865 com centro 860): as linhas da borda quase não têm letra
+            for (int x = x1 + 3; x >= x0; x--)
             {
-                if (IsBarGreen(f.Get(x, y)) || IsBarGreen(f.Get(x, y - 1)) || IsBarGreen(f.Get(x, y + 1))) { last = x; gap = 0; }
-                else if (++gap > f.L(4)) break;
+                bool hit = false;
+                for (int yy = y - dy; yy <= y + dy && !hit; yy++) hit = IsBarGreen(f.Get(x, yy));
+                if (hit) { last = x; break; }
             }
             return Math.Max(0.0, Math.Min(1.0, (last - x0 + 1) / (double)(x1 - x0 + 1)));
         }
