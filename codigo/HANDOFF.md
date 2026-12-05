@@ -1,4 +1,4 @@
-# HANDOFF — Nvs Hunting (v1.44, 2026-11-30)
+# HANDOFF — Nvs Hunting (v1.45, 2026-12-05)
 
 ## Pedido do usuário (Arthur), resumido fiel
 App de um único `.exe` (abre como administrador) que **lê a tela** do **WoW Forever** (o usuário confirmou em 28/11; cliente pt-BR,
@@ -89,6 +89,13 @@ Build: `build.cmd` (Windows, csc do .NET Framework — sem instalar nada) ou `bu
 1.42 (05/12) = 1.41 deste chat + ideias da outra conversa refeitas aqui: MustFightNow (só larga o loot se outro mob bate E sua vida < 45% ou pet < 25%; senão pega o loot antes de lutar); ClickWalk aperta F de novo depois de 0,9 s parado (corpo colado / loot ainda não liberado) e espera até 2,2 s; LootSweep tenta G + F (Mover por clique) antes de girar. Simulação: chat com moeda repetida → LOOT, só EXP → sem loot, nada → sem loot. Corpo morto selecionado: faixa do nome continua vermelha (TargetFramePresent) e barra vazia — medido no print 05/12.
 1.43 (05/12) O usuário viu: G + F e o bot começava a voltar antes de chegar no corpo. Causa: "andando" era medido pelas coordenadas do minimapa, que só mudam de 0,1 em 0,1 (vários passos) — parecia parado. Agora ClickWalk usa Vision.SceneDiff (diferença de brilho do meio da tela entre quadros; parado ≈ ruído medido antes do F; limiar max(ruído*2,2; ruído+1,5); nos prints, andar 2-15 px dá 2,5-8,8) e só considera que chegou depois de 0,8 s com a tela parada, aí F de novo e espera o loot 1,2 s. LootNow() = conferência sem espera (LootAppeared usa ela).
 1.44 (05/12) "Fora de alcance" e o bot insistindo sem chegar perto (o usuário viu): DropIfOutOfRange só andava no modo caça e só nos primeiros 20 s (RecentlyOurs) — no modo "Só se defender" nunca andava e, com o mob já machucado, insistia para sempre. Agora, em qualquer modo, vira para a plaquinha do alvo e anda 1 s por vez, até 8 s por alvo (RangeWalkMaxMs); acabou o limite ou travou → larga o alvo (30 s bloqueado).
+1.45 (05/12) Três bugs vistos pelo usuário + aprendizado:
+  - "Cliquei no mob mas ele não virou alvo" sem parar com o alvo selecionado (print da floresta): TargetFramePresent usava R > 2,5×G e a faixa do nome saiu marrom (84,49,12) → 0,32 < 0,35. Regra nova R ≥ 1,4×G e R ≥ 3×B (prints com alvo 0,67–0,77, sem alvo 0,00). Isso também derrubava HostileAlive no resto (Approach "alvo sumiu", luta).
+  - 3 e 2 sempre no mob: Opener/NextSpell/Fight agora conferem tecla por tecla pelo desenho do ícone embaixo do quadro do alvo (Vision.TargetDebuffSigs: cor relativa 3x3; SigDist; mesmo ícone ~0,03–0,04 com 1 px de deslocamento, ícones diferentes ~0,09–0,16). O ícone de cada tecla é aprendido quando aparece 1 ícone novo depois de apertar. Na luta, a tecla que falta (>1 s, mob >12%) é reaplicada (máx 8 por luta, 4 s entre elas). Antes só reaplicava o 2 e contava ícones.
+  - Mob longe: WalkIntoRange vira para a plaquinha e anda em passos de 400 ms até ficar no alcance (ícone do 3 vermelho = fora; ou distância aprendida), tudo no diário → GoHome volta. Aggro (mob que bate de longe): espera 3 s e vai até ele. "Fora de alcance" na luta: anda até 15 s por alvo.
+  - Caça: sem mob dentro da distância, vai até um visível mais longe (até 0,95 da tela e no máx. 20 s andando previstos) e volta depois.
+  - Learning (src/Learning.cs, %APPDATA%\NvsHunting\aprendizado.ini): alcance (distâncias em que pegou / "fora de alcance"), velocidade (queda da distância na tela por s de W), ícones dos debuffs. Log "Aprendizado: ..." ao iniciar.
+  - Não verificado no jogo.
 
 ## Como publicar uma versão nova (depois que o repo existir)
 No repo `arthurneves21/nvshunting-releases` (branch main): substituir `NvsHunting.exe` e escrever a versão em `version.txt` (ex.: `1.20`), igual a `Program.Version`. Os apps abertos atualizam ao abrir de novo (ou em Avisos → Procurar atualização).

@@ -52,6 +52,7 @@ namespace NvsHunting
         Thread worker;
         IntPtr wowHwnd;
         Bitmap buffIcon;              // what the buff looks like
+        readonly Learning learn = Learning.Load();   // alcance, velocidade e ícones aprendidos jogando
         double rangeBase = double.NaN; // icon colour ratio of the opener with no out-of-range tint
         DateTime lastCombatFlash = DateTime.MinValue, petMissingSince = DateTime.MaxValue, deadSince = DateTime.MaxValue;
         DateTime nextBuffCheck = DateTime.MinValue, buffRetryAfter = DateTime.MinValue, petRetryAfter = DateTime.MinValue;
@@ -361,7 +362,7 @@ namespace NvsHunting
                   try
                   {
                     var f = Cap();
-                    if (DateTime.Now >= nextHistorySave) { nextHistorySave = DateTime.Now.AddMinutes(2); History.Save(CurrentHunt()); }
+                    if (DateTime.Now >= nextHistorySave) { nextHistorySave = DateTime.Now.AddMinutes(2); History.Save(CurrentHunt()); learn.Save(); }
                     if ((DateTime.Now - lastPeriodicShot).TotalSeconds >= 60) { lastPeriodicShot = DateTime.Now; Shot("a_cada_minuto"); }
                     if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 3)
                     {
@@ -384,7 +385,9 @@ namespace NvsHunting
                     {
                         if (!ReadyToPull(f)) { Wait(500); continue; }
                         var np = PickNameplate(f);
-                        if (np != null) { noMobSince = DateTime.MinValue; Engage(f, np); continue; }
+                        bool far = false;
+                        if (np == null && (np = PickNameplate(f, true)) != null) far = true;
+                        if (np != null) { noMobSince = DateTime.MinValue; Engage(f, np, far); continue; }
                         if (LookAround()) continue;
                     }
                     Step = cfg.OnlyDefend ? "Esperando algum mob atacar você ou o pet…" : "Esperando mob no alcance (respawn)…";
@@ -410,6 +413,7 @@ namespace NvsHunting
                 Input.ReleaseAll();
                 Step = "Parado";
                 History.Save(CurrentHunt());
+                learn.Save();
                 Log(string.Format("Parado. {0} mobs, {1} EXP em {2:hh\\:mm\\:ss}.", Kills, Xp, clock.Elapsed), LogKind.Info);
             }
         }
@@ -462,6 +466,7 @@ namespace NvsHunting
             }
             else Log("Primeira tecla de ataque não é 1–0: checagem de alcance desligada.", LogKind.Warn);
             Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys) + " → " + cfg.KeyLoop + " (loop)", LogKind.Info);
+            Log("Aprendizado: " + learn.Summary(), LogKind.Info);
 
             journal.Clear(); lootPending = 0; lootSeen = null; tooFar.Clear();
             LoadLearned();
@@ -740,7 +745,10 @@ namespace NvsHunting
 
         // ---------------- targeting ----------------
 
-        Nameplate PickNameplate(Frame f)
+        // far = nenhum mob dentro da distância: aceita os que aparecem mais longe (até o bot calcular que anda
+        // no máximo FarWalkMaxMs até ele) — pedido de 05/12: "não tem mob em volta, mas tem outros com a barra de vida".
+        bool farPull;
+        Nameplate PickNameplate(Frame f, bool far = false)
         {
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
             Nameplate best = null; double bestScore = double.MinValue;
@@ -748,7 +756,14 @@ namespace NvsHunting
             foreach (var np in plates)
             {
                 // limite de distância (Ajustes → Distância máx.) e o que o bot aprendeu que é longe demais
-                if (!cfg.OnlyDefend && PlateDist(f, np) > HuntLimit()) continue;
+                double dist = PlateDist(f, np);
+                if (!far && dist > HuntLimit()) continue;
+                if (far)
+                {
+                    if (dist > 0.95) continue;
+                    int need = learn.WalkMsFor(dist);
+                    if (need > FarWalkMaxMs) continue;
+                }
                 // não puxa mob que está junto de outro (grupo): outra plaquinha perto dele na tela
                 if (plates.Any(o => o != np && Math.Abs(o.FullCx - np.FullCx) < f.L(260) && Math.Abs(o.Cy - np.Cy) < f.L(140))) continue;
                 if (badSpots.Any(kv => Math.Abs(kv.Key.X - np.FullCx) < f.L(40) && Math.Abs(kv.Key.Y - np.Cy) < f.L(25))) continue;
@@ -838,11 +853,13 @@ namespace NvsHunting
                 var f = Cap();
                 if (MeAttacked || PetAttacked || DamagedPlate(f) != null) { nextLook = DateTime.Now.AddSeconds(25); return true; }
                 var np = PickNameplate(f);
+                bool far = false;
+                if (np == null && (np = PickNameplate(f, true)) != null) far = true;
                 if (np != null)
                 {
-                    Log("Achei mob olhando em volta", LogKind.Good);
+                    Log(far ? "Achei mob longe olhando em volta — vou até ele" : "Achei mob olhando em volta", LogKind.Good);
                     emptyLooks = 0; noMobSince = DateTime.MinValue; nextLook = DateTime.Now.AddSeconds(25);
-                    Engage(f, np);
+                    Engage(f, np, far);
                     return true;
                 }
             }
@@ -855,8 +872,14 @@ namespace NvsHunting
             return true;
         }
 
-        void Engage(Frame f, Nameplate np)
+        void Engage(Frame f, Nameplate np, bool far = false)
         {
+            if (far)
+            {
+                int need = learn.WalkMsFor(PlateDist(f, np));
+                Log(need > 0 ? string.Format("Nenhum mob perto — indo até um mais longe (~{0:0} s andando, depois volto)", need / 1000.0)
+                             : "Nenhum mob perto — indo até um mais longe (depois volto)", LogKind.Action);
+            }
             pullDist = PlateDist(f, np);
             Step = "Selecionando mob";
             var p = Scr(f, np.FullCx, np.Cy);
@@ -878,7 +901,8 @@ namespace NvsHunting
                 return;
             }
             Log("Mob selecionado", LogKind.Action);
-            Attack(new Point(np.FullCx, np.Cy), false);
+            farPull = far;
+            try { Attack(new Point(np.FullCx, np.Cy), false); } finally { farPull = false; }
         }
 
 
@@ -1041,67 +1065,101 @@ namespace NvsHunting
             }
         }
 
+        // Abertura: aplica cada tecla (3, depois 2) e CONFERE que o ícone dela apareceu embaixo do quadro do alvo.
+        // Bug de 05/12 (print do usuário): só o 2 estava no mob, o 3 tinha sumido e o bot não reaplicava —
+        // ele contava ícones e só reaplicava o 2. Agora cada tecla tem o seu ícone aprendido (Learning.DebuffSig).
         bool Opener()
         {
             var keys = OpenerKeys;
-            string first = keys[0];
-            WaitGcd();
-            bool landed = false;
-            for (int attempt = 1; attempt <= 4 && !landed; attempt++)
-            {
-                Key(first);
-                lastSpellAt = DateTime.Now;
-                Log(attempt == 1 ? "Ataque " + first : "Ataque " + first + " de novo (não pegou)", LogKind.Action);
-                var end = DateTime.Now.AddMilliseconds(Math.Max(700, cfg.OpenerDelayMs));
-                while (DateTime.Now < end)
-                {
-                    Wait(120);
-                    var f = Cap();
-                    if (!HostileAlive(f)) return false;
-                    if (Vision.TargetHasDebuff(f)) { landed = true; break; }
-                    string ek = ErrorKind(f);
-                    if (DropIfOutOfRange(f, ek, null)) return false;
-                    if (ek == "frente") { Point? p = null; FixFacing(ref p, first); break; }
-                }
-            }
-            if (!landed) Log("O ataque " + first + " não aplicou no alvo — seguindo", LogKind.Warn);
-            for (int i = 1; i < keys.Length; i++)
-                if (!NextSpell(keys[i])) return false;
+            for (int i = 0; i < keys.Length; i++)
+                if (!NextSpell(keys[i], i == 0)) return false;
             WaitGcd();
             return HostileAlive(Cap());
         }
 
-        // Ataques seguintes da abertura (ex.: o 2). Espera o tempo de recarga, aperta e espera o feitiço
-        // terminar (um debuff novo aparece embaixo do alvo, ou até SecondDelayMs) antes do próximo — senão o 1 o cancelaria.
-        bool NextSpell(string key)
+        const double SigSame = 0.06, SigMatch = 0.085;
+
+        // A tecla está no mob? null = ainda não sei como é o ícone dela.
+        bool? KeyOnTarget(string key, List<double[]> icons)
+        {
+            double[] sig;
+            if (!learn.DebuffSig.TryGetValue(key, out sig)) return null;
+            foreach (var ic in icons)
+            {
+                double d = Vision.SigDist(ic, sig);
+                if (d > SigMatch) continue;
+                if (!learn.DebuffSig.Any(kv => kv.Key != key && Vision.SigDist(ic, kv.Value) < d)) return true;
+            }
+            return false;
+        }
+
+        // Teclas da sequência que NÃO estão no mob agora.
+        List<string> MissingKeys(List<double[]> icons)
+        {
+            var miss = new List<string>(); var unknown = new List<string>();
+            foreach (var k in OpenerKeys)
+            {
+                var on = KeyOnTarget(k, icons);
+                if (on == false) miss.Add(k); else if (on == null) unknown.Add(k);
+            }
+            // sem o ícone aprendido: confere pela quantidade (precisa de um ícone por tecla)
+            if (unknown.Count > 0 && icons.Count < OpenerKeys.Length) miss.AddRange(unknown);
+            return OpenerKeys.Where(miss.Contains).ToList();
+        }
+
+        // Depois de apertar a tecla: o ícone dela apareceu? Um ícone novo sozinho = é o dela (aprende/atualiza o desenho).
+        bool Landed(string key, List<double[]> before, List<double[]> now)
+        {
+            if (KeyOnTarget(key, now) == true) return true;
+            if (now.Count <= before.Count) return false;
+            var fresh = now.Where(ic => !before.Any(b => Vision.SigDist(ic, b) < SigSame)).ToList();
+            if (fresh.Count == 1 && !learn.DebuffSig.Any(kv => kv.Key != key && Vision.SigDist(fresh[0], kv.Value) < SigMatch))
+            {
+                bool had = learn.DebuffSig.ContainsKey(key);
+                learn.DebuffSig[key] = fresh[0];
+                Log((had ? "Reaprendi" : "Aprendi") + " o ícone do " + key + " em cima do mob", LogKind.Info);
+                return true;
+            }
+            return !learn.DebuffSig.ContainsKey(key) && fresh.Count > 0;
+        }
+
+        // Aplica uma tecla de ataque com debuff (3, 2...) e espera o ícone aparecer no mob antes do próximo
+        // (senão o 1 cancelaria o feitiço). Tenta de novo se não pegou. false = o mob morreu/foi largado.
+        bool NextSpell(string key, bool first = false)
         {
             WaitGcd();
-            for (int attempt = 1; attempt <= 3; attempt++)
+            int tries = first ? 4 : 3;
+            for (int attempt = 1; attempt <= tries; attempt++)
             {
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
-                int before = Vision.TargetDebuffCount(f0);
+                var before = Vision.TargetDebuffSigs(f0);
                 Key(key);
                 lastSpellAt = DateTime.Now;
-                Log(attempt == 1 ? "Ataque " + key : "Ataque " + key + " de novo", LogKind.Action);
-                var end = DateTime.Now.AddMilliseconds(cfg.SecondDelayMs);
+                Log(attempt == 1 ? "Ataque " + key : "Ataque " + key + " de novo (não pegou)", LogKind.Action);
+                var end = DateTime.Now.AddMilliseconds(first ? Math.Max(700, cfg.OpenerDelayMs) : Math.Max(700, cfg.SecondDelayMs));
                 bool retry = false;
                 while (DateTime.Now < end)
                 {
                     Wait(120);
                     var f = Cap();
                     if (!HostileAlive(f)) return false;
-                    if (Vision.TargetDebuffCount(f) > before) { Log("O " + key + " está em cima do mob", LogKind.Good); Wait(150); return true; }
+                    if (Landed(key, before, Vision.TargetDebuffSigs(f)))
+                    {
+                        Log("O " + key + " está em cima do mob", LogKind.Good);
+                        var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                        if (tp != null) learn.AddIn(PlateDist(f, tp));     // pegou dessa distância: está no alcance
+                        Wait(150); return true;
+                    }
                     string ek = ErrorKind(f);
-                    if (DropIfOutOfRange(f, ek, null)) return false;
+                    if (ek == "alcance") { if (DropIfOutOfRange(f, ek, null)) return false; retry = true; break; }
                     if (ek == "frente") { Point? p = null; FixFacing(ref p, key); retry = true; break; }
                     if (ek == "outro" && (DateTime.Now - lastSpellAt).TotalMilliseconds < 900) { Wait(600); retry = true; break; }   // "ainda não está pronto"
                 }
-                if (!retry && attempt == 3) break;
-                if (!retry) Log("O " + key + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
+                if (!retry && attempt < tries) Log("O " + key + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
                 WaitGcd();
             }
-            Log("O " + key + " não apareceu no mob depois de 3 tentativas — seguindo com o " + cfg.KeyLoop, LogKind.Warn);
+            Log("O " + key + " não apareceu no mob depois de " + tries + " tentativas — seguindo", LogKind.Warn);
             return true;
         }
 
@@ -1284,28 +1342,85 @@ namespace NvsHunting
 
         bool FacingError(Frame f) { return ErrorKind(f) == "frente"; }
 
-        // "Fora de alcance" num mob que nem foi tocado (100%): não é quem está batendo — larga.
         int rangeWalked;          // ms andados nesta puxada por causa de "Fora de alcance"
-        const int HuntWalkMaxMs = 6000;   // Approach: quanto pode andar até o mob escolhido na caça
+        const int HuntWalkMaxMs = 6000;   // caçando: quanto pode andar até o mob escolhido quando ainda não aprendeu a velocidade
+        const int FarWalkMaxMs = 20000;   // nunca anda mais que isso atrás de um mob (depois volta pelo mesmo caminho)
+        const int RangeWalkMaxMs = 15000; // "Fora de alcance" no meio da luta: anda até isso por alvo, depois larga
+        DateTime lastOutSample = DateTime.MinValue;
 
-        // "Fora de alcance" no alvo atual: vira para o mob e anda até ele (W, 1 s por vez), em qualquer modo.
-        // Bug de 05/12 (o usuário viu): no modo "Só se defender", e depois de 20 s no modo caça, o bot não andava
-        // e ficava insistindo no ataque para sempre. Agora anda até 8 s por alvo; se mesmo assim continuar fora
-        // de alcance (ou travar num obstáculo), larga o alvo em vez de insistir.
-        const int RangeWalkMaxMs = 8000;
+        // Está no alcance agora? Usa o que der: o ícone do 3 fica vermelho fora de alcance (OutOfRange) e a distância
+        // aprendida (learn.Reach). null = não tem como saber (sem referência do ícone e nada aprendido ainda).
+        bool? InRangeNow(Frame f, Nameplate tp)
+        {
+            bool tint = !double.IsNaN(rangeBase) && rangeBase >= 0.05 && OpenerSlot() >= 0;
+            if (tint && OutOfRange(f)) { NoteOutOfRange(f, tp); return false; }
+            double reach = learn.Reach;
+            if (tp != null && reach > 0) return PlateDist(f, tp) <= reach * 1.03;
+            if (tint) return true;
+            return null;
+        }
 
+        void NoteOutOfRange(Frame f, Nameplate tp)
+        {
+            if (tp == null || (DateTime.Now - lastOutSample).TotalSeconds < 2) return;
+            lastOutSample = DateTime.Now;
+            learn.AddOut(PlateDist(f, tp));
+        }
+
+        // Anda até o mob alvo (vira para a plaquinha dele e segura W em passos de 400 ms) até ficar no alcance.
+        // Pedido de 05/12: "ele tem que se aproximar e voltar de onde ele saiu" — todo passo vai para o diário
+        // de movimentos (WalkMs/TurnMs) e depois da luta e do loot o GoHome desfaz o caminho.
+        // minMs: anda pelo menos isso (quando o WoW já disse "Fora de alcance" e não temos outro jeito de medir).
+        // Aprende a velocidade (quanto a distância na tela cai por segundo de W).
+        bool WalkIntoRange(ref Point? plate, int maxMs, int minMs, out int walked)
+        {
+            walked = 0;
+            StuckReset();
+            double d0 = -1; int sinceD0 = 0, lost = 0, turnsInRow = 0;
+            while (true)
+            {
+                var f = Cap();
+                if (!HostileAlive(f)) return false;
+                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp != null)
+                {
+                    lost = 0;
+                    plate = new Point(tp.FullCx, tp.Cy);
+                    int dx = tp.FullCx - f.W / 2;
+                    if (Math.Abs(dx) > f.W * 0.06 && turnsInRow < 3) { Turn(f, dx, tp.Cy); turnsInRow++; d0 = -1; continue; }   // virar estraga a medida da velocidade
+                    double d = PlateDist(f, tp);
+                    if (d0 < 0) { d0 = d; sinceD0 = 0; }
+                    else if (sinceD0 >= 1200 && d < d0) { learn.AddWalk((d0 - d) / (sinceD0 / 1000.0)); d0 = d; sinceD0 = 0; }
+                }
+                else if (++lost >= 2) { lost = 0; d0 = -1; if (!FaceTarget(ref plate)) return false; continue; }
+                if (walked >= minMs)
+                {
+                    var ok = InRangeNow(f, tp);
+                    if (ok == true || (ok == null && walked > 0)) return true;
+                }
+                if (walked >= maxMs) return false;
+                int step = Math.Min(400, Math.Max(100, maxMs - walked));
+                WalkMs(step); walked += step; sinceD0 += step; turnsInRow = 0;
+                if (StuckAfterWalk(step)) return false;
+            }
+        }
+
+        // "Fora de alcance" (o WoW disse) no alvo atual: anda até ele, em qualquer modo, e depois volta pelo caminho.
+        // Bug de 05/12: o bot andava 1 s e a mensagem antiga na tela fazia ele esperar; com o mob longe não chegava nunca.
         bool DropIfOutOfRange(Frame f, string kind, Point? plate)
         {
             if (kind != "alcance") return false;
+            NoteOutOfRange(f, Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget));
             if (rangeWalked < RangeWalkMaxMs)
             {
-                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
-                if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.06) { Turn(f, tp.FullCx - f.W / 2, tp.Cy); }
-                if (rangeWalked == 0) { Log("Fora de alcance — andando até o mob (W)", LogKind.Action); StuckReset(); }
+                if (rangeWalked == 0) Log("Fora de alcance — andando até o mob", LogKind.Action);
                 Step = "Andando até o mob";
-                WalkMs(1000); rangeWalked += 1000;
-                if (StuckAfterWalk(1000)) { rangeWalked = RangeWalkMaxMs; }
-                else { lastFaceAt = DateTime.Now; return false; }   // a mensagem antiga continua na tela por uns segundos
+                int w;
+                bool ok = WalkIntoRange(ref plate, Math.Min(8000, RangeWalkMaxMs - rangeWalked), 800, out w);
+                rangeWalked += Math.Max(w, 400);
+                lastFaceAt = DateTime.Now;   // a mensagem antiga continua na tela por uns segundos
+                if (!HostileAlive(Cap())) return true;
+                if (ok || rangeWalked < RangeWalkMaxMs) return false;
             }
             Log("Andei até o mob e ele continua fora de alcance — larguei ele", LogKind.Info);
             if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(30)));
@@ -1316,18 +1431,18 @@ namespace NvsHunting
 
         string lastErrorLogged = "";
 
-        bool Approach(ref Point? plate, bool aggro)
+        // Vira para o alvo e, se estiver longe, anda até ficar no alcance. aggro = o mob já vem até a gente:
+        // espera até 3 s e, se não chegou (mob que ataca de longe), vai até ele também.
+        bool Approach(ref Point? plate, bool aggro, int maxWalk = -1)
         {
             Step = "Mirando no mob";
-            int maxWalk = aggro ? 0 : (int)(cfg.MaxWalkSec * 1000);
-            if (!aggro && !cfg.OnlyDefend) maxWalk = Math.Max(maxWalk, HuntWalkMaxMs);
-            int walked = 0, turns = 0;
-            var giveUp = DateTime.Now.AddSeconds(10);
+            int turns = 0;
+            Nameplate tp = null; Frame f = null;
             while (true)
             {
-                var f = Cap();
-                if (Vision.TargetHp(f) <= 0) { Log("Alvo sumiu antes do ataque", LogKind.Warn); return false; }
-                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                f = Cap();
+                if (!HostileAlive(f)) { Log("Alvo sumiu antes do ataque", LogKind.Warn); return false; }
+                tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                 if (tp != null)
                 {
                     plate = new Point(tp.FullCx, tp.Cy);
@@ -1335,31 +1450,46 @@ namespace NvsHunting
                     if (Math.Abs(dx) > f.W * 0.07 && turns < 6) { Turn(f, dx, tp.Cy); turns++; continue; }
                 }
                 else if (turns < 6) { turns = 6; FaceTarget(ref plate); continue; }
-                if (!OutOfRange(f)) return true;
-                if (aggro) { Step = "Esperando o mob chegar"; if (DateTime.Now > giveUp) return true; Wait(200); continue; }
-                if (walked >= maxWalk)
-                {
-                    Log(maxWalk == 0 ? "Mob fora de alcance — não ando (Ajustes → Andar até)" : "Mob longe demais — largando esse", LogKind.Info);
-                    if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(cfg.OnlyDefend ? 20 : 60)));
-                    if (!cfg.OnlyDefend && pullDist > 0)
-                    {
-                        tooFar.Add(pullDist); if (tooFar.Count > 5) tooFar.RemoveAt(0);
-                        Log(string.Format("Aprendi: mob a {0:0.00} da tela é longe demais — limite agora {1:0.00}", pullDist, HuntLimit()), LogKind.Info);
-                    }
-                    ClearTarget();
-                    return false;
-                }
-                if (walked == 0) { Log("Fora de alcance — andando um pouco até o mob", LogKind.Action); StuckReset(); }
-                Step = "Andando até o mob";
-                int step = Math.Min(300, maxWalk - walked);
-                WalkMs(step); walked += step;
-                if (StuckAfterWalk(step)) { walked = maxWalk; continue; }
+                break;
             }
+            if (InRangeNow(f, tp) != false) return true;
+            if (aggro)
+            {
+                Step = "Esperando o mob chegar";
+                var until = DateTime.Now.AddSeconds(3);
+                while (DateTime.Now < until)
+                {
+                    Wait(250);
+                    f = Cap();
+                    if (!HostileAlive(f)) return false;
+                    tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                    if (InRangeNow(f, tp) != false) return true;
+                }
+            }
+            if (maxWalk < 0)
+            {
+                int need = tp != null ? learn.WalkMsFor(PlateDist(f, tp)) : -1;
+                maxWalk = need > 0 ? Math.Min(FarWalkMaxMs, Math.Max(HuntWalkMaxMs, need * 3 / 2 + 2000)) : (aggro ? 10000 : farPull ? 15000 : HuntWalkMaxMs);
+            }
+            Log(string.Format("Mob longe — andando até ele (até {0:0} s)", maxWalk / 1000.0), LogKind.Action);
+            Step = "Andando até o mob";
+            int walked;
+            if (WalkIntoRange(ref plate, maxWalk, 0, out walked)) return true;
+            if (!HostileAlive(Cap())) return false;
+            Log("Não consegui chegar no mob — largando esse", LogKind.Info);
+            if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(60)));
+            if (!aggro && !farPull && !cfg.OnlyDefend && pullDist > 0 && walked >= maxWalk)
+            {
+                tooFar.Add(pullDist); if (tooFar.Count > 5) tooFar.RemoveAt(0);
+                Log(string.Format("Aprendi: mob a {0:0.00} da tela é longe demais — limite agora {1:0.00}", pullDist, HuntLimit()), LogKind.Info);
+            }
+            ClearTarget();
+            return false;
         }
 
         // ---------------- fight / loot ----------------
 
-        int debuffMax; DateTime debuffLowSince = DateTime.MaxValue, lastReapply = DateTime.MinValue;
+        int reapplies; DateTime debuffLowSince = DateTime.MaxValue, lastReapply = DateTime.MinValue;
 
         void Fight(Point? plate)
         {
@@ -1368,7 +1498,7 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            debuffMax = 0; debuffLowSince = DateTime.MaxValue;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue;
             while (true)
             {
                 var f = Cap();
@@ -1380,17 +1510,16 @@ namespace NvsHunting
                     goneCount = 0; frameSeen = true;
                     if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
                     WatchLoop(f);
-                    int deb = Vision.TargetDebuffCount(f);
-                    debuffMax = Math.Max(debuffMax, deb);
-                    if (deb < debuffMax) { if (debuffLowSince == DateTime.MaxValue) debuffLowSince = DateTime.Now; }
+                    // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
+                    var missing = MissingKeys(Vision.TargetDebuffSigs(f));
+                    if (missing.Count > 0) { if (debuffLowSince == DateTime.MaxValue) debuffLowSince = DateTime.Now; }
                     else debuffLowSince = DateTime.MaxValue;
-                    // um debuff acabou (o 2 que segura o mob, ou o 3) e o mob ainda tem vida: reaplica e religa o 1
                     if (debuffLowSince != DateTime.MaxValue && (DateTime.Now - debuffLowSince).TotalSeconds > 1.0
-                        && hp > 0.15 && (DateTime.Now - lastReapply).TotalSeconds > 6)
+                        && hp > 0.12 && (DateTime.Now - lastReapply).TotalSeconds > 4 && reapplies < 8)
                     {
-                        lastReapply = DateTime.Now; debuffLowSince = DateTime.MaxValue;
-                        Log("Um debuff saiu do mob (" + deb + "/" + debuffMax + ") — reaplicando " + string.Join(" e ", OpenerKeys.Skip(1).DefaultIfEmpty(OpenerKeys[0]).ToArray()), LogKind.Action);
-                        foreach (var k in OpenerKeys.Skip(1).DefaultIfEmpty(OpenerKeys[0])) if (!NextSpell(k)) break;
+                        lastReapply = DateTime.Now; debuffLowSince = DateTime.MaxValue; reapplies++;
+                        Log("Não está no mob: " + string.Join(" e ", missing.ToArray()) + " — aplicando de novo", LogKind.Action);
+                        foreach (var k in missing) if (!NextSpell(k)) break;
                         loopActiveAt = DateTime.MinValue;
                         EnsureLoopOn();
                         lastChange = DateTime.Now;

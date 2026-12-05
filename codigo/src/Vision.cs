@@ -201,6 +201,51 @@ namespace NvsHunting
             return n;
         }
 
+        // "Assinatura" de cada ícone de debuff embaixo do quadro do alvo: cor relativa (r,g,b / soma) numa grade 3x3
+        // do miolo do ícone. Cor relativa aguenta o escurecimento do contador de tempo. Medido no print de 05/12
+        // (ícone da mão do 2 em x 1186..1207, y 726..745 de referência): mesmo ícone dá distância ~0,02–0,035,
+        // ícones diferentes (fogo do 3 x mão do 2) ~0,09–0,16.
+        public const int DebuffSigLen = 27;
+
+        public static List<double[]> TargetDebuffSigs(Frame f)
+        {
+            var list = new List<double[]>();
+            int n = TargetDebuffCount(f);
+            for (int k = 0; k < n; k++)
+            {
+                int x0 = f.X(Ref.TargetDebuffX0 + 6 + 23 * k, Anchor.Center), x1 = f.X(Ref.TargetDebuffX0 + 19 + 23 * k, Anchor.Center);
+                int y0 = f.Y(Ref.TargetDebuffY0 + 3), y1 = f.Y(Ref.TargetDebuffY0 + 16);
+                var sig = new double[DebuffSigLen];
+                for (int j = 0; j < 3; j++)
+                    for (int i = 0; i < 3; i++)
+                    {
+                        long R = 0, G = 0, B = 0;
+                        int ya = y0 + (y1 - y0) * j / 3, yb = y0 + (y1 - y0) * (j + 1) / 3;
+                        int xa = x0 + (x1 - x0) * i / 3, xb = x0 + (x1 - x0) * (i + 1) / 3;
+                        for (int y = ya; y < Math.Max(ya + 1, yb); y++)
+                            for (int x = xa; x < Math.Max(xa + 1, xb); x++)
+                            { int c = f.Get(x, y); R += Frame.R(c); G += Frame.G(c); B += Frame.B(c); }
+                        double s = R + G + B + 1;
+                        int o = (j * 3 + i) * 3;
+                        sig[o] = R / s; sig[o + 1] = G / s; sig[o + 2] = B / s;
+                    }
+                list.Add(sig);
+            }
+            return list;
+        }
+
+        // Distância entre duas assinaturas (média das 7 células mais parecidas de 9: ignora o número do tempo por cima).
+        public static double SigDist(double[] a, double[] b)
+        {
+            if (a == null || b == null || a.Length != DebuffSigLen || b.Length != DebuffSigLen) return 9;
+            var d = new double[9];
+            for (int c = 0; c < 9; c++)
+                d[c] = Math.Abs(a[c * 3] - b[c * 3]) + Math.Abs(a[c * 3 + 1] - b[c * 3 + 1]) + Math.Abs(a[c * 3 + 2] - b[c * 3 + 2]);
+            Array.Sort(d);
+            double s = 0; for (int c = 0; c < 7; c++) s += d[c];
+            return s / 7;
+        }
+
         // First debuff icon slot under the target frame (empty = plain world behind it).
         public static bool TargetHasDebuff(Frame f)
         {
@@ -307,7 +352,19 @@ namespace NvsHunting
         // Hostile target frame banner (dark red) – present even when the bar is empty.
         public static bool TargetFramePresent(Frame f)
         {
-            return RedFraction(f, Ref.TargetBannerX0, Ref.TargetBannerX1, Ref.TargetBannerY0, Ref.TargetBannerY1, 45, 2.5) > 0.35;
+            // Bug de 05/12 (print do usuário na floresta): a faixa do nome sai marrom-avermelhada (ex. 84,49,12) com a luz
+            // da zona e a regra antiga (R > 2,5×G) dava 0,32 < 0,35 → "Cliquei no mob mas ele não virou alvo" sem parar.
+            // Regra nova: R ≥ 1,4×G e R ≥ 3×B. Nos prints com alvo dá 0,67–0,77; sem alvo 0,00; alvo neutro (amarelo, R≈G) não passa.
+            int x0 = f.X(Ref.TargetBannerX0, Anchor.Center), x1 = f.X(Ref.TargetBannerX1, Anchor.Center), y0 = f.Y(Ref.TargetBannerY0), y1 = f.Y(Ref.TargetBannerY1);
+            int n = 0, hit = 0;
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x += 2)
+                {
+                    int c = f.Get(x, y); n++;
+                    int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    if (r >= 45 && r >= 1.4 * g && r >= 3 * b) hit++;
+                }
+            return n > 0 && hit / (double)n > 0.35;
         }
 
         static bool IsPlateRed(int c)
