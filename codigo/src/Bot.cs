@@ -588,7 +588,8 @@ namespace NvsHunting
             {
                 nextLeashCheck = DateTime.Now.AddSeconds(10);
                 var p = GameText.ReadCoords(f);
-                if (p.HasValue && p.Value.Dist(home.Value) > LeashMap && p.Value.Dist(home.Value) < 30 && HomeByCoords(false)) return true;
+                // 06/12: coleira apertada — parado fora do ponto (mais que a tolerância + 0,25) volta pelo mapa antes de seguir
+                if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + 0.25 && p.Value.Dist(home.Value) < 30 && HomeByCoords(true)) return true;
             }
             if (!cfg.ReturnHome) journal.Clear();
             if (cfg.AutoPet && petMissingSince != DateTime.MaxValue && (DateTime.Now - petMissingSince).TotalSeconds > 2.5 && DateTime.Now > petRetryAfter)
@@ -833,7 +834,6 @@ namespace NvsHunting
         int WalkedMs { get { return journal.Where(j => j.Key == 'W').Sum(j => j.Value); } }
 
         DateTime nextLeashCheck = DateTime.MinValue;
-        const double LeashMap = 3.0;   // distância (coordenadas do mapa) do ponto inicial que faz ele voltar antes de puxar outro
 
         // Returns true if it walked.
         bool GoHome()
@@ -852,16 +852,19 @@ namespace NvsHunting
                 else Hold(path[i].Value > 0 ? cfg.TurnLeftKey : cfg.TurnRightKey, Math.Abs(path[i].Value));   // curva espelhada
             }
             Hold(cfg.TurnRightKey, half);                                   // olha para onde olhava no início
-            Log("No ponto inicial", LogKind.Good);
             Shot("voltou_ao_ponto");
-            if (WinOcr.Available && home.HasValue)
+            // 06/12: antes dizia "No ponto inicial" sem conferir. Agora confere nas coordenadas e corrige qualquer erro
+            // acima da tolerância (antes só acima de tolerância + 0,1).
+            if (!WinOcr.Available || !home.HasValue) { Log("Voltei pelo caminho (sem coordenadas para conferir)", LogKind.Info); return true; }
             {
-                var p = GameText.ReadCoords(Cap());
-                if (p.HasValue)
+                var p = ReadPos(3);
+                if (!p.HasValue) Log("Voltei pelo caminho, mas não consegui ler as coordenadas para conferir", LogKind.Warn);
+                else
                 {
                     Snap.Pos = p.Value.ToString();
                     double d = p.Value.Dist(home.Value);
-                    if (d > cfg.HomeTolerance + 0.1)
+                    if (d <= cfg.HomeTolerance) Log(string.Format("No ponto inicial — conferido ({0} = {1})", p.Value, home.Value), LogKind.Good);
+                    else
                     {
                         Log(string.Format("O caminho de volta errou por {0:0.0} ({1} → {2}) — corrigindo pelas coordenadas do mapa", d, p.Value, home.Value), LogKind.Warn);
                         HomeByCoords(true);
