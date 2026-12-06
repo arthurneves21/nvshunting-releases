@@ -1888,58 +1888,52 @@ namespace NvsHunting
         // Cada movimento fica numa lista e, no fim, é desfeito de trás para frente para voltar onde estava
         // (andar para a frente se desfaz com 180° + W + 180°, pulando se travar). Isso não entra no diário.
         // Devolve 1 = pegou o loot, 2 = foi até o corpo e não veio loot, 0 = o F não fez o personagem andar.
+        // Corpo selecionado? (quadro do alvo aberto e sem vida). Se não, aperta G (último inimigo) e confere de novo.
+        bool SelectCorpse()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var g = Cap();
+                if (HostileAlive(g)) { ClearTarget(); return false; }          // pegou um mob vivo: não é o corpo
+                if (Vision.TargetFramePresent(g) && Vision.TargetHp(g) <= 0) return true;
+                if (string.IsNullOrEmpty(cfg.LastTargetKey)) return false;
+                Key(cfg.LastTargetKey); Wait(300);
+            }
+            var h = Cap();
+            if (HostileAlive(h)) { ClearTarget(); return false; }
+            return Vision.TargetFramePresent(h) && Vision.TargetHp(h) <= 0;
+        }
+
+        // Loot com "Mover por clique" (pedido do usuário em 05/12): G → confere que o corpo está selecionado → F
+        // (o WoW anda até o corpo e pega). Se não identificou o loot no chat: confere/G de novo e F de novo.
+        // No máximo 2 F. Depois volta desfazendo o que andou. 0 = o F não andou nem pegou; 1 = pegou; 2 = sem loot.
         int ClickMoveLoot(Point? plate)
         {
-            var f0 = Cap();
-            // tempo de caminhada esperado pela distância da última plaquinha (mesma conta do WalkToCorpse)
-            double expectMs = 2500;
-            if (plate.HasValue)
-            {
-                double dx = plate.Value.X - f0.W / 2.0, dy = plate.Value.Y - f0.H * 0.55;
-                expectMs = Math.Min(7000, 1500 + Math.Sqrt(dx * dx + dy * dy) / f0.H * 9000);
-            }
-            var moves = new List<KeyValuePair<char, int>>();   // C = andou pelo F, J = pulou p/ frente, B = recuou, L/R = de lado
-            bool got = false; double walkedTotal = 0;
+            var moves = new List<int>();   // ms andados por cada F
+            bool got = false, anyMove = false;
             Step = "Indo até o corpo (Mover por clique)";
-            // 05/12: "esse negócio de continuar andando procurando loot não está dando certo" — agora no máximo
-            // 2 tentativas (F; se parou no caminho, pula e F de novo). Nada de andar de lado nem girar procurando.
-            for (int attempt = 0; attempt < 2 && !got; attempt++)
+            for (int press = 1; press <= 2 && !got; press++)
             {
+                if (!SelectCorpse()) { Log(press == 1 ? "O G não selecionou o corpo" : "O corpo não está mais selecionado", LogKind.Info); break; }
+                if (press == 2) Log("Não identifiquei o loot — corpo selecionado, apertando F de novo", LogKind.Action);
                 bool moved; int ms = ClickWalk(out got, out moved);
-                if (moved || ms >= 700) { moves.Add(new KeyValuePair<char, int>('C', ms)); walkedTotal += ms; }
+                if (moved) anyMove = true;
+                if (ms > 0) moves.Add(ms);
                 if (got || MustFightNow) break;
-                if (attempt == 0 && !moved) return 0;                                    // o F não andou
-                if (walkedTotal >= expectMs * 0.7) break;                               // chegou: o mob não tinha loot
-                var g = Cap();
-                if (!(Vision.TargetFramePresent(g) && Vision.TargetHp(g) <= 0)) break;   // perdeu o corpo selecionado
-                if (attempt == 0)
-                {
-                    Log("Parou no caminho até o corpo (obstáculo?) — pulando", LogKind.Action);
-                    JumpForward(700); moves.Add(new KeyValuePair<char, int>('J', 700));
-                }
-                else break;
             }
-            if (moves.Count > 0 && moves.Sum(m => m.Value) >= 700)
+            int total = moves.Sum();
+            if (total >= 700)
             {
-                Log(string.Format("Andei {0:0.0} s até o corpo — voltando para onde eu estava", moves.Sum(m => m.Value) / 1000.0), LogKind.Action);
+                Log(string.Format("Andei {0:0.0} s até o corpo — voltando para onde eu estava", total / 1000.0), LogKind.Action);
                 Step = "Voltando do corpo";
                 int half = (int)Math.Round(180 / cfg.TurnDegPerSec * 1000);
-                for (int i = moves.Count - 1; i >= 0; i--)
-                {
-                    var m = moves[i];
-                    if (m.Key == 'C' || m.Key == 'J')
-                    {
-                        Hold(cfg.TurnRightKey, half);
-                        ForwardJumpingIfStuck(m.Value);
-                        Hold(cfg.TurnRightKey, half);
-                    }
-                    else if (m.Key == 'B') Hold("W", m.Value);
-                    else if (m.Key == 'L') Hold("D", m.Value);
-                    else if (m.Key == 'R') Hold("A", m.Value);
-                }
+                Hold(cfg.TurnRightKey, half);
+                ForwardJumpingIfStuck(total);
+                Hold(cfg.TurnRightKey, half);
             }
-            if (!got) Log("Não peguei loot desse corpo (sem loot ou caminho bloqueado)", LogKind.Info);
-            return got ? 1 : 2;
+            if (got) return 1;
+            Log("Não peguei loot desse corpo (2× F)", LogKind.Info);
+            return anyMove ? 2 : 0;
         }
 
         // Aperta F e acompanha a caminhada do "Mover por clique": devolve quantos ms andou.
@@ -1956,7 +1950,6 @@ namespace NvsHunting
             var start = DateTime.Now;
             Key(cfg.InteractKey);
             DateTime lastMoving = DateTime.MinValue, lootAt = DateTime.MinValue, nextLootCheck = DateTime.Now.AddMilliseconds(300);
-            bool pressedAgain = false;
             var prev = Cap();
             while ((DateTime.Now - start).TotalSeconds < 12)
             {
@@ -1971,13 +1964,9 @@ namespace NvsHunting
                 }
                 if (MustFightNow) break;
                 double since = (DateTime.Now - (moved ? lastMoving : start)).TotalSeconds;
-                // não saiu do lugar: corpo colado ou o loot ainda não liberou — aperta F de novo uma vez
-                if (!moved && !pressedAgain && since > 0.9) { pressedAgain = true; Key(cfg.InteractKey); }
-                if (!moved && since > 2.4) { if (LootAppeared(600)) { got = true; lootAt = DateTime.Now; } break; }
-                // andou e parou: chegou (ou travou) — F mais uma vez e espera o loot entrar
-                if (moved && since > 0.8)
+                // um F só por vez (o ClickMoveLoot decide se aperta de novo): parado ou chegou → espera o loot entrar
+                if ((!moved && since > 1.5) || (moved && since > 0.8))
                 {
-                    Key(cfg.InteractKey);
                     if (LootAppeared(1200)) { got = true; lootAt = DateTime.Now; }
                     break;
                 }
@@ -2161,8 +2150,7 @@ namespace NvsHunting
                     if (r == 1) return;                                 // pegou
                     if (r == 2) return;                                 // andou até o corpo e não tinha loot
                     // o F não andou: "Mover por clique" desligado no WoW? Não sai andando atrás do corpo.
-                    WarnOnce("clickmove", "O F não fez o personagem andar até o corpo. No WoW: Opções → Controles → \"Mover por clique\" ligado.", 300);
-                    Log("Não peguei loot desse corpo", LogKind.Info);
+                    WarnOnce("clickmove", "O F não fez o personagem andar (corpo colado sem loot, ou \"Mover por clique\" desligado no WoW: Opções → Controles).", 300);
                     return;
                 }
                 else
