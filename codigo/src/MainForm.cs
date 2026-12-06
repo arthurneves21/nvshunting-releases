@@ -825,16 +825,31 @@ namespace NvsHunting
                 if (v > 0) using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(w * Math.Min(1, v))), 5), 2.5f)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
                 x += w + 4;
             };
-            txt(st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado", sc, true); sep();
-            txt(bot.Kills.ToString(), Theme.Purple, true); txt("mobs", Theme.Muted, false); sep();
-            txt(h > 0.005 ? (bot.Xp / h).ToString("N0") : "—", Theme.Fel, true); txt("EXP/h", Theme.Muted, false); sep();
+            Func<double, Color> lifeColor = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
+            txt(st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado", sc, true);
+            sep();
+            txt(bot.Kills.ToString(), Theme.Purple, true); txt("mobs", Theme.Muted, false);
+            if (h > 0.05) txt("(" + (bot.Kills / h).ToString("0") + "/h)", Theme.Muted, false);
+            sep();
+            string cmp = "";
+            if (h > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / h / avgXpH - 1) * 100); cmp = (pct >= 0 ? "▲" : "▼") + Math.Abs(pct) + "%"; }
+            txt(h > 0.005 ? (bot.Xp / h).ToString("N0") : "—", Theme.Fel, true); txt("EXP/h", Theme.Muted, false);
+            if (cmp.Length > 0) txt(cmp, cmp[0] == '▲' ? Theme.Fel : Theme.Red, false);
+            sep();
             float expX = x;
             txt(bot.Xp.ToString("N0"), Theme.Text, true); txt("EXP", Theme.Muted, false); sep();
-            txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, false); sep();
+            txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, true);
+            sep();
             double lv = bot.LevelFill;
-            txt("Nv", Theme.Muted, false); mini(40, lv, Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", Theme.Purple, true); sep();
-            txt("Pet", Theme.Muted, false); mini(24, sn.PetHp, sn.PetHp > 0.4 ? Theme.Fel : Theme.Red); sep();
-            txt("Mana", Theme.Muted, false); mini(24, sn.Mana, Theme.Blue); sep();
+            txt("Nv", Theme.Muted, false); mini(40, lv, Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", Theme.Purple, true);
+            if (lv >= 0 && !double.IsNaN(bot.LevelEtaHours) && bot.LevelEtaHours < 99)
+                txt("~" + (int)bot.LevelEtaHours + "h" + ((int)((bot.LevelEtaHours % 1) * 60)).ToString("00"), Theme.Muted, false);
+            sep();
+            txt("Vida", Theme.Muted, false); mini(22, sn.Hp, lifeColor(sn.Hp)); x += 2;
+            txt("Mana", Theme.Muted, false); mini(22, sn.Mana, Theme.Blue); x += 2;
+            txt("Pet", Theme.Muted, false); mini(22, sn.PetHp, lifeColor(sn.PetHp)); x += 2;
+            txt("Buff", Theme.Muted, false); txt(sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "·", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted, true);
+            sep();
             txt("Alvo", Theme.Muted, false); mini(28, sn.TargetHp, Theme.Red);
             foreach (var k in bot.DebuffKeys)
             {
@@ -842,6 +857,11 @@ namespace NvsHunting
                 txt(k + (sn.TargetHp <= 0 ? "·" : ok ? "✓" : "✗"), sn.TargetHp <= 0 ? Theme.Muted : ok ? Theme.Amber : Theme.Red, true);
             }
             sep();
+            if (bot.BagFull) txt("BOLSA CHEIA", Theme.Red, true);
+            else { txt(History.Money(bot.Copper), Theme.Amber, true); txt("· " + bot.Items + " itens", Theme.Muted, false); }
+            if (bot.Deaths > 0) txt("· " + bot.Deaths + (bot.Deaths == 1 ? " morte" : " mortes"), Theme.Red, false);
+            sep();
+            if (sn.HomeDist >= 0) { txt("⌂", Theme.Fel, true); txt(sn.HomeDist.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), sn.HomeDist <= 0.4 ? Theme.Fel : Theme.Amber, false); sep(); }
             double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
             if (sinceXp < 2.5 && bot.LastXpGain > 0)   // "+139" pulando em cima do número de EXP
             {
@@ -907,7 +927,7 @@ namespace NvsHunting
                 // régua em cima: do fim dos objetivos (Ref.CompactX0) até antes dos buffs (Ref.BuffX0), nunca por cima deles
                 var sb = Screen.PrimaryScreen.Bounds;
                 double k = sb.Width / 1920.0;
-                int left = sb.Left + (int)(Ref.CompactX0 * k), right = sb.Left + (int)(Ref.BuffX0 * k) - 10;   // entre os objetivos e os buffs
+                int left = sb.Left + (int)(Ref.CompactX0 * k), right = sb.Left + (int)(Ref.CompactX1 * k);   // entre os objetivos e os buffs
                 Bounds = new Rectangle(left, sb.Top + (int)(Ref.CompactY0 * k), Math.Max(420, right - left), (int)Math.Round(Ref.CompactH * k));
             }
             else
@@ -1052,7 +1072,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.65";
+        public const string Version = "1.66";
         [STAThread]
         static void Main(string[] args)
         {

@@ -17,6 +17,8 @@ namespace NvsHunting
         public bool Combat;
         public double TargetHp = -1;
         public double Mana = -1;
+        public double Hp = -1;         // vida do personagem 0..1 (1.66, para a régua)
+        public double HomeDist = -1;   // distância até o ponto inicial no mapa (-1 = sem leitura)
         public string Pos = "—", Home = "—";
         public bool WowFocused;
     }
@@ -365,8 +367,8 @@ namespace NvsHunting
             TrackLevel(f);
             var s = new Sensors
             {
-                Buff = Snap.Buff, PetHp = pet, Combat = InCombat || PetAttacked, TargetHp = Vision.TargetHp(f), Mana = mana,
-                Pos = Snap.Pos, Home = home.HasValue ? home.Value.ToString() : "—", WowFocused = true
+                Buff = Snap.Buff, PetHp = pet, Combat = InCombat || PetAttacked, TargetHp = Vision.TargetHp(f), Mana = mana, Hp = hp,
+                Pos = Snap.Pos, HomeDist = Snap.HomeDist, Home = home.HasValue ? home.Value.ToString() : "—", WowFocused = true
             };
             Snap = s;
         }
@@ -601,7 +603,7 @@ namespace NvsHunting
             for (int i = 0; i < tries; i++)
             {
                 var p = GameText.ReadCoords(Cap());
-                if (p.HasValue) { var s = Snap; s.Pos = p.Value.ToString(); return p; }
+                if (p.HasValue) { var s = Snap; s.Pos = p.Value.ToString(); s.HomeDist = home.HasValue ? p.Value.Dist(home.Value) : -1; return p; }
                 Wait(150);
             }
             return null;

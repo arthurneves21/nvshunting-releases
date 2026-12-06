@@ -109,9 +109,10 @@ namespace NvsHunting
         public static int TopRowX = 824, TopRowY = 681, MainRowX = 770, MainRowY = 721, SlotPitch = 33, IconSize = 30, TopCount = 7;
 
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
-        public const int BuffX0 = 1100, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
+        // 1.66: BuffX0 1100→1500 — no print de 06/12 os buffs dele ficam em x 1605..1670 (cabem mais ~3 à esquerda) e a régua do app vai até 1490.
+        public const int BuffX0 = 1500, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
         // Faixa compacta do app (1.65, uma linha só — régua): à direita do rastreador de objetivos (print de 06/12: termina em x≈265, y≈70) e à esquerda de BuffX0.
-        public const int CompactX0 = 280, CompactY0 = 2, CompactH = 46;
+        public const int CompactX0 = 280, CompactX1 = 1490, CompactY0 = 2, CompactH = 46;
         public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
         // "EXP: 139" roxo grande que sobe em cima do personagem quando o mob morre (prints de 06/12: x 877..1055,
         // y 484..525 em referência; sobe com o tempo — a área vai bem para cima). Cor ~ (145, 0, 125).
