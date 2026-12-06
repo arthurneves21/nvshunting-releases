@@ -67,12 +67,12 @@ namespace NvsHunting
 
         // 1.66: parado ou pausado o bot também LÊ a tela (sem apertar nada): vida, mana, pet, alvo, buff, nível e radar,
         // para o painel e a régua nunca ficarem vazios. Só com o WoW em primeiro plano; roda fora da tela do app.
-        int peeking; DateTime nextPeek = DateTime.MinValue;
+        int peeking; DateTime nextPeek = DateTime.MinValue, nextIdleBuff = DateTime.MinValue;
         public void PeekIdle()
         {
             if (state == RunState.Running || DateTime.Now < nextPeek) return;
             if (Interlocked.Exchange(ref peeking, 1) == 1) return;
-            nextPeek = DateTime.Now.AddMilliseconds(700);
+            nextPeek = DateTime.Now.AddMilliseconds(400);
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -84,9 +84,15 @@ namespace NvsHunting
                     double lv = Vision.XpLevelFill(f);
                     if (lv >= 0) LevelFill = lv;
                     var old = Snap;
+                    int buff = old.Buff;
+                    if (buffIcon != null && DateTime.Now >= nextIdleBuff)
+                    {
+                        nextIdleBuff = DateTime.Now.AddSeconds(2);
+                        buff = Vision.BuffScore(f, buffIcon, 25) >= 0.6 ? 1 : 0;
+                    }
                     Snap = new Sensors
                     {
-                        Buff = old.Buff, PetHp = Vision.PetHp(f), Combat = old.Combat, TargetHp = Vision.TargetHp(f), Mana = Vision.PlayerMana(f),
+                        Buff = buff, PetHp = Vision.PetHp(f), Combat = old.Combat, TargetHp = Vision.TargetHp(f), Mana = Vision.PlayerMana(f),
                         Hp = Vision.PlayerHp(f), Pos = old.Pos, Home = old.Home, HomeDist = old.HomeDist, WowFocused = true
                     };
                     UpdateRadar(f);
