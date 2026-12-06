@@ -1419,19 +1419,20 @@ namespace NvsHunting
             int sideTurned = 0;   // graus já virados para o lado do mob
             if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.03)
             {
-                // mob para um lado: vira o ângulo calculado e, se ainda não deu, mais 30° de cada vez para o mesmo lado
+                // mob para um lado: vira o DOBRO do ângulo calculado (pedido de 06/12: "gira pouco, tem que ser o dobro")
+                // e, se ainda não deu, mais 60° de cada vez para o mesmo lado
                 int dir = tp.FullCx > f.W / 2 ? 1 : -1;
-                int ms = TurnMsFor(f, tp.FullCx - f.W / 2, tp.Cy);
+                int ms = Math.Max(-2000, Math.Min(2000, TurnMsFor(f, tp.FullCx - f.W / 2, tp.Cy) * 2));
                 int deg0 = (int)Math.Round(Math.Abs(ms) * cfg.TurnDegPerSec / 1000);
                 Log("Virando " + (dir > 0 ? "para a direita (E) " : "para a esquerda (Q) ") + deg0 + "° — mob de lado", LogKind.Action);
                 TurnMs(ms); sideTurned = deg0 * dir;
                 if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
                 if (FacingOk()) { Log("De frente pro mob", LogKind.Good); return; }
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < 2; i++)
                 {
                     if (!HostileAlive(Cap())) return;
-                    Log("Ainda não — mais 30° " + (dir > 0 ? "(E)" : "(Q)"), LogKind.Action);
-                    TurnMs(dir * (int)Math.Round(30 / cfg.TurnDegPerSec * 1000)); sideTurned += 30 * dir;
+                    Log("Ainda não — mais 60° " + (dir > 0 ? "(E)" : "(Q)"), LogKind.Action);
+                    TurnMs(dir * (int)Math.Round(60 / cfg.TurnDegPerSec * 1000)); sideTurned += 60 * dir;
                     if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
                     if (FacingOk()) { Log("De frente pro mob", LogKind.Good); return; }
                 }
