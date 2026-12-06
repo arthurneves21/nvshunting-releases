@@ -195,6 +195,37 @@ namespace NvsHunting
             return res;
         }
 
+        // Tinta do "EXP: 139" roxo que sobe em cima do personagem (≈145,0,125): vermelho e azul altos, verde quase zero.
+        public static double FloatXpInk(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            if (g > 45 || r < 80 || b < 70) return 0;
+            return (Math.Min(r, b) - 2 * g - 50) / 40.0;
+        }
+
+        // Lê o "EXP: N" da tela (0 = não está lá). Só aceita linha com "XP"/"EX" (o roxo pode ser feitiço de sombra).
+        public static int ReadFloatXp(Frame f)
+        {
+            if (f == null || !WinOcr.Available) return 0;
+            var r = Rectangle.FromLTRB(f.X(Ref.FloatXpX0, Anchor.Center), f.Y(Ref.FloatXpY0), f.X(Ref.FloatXpX1, Anchor.Center), f.Y(Ref.FloatXpY1));
+            int ink = 0;
+            for (int y = r.Top; y < r.Bottom; y += 2)
+                for (int x = r.Left; x < r.Right; x += 2)
+                    if (FloatXpInk(f.Get(x, y)) > 0.5) ink++;
+            if (ink < 40) return 0;                                   // nada roxo grande na tela: nem chama o OCR
+            using (var bmp = WinOcr.Prepare(f, r, FloatXpInk, 1))
+                foreach (var line in WinOcr.Lines(bmp))
+                {
+                    string u = line.ToUpperInvariant().Replace(" ", "");
+                    int i = u.IndexOf("XP"); if (i < 0) i = u.IndexOf("EX");
+                    if (i < 0) continue;
+                    var m = System.Text.RegularExpressions.Regex.Match(u.Substring(i), @"(\d[\d\.,]*)");
+                    int n;
+                    if (m.Success && int.TryParse(m.Groups[1].Value.Replace(".", "").Replace(",", ""), out n) && n > 0 && n < 1000000) return n;
+                }
+            return 0;
+        }
+
         // Só o começo das linhas do chat (rolagem e cor do saque), longe de onde aparece a dica do WoW.
         public static Rectangle ChatInkRect(Frame f)
         {

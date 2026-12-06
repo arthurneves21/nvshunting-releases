@@ -111,6 +111,9 @@ namespace NvsHunting
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
         public const int BuffX0 = 1100, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
         public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
+        // "EXP: 139" roxo grande que sobe em cima do personagem quando o mob morre (prints de 06/12: x 877..1055,
+        // y 484..525 em referência; sobe com o tempo — a área vai bem para cima). Cor ~ (145, 0, 125).
+        public const int FloatXpX0 = 700, FloatXpX1 = 1220, FloatXpY0 = 280, FloatXpY1 = 600;
         public const int ChatX0 = 1445, ChatX1 = 1780, ChatY0 = 840, ChatY1 = 1058;
         // Para rolagem/cor do saque só o começo das linhas: a dica do WoW (tooltip, ex. "Cardume de Sabichões" no print
         // de 05/12) aparece em cima da ponta direita do chat (x ≥ ~1730) e embaralhava a comparação.

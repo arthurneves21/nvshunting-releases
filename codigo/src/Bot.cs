@@ -1894,6 +1894,16 @@ namespace NvsHunting
             {
                 var f = Cap();
                 var now = GameText.ChatInk(f);
+                // 1º: o "EXP: 139" roxo grande em cima do personagem (06/12) — número exato, sem nada por cima
+                int fx = GameText.ReadFloatXp(f);
+                if (fx > 0)
+                {
+                    killGaveXp = true;
+                    Xp += fx; chatBase = now; Log("+" + fx + " EXP", LogKind.Good);
+                    double d0 = XpBarDelta();
+                    if (d0 >= 0.01) learn.AddXpPerLevel(fx / d0);
+                    return;
+                }
                 double c0;
                 int s = GameText.ChatScroll(chatBase, now, out c0);
                 if (s != 0)
