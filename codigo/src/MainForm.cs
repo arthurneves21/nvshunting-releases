@@ -111,64 +111,8 @@ namespace NvsHunting
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Theme.Panel);
             float d = Math.Min(Height - 12, Width - 96), cx = 6 + d / 2, cy = Height / 2f, R = d / 2;
-            var circ = new RectangleF(cx - R, cy - R, d, d);
-            using (var b = new SolidBrush(Color.FromArgb(15, 26, 18))) g.FillEllipse(b, circ);
-            float lim = Bot == null ? 0.4f : Math.Max(0.1f, Bot.RadarLimit);
-            float scale = R / (lim * 1.6f);                                   // o limite fica a 62% do raio
-            using (var pen = new Pen(Color.FromArgb(35, 64, 42)))
-            {
-                g.DrawEllipse(pen, circ); g.DrawEllipse(pen, cx - R / 3, cy - R / 3, R * 2 / 3, R * 2 / 3);
-                g.DrawLine(pen, cx - R, cy, cx + R, cy); g.DrawLine(pen, cx, cy - R, cx, cy + R);
-            }
-            using (var pen = new Pen(Color.FromArgb(70, 120, 70)) { DashStyle = DashStyle.Dash })
-                g.DrawEllipse(pen, cx - lim * scale, cy - lim * scale, 2 * lim * scale, 2 * lim * scale);
+            var dots = Draw(g, Bot, new RectangleF(cx - R, cy - R, d, d), false);
             bool running = Bot != null && Bot.State == RunState.Running;
-            int now = Environment.TickCount & int.MaxValue;
-            // varredura igual ao desenho B: gira uma volta a cada 3 s, borda clara na frente e rastro de 60° sumindo (sempre gira; parado fica mais fraca)
-            {
-                float a = (now % 3000) / 3000f * 360f - 90f;
-                int top = running ? 82 : 34;
-                using (var clip = new GraphicsPath())
-                {
-                    clip.AddEllipse(circ); var old = g.Clip; g.SetClip(clip, CombineMode.Intersect);
-                    for (int i = 0; i < 30; i++)
-                        using (var b = new SolidBrush(Color.FromArgb((int)(top * (1 - i / 30f)), 122, 224, 108)))
-                            g.FillPie(b, circ.X, circ.Y, circ.Width, circ.Height, a - (i + 1) * 2f, 2.2f);
-                    using (var pen = new Pen(Color.FromArgb(running ? 150 : 60, 122, 224, 108), 1.2f))
-                        g.DrawLine(pen, cx, cy, cx + R * (float)Math.Cos(a * Math.PI / 180), cy + R * (float)Math.Sin(a * Math.PI / 180));
-                    g.Clip = old;
-                }
-            }
-            var dots = Bot == null ? new Bot.RadarDot[0] : Bot.Radar;
-            int k = 0;
-            foreach (var dt in dots)
-            {
-                k++;
-                float x = cx + (float)dt.X * scale, y = cy - (float)dt.Y * scale;
-                double rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                if (rr > R - 5) { x = cx + (float)((x - cx) * (R - 5) / rr); y = cy + (float)((y - cy) * (R - 5) / rr); }
-                Color c = dt.Target ? Color.FromArgb(224, 82, 79) : dt.Diff == Vision.Difficulty.Green ? Color.FromArgb(122, 224, 108) : dt.Diff == Vision.Difficulty.Grey ? Color.FromArgb(141, 134, 166)
-                        : dt.Diff == Vision.Difficulty.Orange || dt.Diff == Vision.Difficulty.Red ? Color.FromArgb(255, 140, 60) : Color.FromArgb(255, 207, 106);
-                if (dt.Target)
-                {
-                    // linha tracejada andando até o alvo + anel que cresce e some (1,8 s)
-                    using (var pen = new Pen(Color.FromArgb(255, 207, 106), 2f) { DashPattern = new float[] { 2.5f, 2.5f }, DashOffset = -(now % 1000) / 1000f * 5f })
-                        g.DrawLine(pen, cx, cy, x, y);
-                    float ph = (now % 1800) / 1800f, rs = 8 * (0.3f + 1.3f * (1 - (1 - ph) * (1 - ph)));
-                    using (var pen = new Pen(Color.FromArgb((int)(205 * (1 - ph)), c), 2f)) g.DrawEllipse(pen, x - rs, y - rs, 2 * rs, 2 * rs);
-                    using (var b = new SolidBrush(c)) g.FillEllipse(b, x - 5, y - 5, 10, 10);
-                }
-                else
-                {
-                    // "blip": pulsa tamanho e brilho, cada mob num tempo diferente
-                    double ph = ((now + k * 600) % 1800) / 1800.0, ez = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
-                    float sz = (float)(9 * (0.8 + 0.45 * ez)); int al = (int)(255 * (0.35 + 0.65 * ez));
-                    using (var b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, x - sz / 2, y - sz / 2, sz, sz);
-                    if (dt.Hurt) using (var pen = new Pen(Color.FromArgb(224, 82, 79))) g.DrawEllipse(pen, x - 7, y - 7, 14, 14);
-                }
-            }
-            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, cx - 6, cy - 6, 12, 12);
-            using (var pen = new Pen(Theme.Text, 1.5f)) g.DrawEllipse(pen, cx - 6, cy - 6, 12, 12);
             float lx = cx + R + 10; float ly = 4;
             using (var f = Theme.F(7.5f))
             {
@@ -189,7 +133,73 @@ namespace NvsHunting
                 }
             }
             if (!running) using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString("parado", f, b, new RectangleF(circ.X, cy + R / 2, circ.Width, 16), new StringFormat { Alignment = StringAlignment.Center });
+                g.DrawString("parado", f, b, new RectangleF(cx - R, cy + R / 2, d, 16), new StringFormat { Alignment = StringAlignment.Center });
+        }
+
+        // Desenha o radar (círculo, varredura, mobs, você) dentro de circ; devolve os mobs desenhados. small = versão da faixa compacta.
+        public static Bot.RadarDot[] Draw(Graphics g, Bot bot, RectangleF circ, bool small)
+        {
+            float d = circ.Width, R = d / 2, cx = circ.X + R, cy = circ.Y + R;
+            using (var b = new SolidBrush(Color.FromArgb(15, 26, 18))) g.FillEllipse(b, circ);
+            float lim = bot == null ? 0.4f : Math.Max(0.1f, bot.RadarLimit);
+            float scale = R / (lim * 1.6f);                                   // o limite fica a 62% do raio
+            using (var pen = new Pen(Color.FromArgb(35, 64, 42)))
+            {
+                g.DrawEllipse(pen, circ); g.DrawEllipse(pen, cx - R / 3, cy - R / 3, R * 2 / 3, R * 2 / 3);
+                g.DrawLine(pen, cx - R, cy, cx + R, cy); g.DrawLine(pen, cx, cy - R, cx, cy + R);
+            }
+            using (var pen = new Pen(Color.FromArgb(70, 120, 70)) { DashStyle = DashStyle.Dash })
+                g.DrawEllipse(pen, cx - lim * scale, cy - lim * scale, 2 * lim * scale, 2 * lim * scale);
+            bool running = bot != null && bot.State == RunState.Running;
+            int now = Environment.TickCount & int.MaxValue;
+            // varredura igual ao desenho B: gira uma volta a cada 3 s, borda clara na frente e rastro de 60° sumindo (sempre gira; parado fica mais fraca)
+            {
+                float a = (now % 3000) / 3000f * 360f - 90f;
+                int top = running ? 82 : 34;
+                using (var clip = new GraphicsPath())
+                {
+                    clip.AddEllipse(circ); var old = g.Clip; g.SetClip(clip, CombineMode.Intersect);
+                    for (int i = 0; i < 30; i++)
+                        using (var b = new SolidBrush(Color.FromArgb((int)(top * (1 - i / 30f)), 122, 224, 108)))
+                            g.FillPie(b, circ.X, circ.Y, circ.Width, circ.Height, a - (i + 1) * 2f, 2.2f);
+                    using (var pen = new Pen(Color.FromArgb(running ? 150 : 60, 122, 224, 108), 1.2f))
+                        g.DrawLine(pen, cx, cy, cx + R * (float)Math.Cos(a * Math.PI / 180), cy + R * (float)Math.Sin(a * Math.PI / 180));
+                    g.Clip = old;
+                }
+            }
+            var dots = bot == null ? new Bot.RadarDot[0] : bot.Radar;
+            int k = 0;
+            foreach (var dt in dots)
+            {
+                k++;
+                float x = cx + (float)dt.X * scale, y = cy - (float)dt.Y * scale;
+                double rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                float edge = small ? R - 3 : R - 5;
+                if (rr > edge) { x = cx + (float)((x - cx) * edge / rr); y = cy + (float)((y - cy) * edge / rr); }
+                Color c = dt.Target ? Color.FromArgb(224, 82, 79) : dt.Diff == Vision.Difficulty.Green ? Color.FromArgb(122, 224, 108) : dt.Diff == Vision.Difficulty.Grey ? Color.FromArgb(141, 134, 166)
+                        : dt.Diff == Vision.Difficulty.Orange || dt.Diff == Vision.Difficulty.Red ? Color.FromArgb(255, 140, 60) : Color.FromArgb(255, 207, 106);
+                if (dt.Target)
+                {
+                    // linha tracejada andando até o alvo + anel que cresce e some (1,8 s)
+                    using (var pen = new Pen(Color.FromArgb(255, 207, 106), 2f) { DashPattern = new float[] { 2.5f, 2.5f }, DashOffset = -(now % 1000) / 1000f * 5f })
+                        g.DrawLine(pen, cx, cy, x, y);
+                    float ph = (now % 1800) / 1800f, rs = (small ? 5 : 8) * (0.3f + 1.3f * (1 - (1 - ph) * (1 - ph)));
+                    using (var pen = new Pen(Color.FromArgb((int)(205 * (1 - ph)), c), 2f)) g.DrawEllipse(pen, x - rs, y - rs, 2 * rs, 2 * rs);
+                    using (var b = new SolidBrush(c)) g.FillEllipse(b, x - (small ? 3.5f : 5), y - (small ? 3.5f : 5), small ? 7 : 10, small ? 7 : 10);
+                }
+                else
+                {
+                    // "blip": pulsa tamanho e brilho, cada mob num tempo diferente
+                    double ph = ((now + k * 600) % 1800) / 1800.0, ez = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
+                    float sz = (float)((small ? 6 : 9) * (0.8 + 0.45 * ez)); int al = (int)(255 * (0.35 + 0.65 * ez));
+                    using (var b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, x - sz / 2, y - sz / 2, sz, sz);
+                    if (dt.Hurt) using (var pen = new Pen(Color.FromArgb(224, 82, 79))) g.DrawEllipse(pen, x - 7, y - 7, 14, 14);
+                }
+            }
+            float me = small ? 4.5f : 6;
+            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, cx - me, cy - me, 2 * me, 2 * me);
+            using (var pen = new Pen(Theme.Text, small ? 1.2f : 1.5f)) g.DrawEllipse(pen, cx - me, cy - me, 2 * me, 2 * me);
+            return dots;
         }
     }
 
@@ -773,114 +783,109 @@ namespace NvsHunting
             using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, pts[7].X - 2.5f, pts[7].Y - 2.5f, 5, 5);
         }
 
-        // Faixa em cima do jogo (1.64: duas linhas). Linha 1: status, mobs, EXP/h, tempo, nível, "+N".
-        // Linha 2: vida do alvo, ✓ das teclas, pet/mana e a última linha do Ao vivo passando.
-        const int CompactW = 560, CompactH = 76;
+        // Faixa em cima do jogo (1.65): uma linha só, como uma régua, tudo lado a lado entre os objetivos e os buffs.
+        // Status · mobs · EXP/h · EXP · tempo · nível · pet · mana · alvo + teclas · Ao vivo (letreiro) · mini radar · pausar · abrir.
         string tickText = ""; LogKind tickKind; int tickSince;
 
         void PaintCompact(Graphics g)
         {
             g.Clear(Theme.Bg);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var p = Theme.Round(r, 14)) using (var b = new SolidBrush(Color.FromArgb(22, 20, 32))) g.FillPath(b, p);
-            using (var p = Theme.Round(r, 14)) using (var pen = new Pen(Color.FromArgb(70, 62, 110))) g.DrawPath(pen, p);
-            var st = bot.State;
+            float rad = Height / 2f - 1;
+            using (var p = Theme.Round(r, rad)) using (var b = new SolidBrush(Color.FromArgb(22, 20, 32))) g.FillPath(b, p);
+            using (var p = Theme.Round(r, rad)) using (var pen = new Pen(Color.FromArgb(70, 62, 110))) g.DrawPath(pen, p);
+            var st = bot.State; var sn = bot.Snap;
             Color sc = st == RunState.Running ? Theme.Fel : st == RunState.Paused ? Theme.Amber : Theme.Red;
-            float cy = 20;
+            float cy = Height / 2f;
             if (st == RunState.Running)
             {
                 float ph = (Environment.TickCount % 1600) / 1600f;
-                using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 18 - 6 * ph, cy - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
+                using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 16 - 6 * ph, cy - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
             }
-            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 18, cy - 4.5f, 9, 9);
+            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 16, cy - 4.5f, 9, 9);
             var el = bot.Elapsed; double h = el.TotalHours;
-            float x = 34;
+            float x = 31;
+            var fB = Theme.F(8.5f, FontStyle.Bold); var fR = Theme.F(8f);
             Action<string, Color, bool> txt = (t, c, bold) =>
             {
-                using (var f = Theme.F(8.75f, bold ? FontStyle.Bold : FontStyle.Regular)) using (var b = new SolidBrush(c))
-                {
-                    g.DrawString(t, f, b, x, cy - 8); x += g.MeasureString(t, f).Width + 1;
-                }
+                var f = bold ? fB : fR;
+                using (var b = new SolidBrush(c)) g.DrawString(t, f, b, x, cy - (bold ? 7 : 6.5f), StringFormat.GenericTypographic);
+                x += g.MeasureString(t, f, 400, StringFormat.GenericTypographic).Width + 3;   // largura exata do texto + 3 px
             };
-            txt(st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado", sc, true); x += 8;
-            txt(bot.Kills.ToString(), Theme.Purple, true); x += 2; txt("mobs", Theme.Muted, false); x += 6;
-            txt(h > 0.005 ? (bot.Xp / h).ToString("N0") : "—", Theme.Fel, true); x += 2; txt("EXP/h", Theme.Muted, false); x += 6;
-            txt(bot.Xp.ToString("N0"), Theme.Text, true); x += 2; txt("EXP", Theme.Muted, false); x += 6;
-            txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, false); x += 8;
+            Action sep = () =>
+            {
+                x += 3;
+                using (var pen = new Pen(Color.FromArgb(60, 54, 90))) g.DrawLine(pen, x, cy - 9, x, cy + 9);
+                x += 7;
+            };
+            Action<float, double, Color> mini = (w, v, c) =>
+            {
+                var bar = new RectangleF(x, cy - 2.5f, w, 5);
+                using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
+                if (v > 0) using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(w * Math.Min(1, v))), 5), 2.5f)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
+                x += w + 4;
+            };
+            txt(st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado", sc, true); sep();
+            txt(bot.Kills.ToString(), Theme.Purple, true); txt("mobs", Theme.Muted, false); sep();
+            txt(h > 0.005 ? (bot.Xp / h).ToString("N0") : "—", Theme.Fel, true); txt("EXP/h", Theme.Muted, false); sep();
+            float expX = x;
+            txt(bot.Xp.ToString("N0"), Theme.Text, true); txt("EXP", Theme.Muted, false); sep();
+            txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, false); sep();
             double lv = bot.LevelFill;
-            var bar = new RectangleF(x, cy - 2.5f, Math.Max(30, Width - 92 - x), 5);
-            using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
-            if (lv >= 0) using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(bar.Width * lv)), bar.Height), 2.5f)) using (var b = new SolidBrush(Theme.Purple)) g.FillPath(b, p);
+            txt("Nv", Theme.Muted, false); mini(40, lv, Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", Theme.Purple, true); sep();
+            txt("Pet", Theme.Muted, false); mini(24, sn.PetHp, sn.PetHp > 0.4 ? Theme.Fel : Theme.Red); sep();
+            txt("Mana", Theme.Muted, false); mini(24, sn.Mana, Theme.Blue); sep();
+            txt("Alvo", Theme.Muted, false); mini(28, sn.TargetHp, Theme.Red);
+            foreach (var k in bot.DebuffKeys)
+            {
+                bool ok = sn.TargetHp > 0 && Array.IndexOf(bot.DebuffsOn, k) >= 0;
+                txt(k + (sn.TargetHp <= 0 ? "·" : ok ? "✓" : "✗"), sn.TargetHp <= 0 ? Theme.Muted : ok ? Theme.Amber : Theme.Red, true);
+            }
+            sep();
             double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
-            if (sinceXp < 2.5 && bot.LastXpGain > 0)
+            if (sinceXp < 2.5 && bot.LastXpGain > 0)   // "+139" pulando em cima do número de EXP
             {
                 float k = (float)(sinceXp / 2.5);
-                using (var f = Theme.F(8.5f, FontStyle.Bold)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
-                    g.DrawString("+" + bot.LastXpGain + " EXP", f, b, bar.X + bar.Width / 2 - 20, cy - 18 - 2 * k);
+                using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
+                    g.DrawString("+" + bot.LastXpGain, f, b, expX + 4, 0 - 2 * k);
             }
 
-            // linha 2
-            var row = new RectangleF(10, 38, Width - 92, 28);
-            using (var p = Theme.Round(row, 9)) using (var b = new SolidBrush(Color.FromArgb(30, 27, 44))) g.FillPath(b, p);
-            var sn = bot.Snap;
-            float y2 = row.Y + row.Height / 2;
-            var tb = new RectangleF(row.X + 10, y2 - 2.5f, 50, 5);
-            using (var p = Theme.Round(tb, 2.5f)) using (var b = new SolidBrush(Color.FromArgb(52, 30, 38))) g.FillPath(b, p);
-            if (sn.TargetHp > 0) using (var p = Theme.Round(new RectangleF(tb.X, tb.Y, Math.Max(5, tb.Width * (float)sn.TargetHp), tb.Height), 2.5f)) using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, p);
-            x = tb.Right + 6;
-            using (var f = Theme.F(7.5f, FontStyle.Bold))
-                foreach (var k in bot.DebuffKeys)
-                {
-                    bool ok = sn.TargetHp > 0 && Array.IndexOf(bot.DebuffsOn, k) >= 0;
-                    string t = k + (sn.TargetHp <= 0 ? "·" : ok ? "✓" : "✗");
-                    using (var b = new SolidBrush(sn.TargetHp <= 0 ? Theme.Muted : ok ? Theme.Amber : Theme.Red)) g.DrawString(t, f, b, x, y2 - 7);
-                    x += g.MeasureString(t, f).Width + 1;
-                }
-            using (var f = Theme.F(7.5f))
-            {
-                string pm = (sn.PetHp >= 0 ? "Pet " + (int)(sn.PetHp * 100) + "%" : "Pet —") + "  " + (sn.Mana >= 0 ? "Mana " + (int)(sn.Mana * 100) + "%" : "");
-                using (var b = new SolidBrush(sn.PetHp == -1 ? Theme.Red : Theme.Muted)) g.DrawString(pm, f, b, x + 4, y2 - 7);
-                x += 4 + g.MeasureString(pm, f).Width + 4;
-            }
-            using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, x, row.Y + 6, x, row.Bottom - 6);
-            x += 6;
-            // Ao vivo: a linha nova entra subindo; se não couber, vai passando (letreiro)
+            // botões e mini radar na ponta direita
+            cOpenRect = new Rectangle(Width - 36, (Height - 28) / 2, 28, 28);
+            cPauseRect = new Rectangle(Width - 68, (Height - 28) / 2, 28, 28);
+            float rd = Height - 8;
+            var rc = new RectangleF(cPauseRect.X - 8 - rd, 4, rd, rd);
+            RadarView.Draw(g, bot, rc, true);
+
+            // Ao vivo: ocupa o que sobrar no meio; a linha nova entra subindo e, se não cabe, passa como letreiro
             if (log.Items.Count > 0)
             {
                 var it = (KeyValuePair<string, LogKind>)log.Items[log.Items.Count - 1];
                 string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
                 if (msg != tickText) { tickText = msg; tickKind = it.Value; tickSince = Environment.TickCount; }
             }
-            if (tickText.Length > 0)
+            var area = new RectangleF(x, 3, rc.X - 8 - x, Height - 6);
+            if (tickText.Length > 0 && area.Width > 30)
             {
                 Color c = tickKind == LogKind.Good ? Theme.Fel : tickKind == LogKind.Warn ? Theme.Amber : tickKind == LogKind.Error ? Theme.Red
                         : tickKind == LogKind.Action ? Theme.Blue : Theme.Text;
-                var area = new RectangleF(x, row.Y + 2, row.Right - 8 - x, row.Height - 4);
                 int age = Environment.TickCount - tickSince;
                 float slide = age < 300 ? (1 - age / 300f) * 10 : 0;
                 int alpha = age < 300 ? (int)(255 * age / 300f) : 255;
                 var old = g.Clip; g.SetClip(area);
                 using (var b = new SolidBrush(Color.FromArgb(alpha, c)))
-                    g.FillPolygon(b, new[] { new PointF(area.X + 3, y2 - 3 + slide), new PointF(area.X + 6, y2 + slide), new PointF(area.X + 3, y2 + 3 + slide), new PointF(area.X, y2 + slide) });
-                using (var f = Theme.F(8f))
+                    g.FillPolygon(b, new[] { new PointF(area.X + 3, cy - 3 + slide), new PointF(area.X + 6, cy + slide), new PointF(area.X + 3, cy + 3 + slide), new PointF(area.X, cy + slide) });
+                float tw = g.MeasureString(tickText, fR, 4000, StringFormat.GenericTypographic).Width, avail = area.Width - 12, off = 0;
+                if (tw > avail && age > 1500) off = ((age - 1500) / 1000f * 40f) % (tw + 40);   // 40 px/s
+                using (var b = new SolidBrush(Color.FromArgb(alpha, c)))
                 {
-                    float tw = g.MeasureString(tickText, f).Width, avail = area.Width - 12, off = 0;
-                    if (tw > avail && age > 1500)
-                    {
-                        float cyc = tw + 40;
-                        off = ((age - 1500) / 1000f * 40f) % cyc;      // 40 px/s
-                    }
-                    using (var b = new SolidBrush(Color.FromArgb(alpha, c)))
-                    {
-                        g.DrawString(tickText, f, b, area.X + 11 - off, y2 - 7 + slide);
-                        if (off > 0) g.DrawString(tickText, f, b, area.X + 11 - off + tw + 40, y2 - 7 + slide);
-                    }
+                    g.DrawString(tickText, fR, b, area.X + 11 - off, cy - 6.5f + slide, StringFormat.GenericTypographic);
+                    if (off > 0) g.DrawString(tickText, fR, b, area.X + 11 - off + tw + 40, cy - 6.5f + slide, StringFormat.GenericTypographic);
                 }
                 g.Clip = old;
             }
+            fB.Dispose(); fR.Dispose();
 
-            cPauseRect = new Rectangle(Width - 78, (Height - 30) / 2, 30, 30);
-            cOpenRect = new Rectangle(Width - 42, (Height - 30) / 2, 30, 30);
             using (var b = new SolidBrush(Color.FromArgb(46, Theme.Amber))) g.FillEllipse(b, cPauseRect);
             using (var b = new SolidBrush(Color.FromArgb(46, Theme.Purple))) g.FillEllipse(b, cOpenRect);
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -899,12 +904,11 @@ namespace NvsHunting
             {
                 normalBounds = Bounds;
                 foreach (Control c in Controls) c.Visible = false;
-                // em cima, encostada à esquerda dos buffs do WoW (Ref.BuffX0), nunca por cima deles
+                // régua em cima: do fim dos objetivos (Ref.CompactX0) até antes dos buffs (Ref.BuffX0), nunca por cima deles
                 var sb = Screen.PrimaryScreen.Bounds;
                 double k = sb.Width / 1920.0;
-                int right = sb.Left + (int)(Ref.BuffX0 * k) - 10;
-                int left = Math.Max(sb.Left + 8, right - CompactW);
-                Bounds = new Rectangle(left, sb.Top + 2, CompactW, CompactH);
+                int left = sb.Left + (int)(Ref.CompactX0 * k), right = sb.Left + (int)(Ref.BuffX0 * k) - 10;   // entre os objetivos e os buffs
+                Bounds = new Rectangle(left, sb.Top + (int)(Ref.CompactY0 * k), Math.Max(420, right - left), (int)Math.Round(Ref.CompactH * k));
             }
             else
             {
@@ -1048,7 +1052,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.64";
+        public const string Version = "1.65";
         [STAThread]
         static void Main(string[] args)
         {

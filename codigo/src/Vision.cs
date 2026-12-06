@@ -110,6 +110,8 @@ namespace NvsHunting
 
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
         public const int BuffX0 = 1100, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
+        // Faixa compacta do app (1.65, uma linha só — régua): à direita do rastreador de objetivos (print de 06/12: termina em x≈265, y≈70) e à esquerda de BuffX0.
+        public const int CompactX0 = 280, CompactY0 = 2, CompactH = 46;
         public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
         // "EXP: 139" roxo grande que sobe em cima do personagem quando o mob morre (prints de 06/12: x 877..1055,
         // y 484..525 em referência; sobe com o tempo — a área vai bem para cima). Cor ~ (145, 0, 125).
