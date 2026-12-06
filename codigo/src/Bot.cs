@@ -277,7 +277,10 @@ namespace NvsHunting
         bool PetAttacked { get { return (DateTime.Now - lastPetHit).TotalSeconds < 4; } }
         readonly List<KeyValuePair<DateTime, double>> meHist = new List<KeyValuePair<DateTime, double>>();
         DateTime lastMeHit = DateTime.MinValue;
-        bool MeAttacked { get { return (DateTime.Now - lastMeHit).TotalSeconds < 4; } }   // minha vida caindo de verdade
+        bool MeAttacked { get { return (DateTime.Now - lastMeHit).TotalSeconds < 4; } }
+        DateTime lastMeHitStrong = DateTime.MinValue;
+        // "Só se defender": só vale como ataque uma queda grande (≥ 4%) — bug de 06/12: puxava mob nesse modo.
+        bool MeHitForSure { get { return cfg.OnlyDefend ? (DateTime.Now - lastMeHitStrong).TotalSeconds < 4 : MeAttacked; } }   // minha vida caindo de verdade
 
         // ---------------- previsão de nível (barra roxa de EXP) ----------------
         double levelStart = -1, levelLast = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue;
@@ -308,7 +311,9 @@ namespace NvsHunting
                 petHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
                 // pet perdendo vida = algo batendo nele: queda de 3% em até 5 s, confirmada em 2 leituras (histórico zera a cada morte de mob)
                 int n = petHist.Count;
-                if (n >= 2 && petHist.Max(kv => kv.Value) - Math.Max(petHist[n - 1].Value, petHist[n - 2].Value) >= 0.03) lastPetHit = now;
+                // 06/12: 3% da barra do pet (~70 px) são só 2 px — com o número "514 / 555" em cima a leitura pode tremer isso.
+                // Agora 5% (~3,5 px): um golpe de mob do nível dele tira ~4–5% e numa luta de verdade soma mais em 5 s.
+                if (n >= 2 && petHist.Max(kv => kv.Value) - Math.Max(petHist[n - 1].Value, petHist[n - 2].Value) >= 0.05) lastPetHit = now;
             }
             if (pet < 0) { if (petMissingSince == DateTime.MaxValue) petMissingSince = DateTime.Now; }
             else petMissingSince = DateTime.MaxValue;
@@ -319,7 +324,9 @@ namespace NvsHunting
                 meHist.Add(new KeyValuePair<DateTime, double>(now, hp));
                 meHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
                 int n = meHist.Count;
-                if (n >= 2 && meHist.Max(kv => kv.Value) - Math.Max(meHist[n - 1].Value, meHist[n - 2].Value) >= 0.02) lastMeHit = now;
+                double drop = n >= 2 ? meHist.Max(kv => kv.Value) - Math.Max(meHist[n - 1].Value, meHist[n - 2].Value) : 0;
+                if (drop >= 0.02) lastMeHit = now;
+                if (drop >= 0.04) lastMeHitStrong = now;   // queda grande de verdade (não tremida da leitura)
             }
             if (hp < 0) { if (deadSince == DateTime.MaxValue) deadSince = DateTime.Now; }
             else deadSince = DateTime.MaxValue;
@@ -410,10 +417,12 @@ namespace NvsHunting
                     {
                         // só ataca o alvo selecionado se ele está brigando com a gente
                         // (vida caindo só conta se fomos nós — senão é outro jogador matando)
-                        if ((Vision.TargetHp(f) < 0.995 && RecentlyOurs) || MeAttacked || PetAttacked) { AttackCurrent(); continue; }
+                        // "Só se defender" com o alvo de vida cheia: só se a minha vida caiu de verdade ou o pet apanha
+                        bool fullHp = Vision.TargetHp(f) >= 0.995;
+                        if ((!fullHp && RecentlyOurs) || (cfg.OnlyDefend && fullHp ? MeHitForSure || PetAttacked : MeAttacked || PetAttacked)) { AttackCurrent(); continue; }
                         ClearTarget();
                     }
-                    if (MeAttacked || PetAttacked || DamagedPlate(f) != null) { AcquireAttacker(); continue; }
+                    if (MeHitForSure || PetAttacked || DamagedPlate(f) != null) { AcquireAttacker(); continue; }
                     if (Idle(f)) continue;
                     if (!cfg.OnlyDefend)
                     {
@@ -1089,7 +1098,7 @@ namespace NvsHunting
                 any = true;
                 if (Vision.TargetHp(f) < 0.995) { AttackCurrent(); return; }
             }
-            if (any && MeAttacked) { AttackCurrent(); return; }
+            if (any && MeHitForSure) { AttackCurrent(); return; }   // "Só se defender": alvo de vida cheia só com queda grande da minha vida
             if (any) ClearTarget();
             // the attacker may be behind the camera: turn a bit and try again next loop
             Log("Algo está atacando mas o TAB não achou — virando um pouco", LogKind.Warn);
@@ -1100,7 +1109,7 @@ namespace NvsHunting
         // A hostile mob that already lost life, in the lower part of the view (near us): someone is fighting it.
         Nameplate DamagedPlate(Frame f)
         {
-            if (!RecentlyOurs && !PetAttacked && !MeAttacked) return null;   // machucado por outro jogador: não é com a gente
+            if (!RecentlyOurs && !PetAttacked && !MeHitForSure) return null;   // machucado por outro jogador: não é com a gente
             int full = f.L(Ref.NpWidth);
             var av = Avoid; av.Inflate(f.L(70), f.L(20));
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
@@ -1718,7 +1727,7 @@ namespace NvsHunting
             Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now;
             RecordFightCost();
             Log("Mob morto! (" + Kills + ")", LogKind.Good);
-            petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
+            petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
             ReadXp();
             ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
             if (cfg.AutoLoot) Loot(plate);
