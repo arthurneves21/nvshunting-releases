@@ -702,44 +702,77 @@ namespace NvsHunting
         // ainda preso → contorna (vira 45°, anda, desvira); ainda preso → desiste (devolve true).
         MapPos? stuckRef; int stuckWalked, stuckTries;
 
+        double sceneThr = -1;      // diferença de cena acima disso = o mundo deslizou (andou)
+        bool lastWalkBlocked;      // o último passo de W não mexeu a cena (encostado em árvore/cerca)
+        int blockedSteps, freeSteps;
+
         void StuckReset()
         {
-            stuckWalked = 0; stuckTries = 0;
+            stuckWalked = 0; stuckTries = 0; blockedSteps = 0; lastWalkBlocked = false;
             stuckRef = WinOcr.Available ? GameText.ReadCoords(Cap()) : null;
+            var a = Cap(); Wait(120); var b = Cap();
+            double noise = Vision.SceneDiff(a, b);
+            sceneThr = Math.Max(noise * 2.2, noise + 1.5);   // mesmo critério do loot por clique (medido nos prints)
         }
 
+        // Preso em obstáculo (pedido de 06/12: pomar com fileiras de árvores entre ele e o mob).
+        // Detecta de dois jeitos: a cena não desliza com W apertado (rápido, ~0,8 s) ou as coordenadas não mudam (1,5 s).
+        // Saída em escada, cada vez mais aberta e alternando o lado: pula → contorna pela direita (50°, 1 s) →
+        // pela esquerda (80°, 1,6 s) → pela direita (110°, 2,2 s) → desiste. Tudo vai para o diário (a volta refaz).
+        // Depois de cada contorno quem chamou vira de novo para o mob (WalkIntoRange mira pela plaquinha a cada passo).
         bool StuckAfterWalk(int ms)
         {
-            if (!WinOcr.Available) return false;
-            stuckWalked += ms;
-            if (stuckWalked < 1500) return false;
-            var p = GameText.ReadCoords(Cap());
-            if (!p.HasValue) { stuckWalked = 0; return false; }
-            if (!stuckRef.HasValue || p.Value.Dist(stuckRef.Value) >= 0.05) { stuckRef = p; stuckWalked = 0; stuckTries = 0; return false; }
-            stuckWalked = 0; stuckTries++;
-            if (stuckTries == 1)
+            bool stuck = false;
+            if (lastWalkBlocked) { freeSteps = 0; if (++blockedSteps >= 2) stuck = true; }
+            else { blockedSteps = 0; if (++freeSteps >= 5) stuckTries = 0; }   // andou ~2 s livre: próximo obstáculo começa do pulo
+            if (!stuck && WinOcr.Available)
             {
-                Log("Parece preso (as coordenadas não mudam) — pulando", LogKind.Warn);
-                Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }
-                journal.Add(new KeyValuePair<char, int>('W', 700));
-                return false;
+                stuckWalked += ms;
+                if (stuckWalked >= 1500)
+                {
+                    var p = GameText.ReadCoords(Cap());
+                    stuckWalked = 0;
+                    if (p.HasValue)
+                    {
+                        if (!stuckRef.HasValue || p.Value.Dist(stuckRef.Value) >= 0.05) { stuckRef = p; if (!lastWalkBlocked) stuckTries = 0; }
+                        else stuck = true;
+                    }
+                }
             }
-            if (stuckTries == 2)
+            if (!stuck) return false;
+            blockedSteps = 0; stuckWalked = 0; stuckTries++;
+            int deg = 0, walk = 0;
+            switch (stuckTries)
             {
-                Log("Ainda preso — contornando o obstáculo", LogKind.Warn);
-                int q = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
-                TurnMs(q); WalkMs(800); TurnMs(-q);
-                return false;
+                case 1:
+                    Log("Parece preso (não estou saindo do lugar) — pulando", LogKind.Warn);
+                    Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }
+                    journal.Add(new KeyValuePair<char, int>('W', 700));
+                    return false;
+                case 2: deg = 50; walk = 1000; break;
+                case 3: deg = -80; walk = 1600; break;
+                case 4: deg = 110; walk = 2200; break;
+                default:
+                    Log("Preso — tentei contornar pelos dois lados e não passei; desisti de andar para lá", LogKind.Warn);
+                    return true;
             }
-            Log("Preso — desisti de andar para lá", LogKind.Warn);
-            return true;
+            Log("Obstáculo na frente — contornando pela " + (deg > 0 ? "direita" : "esquerda"), LogKind.Action);
+            int q = (int)Math.Round(Math.Abs(deg) / cfg.TurnDegPerSec * 1000);
+            TurnMs(deg > 0 ? q : -q);
+            WalkMs(walk);
+            TurnMs(deg > 0 ? -q : q);
+            var c = WinOcr.Available ? GameText.ReadCoords(Cap()) : null;
+            if (c.HasValue) stuckRef = c;
+            return false;
         }
 
         void WalkMs(int ms)
         {
             if (ms <= 0) return;
+            var f0 = sceneThr > 0 ? Cap() : null;
             Hold("W", ms);
             journal.Add(new KeyValuePair<char, int>('W', ms));
+            lastWalkBlocked = f0 != null && Vision.SceneDiff(f0, Cap()) < sceneThr;
         }
 
         int WalkedMs { get { return journal.Where(j => j.Key == 'W').Sum(j => j.Value); } }
