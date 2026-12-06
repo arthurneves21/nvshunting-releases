@@ -51,6 +51,37 @@ namespace NvsHunting
         readonly Stopwatch clock = new Stopwatch();
         public TimeSpan Elapsed { get { return clock.Elapsed; } }
         public string LearnSummary { get { return learn.Summary(); } }
+
+        // ---- dados para a tela nova (1.62): radar, "+139", mini gráfico de mobs, ✓ do 3 e do 2 ----
+        public sealed class RadarDot { public double X, Y; public Vision.Difficulty Diff; public bool Target, Hurt; }
+        public volatile RadarDot[] Radar = new RadarDot[0];   // X direita, Y para frente, na escala da distância da tela (PlateDist)
+        public volatile float RadarLimit = 0.4f;              // limite de distância de caça (mesma escala)
+        public int LastXpGain; public DateTime LastXpAt = DateTime.MinValue;
+        public DateTime HuntStart { get { return huntStart; } }
+        readonly List<DateTime> killTimes = new List<DateTime>();
+        public DateTime[] KillTimes { get { lock (killTimes) return killTimes.ToArray(); } }
+        public volatile string[] DebuffsOn = new string[0], DebuffKeys = new string[0];   // teclas no mob / teclas da sequência
+        DateTime nextRadar = DateTime.MinValue;
+
+        void UpdateRadar(Frame f)
+        {
+            if (DateTime.Now < nextRadar) return;
+            nextRadar = DateTime.Now.AddMilliseconds(400);
+            try
+            {
+                var list = new List<RadarDot>();
+                foreach (var np in Vision.FindNameplates(f))
+                {
+                    double dx = (np.FullCx - f.W / 2.0) / f.H, dy = (f.H * 0.55 - np.Cy) / f.H;
+                    if (Avoid.Width > 0 && Avoid.Contains(Scr(f, np.FullCx, np.Cy))) continue;
+                    int full = f.L(Ref.NpWidth);
+                    list.Add(new RadarDot { X = dx, Y = dy, Diff = Vision.PlateLevel(f, np), Target = np.IsTarget, Hurt = (np.X1 - np.X0 + 1) < full * 0.85 });
+                }
+                Radar = list.ToArray();
+                RadarLimit = (float)HuntLimit();
+            }
+            catch { }
+        }
         public void ResetLearning() { Learning.Delete(); learn = new Learning(); }
 
         Thread worker;
@@ -74,7 +105,7 @@ namespace NvsHunting
             if (state == RunState.Running) return;
             if (state == RunState.Paused) { Resume(); return; }
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
-            Kills = 0; Xp = 0; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN;
+            Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN;
             home = null;
             clock.Reset(); clock.Start();
             state = RunState.Running;
@@ -239,7 +270,7 @@ namespace NvsHunting
             {
                 Gate();
                 var f = Wow.Capture(wowHwnd);
-                if (f != null) { Sense(f); lastFrame = f; return f; }
+                if (f != null) { Sense(f); UpdateRadar(f); lastFrame = f; return f; }
                 Thread.Sleep(100);
             }
             throw new InvalidOperationException("não consegui capturar a tela do WoW");
@@ -1722,6 +1753,7 @@ namespace NvsHunting
                     WatchLoop(f);
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
                     var missing = MissingKeys(Vision.TargetDebuffSigs(f));
+                    DebuffKeys = OpenerKeys; DebuffsOn = OpenerKeys.Where(k => !missing.Contains(k)).ToArray();
                     if (missing.Count > 0) { if (debuffLowSince == DateTime.MaxValue) debuffLowSince = DateTime.Now; }
                     else debuffLowSince = DateTime.MaxValue;
                     if (debuffLowSince != DateTime.MaxValue && (DateTime.Now - debuffLowSince).TotalSeconds > 1.0
@@ -1775,6 +1807,8 @@ namespace NvsHunting
             }
 
             Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now;
+            lock (killTimes) killTimes.Add(DateTime.Now);
+            DebuffsOn = new string[0];
             RecordFightCost();
             Log("Mob morto! (" + Kills + ")", LogKind.Good);
             petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
@@ -1885,10 +1919,12 @@ namespace NvsHunting
             if (d < 0.002 || per <= 0) return false;
             int got = (int)Math.Round(d * per);
             if (got <= 0) return false;
-            Xp += got;
+            GainXp(got);
             Log("+" + got + " EXP (pela barra — não achei a linha no chat)", LogKind.Good);
             return true;
         }
+
+        void GainXp(int n) { Xp += n; LastXpGain = n; LastXpAt = DateTime.Now; }
 
         bool killGaveXp = true;   // o último mob morto deu EXP? (sem EXP e sem barra andando = mob de outro jogador → sem loot)
 
@@ -1907,7 +1943,7 @@ namespace NvsHunting
                 if (fx > 0)
                 {
                     killGaveXp = true;
-                    Xp += fx; chatBase = now; Log("+" + fx + " EXP", LogKind.Good);
+                    GainXp(fx); chatBase = now; Log("+" + fx + " EXP", LogKind.Good);
                     double d0 = XpBarDelta();
                     if (d0 >= 0.01) learn.AddXpPerLevel(fx / d0);
                     return;
@@ -1924,7 +1960,7 @@ namespace NvsHunting
                     if (got > 0)
                     {
                         killGaveXp = true;
-                        Xp += got; chatBase = now; Log("+" + got + " EXP", LogKind.Good);
+                        GainXp(got); chatBase = now; Log("+" + got + " EXP", LogKind.Good);
                         double d = XpBarDelta();
                         if (d >= 0.01) learn.AddXpPerLevel(got / d);    // aprende quanto EXP vale o nível inteiro (barra andou ≥ 1%)
                         return;

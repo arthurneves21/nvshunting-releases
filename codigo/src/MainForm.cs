@@ -97,6 +97,81 @@ namespace NvsHunting
         }
     }
 
+    // Aba Radar (1.62): os mobs que o bot enxerga em volta, com o feixe girando. Você no centro, para frente = para cima.
+    sealed class RadarView : Control
+    {
+        public Bot Bot;
+        public RadarView()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Panel;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Theme.Panel);
+            float d = Math.Min(Height - 12, Width - 96), cx = 6 + d / 2, cy = Height / 2f, R = d / 2;
+            var circ = new RectangleF(cx - R, cy - R, d, d);
+            using (var b = new SolidBrush(Color.FromArgb(15, 26, 18))) g.FillEllipse(b, circ);
+            float lim = Bot == null ? 0.4f : Math.Max(0.1f, Bot.RadarLimit);
+            float scale = R / (lim * 1.6f);                                   // o limite fica a 62% do raio
+            using (var pen = new Pen(Color.FromArgb(35, 64, 42)))
+            {
+                g.DrawEllipse(pen, circ); g.DrawEllipse(pen, cx - R / 3, cy - R / 3, R * 2 / 3, R * 2 / 3);
+                g.DrawLine(pen, cx - R, cy, cx + R, cy); g.DrawLine(pen, cx, cy - R, cx, cy + R);
+            }
+            using (var pen = new Pen(Color.FromArgb(70, 120, 70)) { DashStyle = DashStyle.Dash })
+                g.DrawEllipse(pen, cx - lim * scale, cy - lim * scale, 2 * lim * scale, 2 * lim * scale);
+            bool running = Bot != null && Bot.State == RunState.Running;
+            if (running)
+            {
+                float a = (Environment.TickCount % 3000) / 3000f * 360f;
+                for (int i = 0; i < 12; i++)
+                    using (var b = new SolidBrush(Color.FromArgb(70 - i * 6, Theme.Fel)))
+                        g.FillPie(b, circ.X, circ.Y, circ.Width, circ.Height, a - 90 - i * 4, 4);
+            }
+            int target = 0, yellow = 0;
+            var dots = Bot == null ? new Bot.RadarDot[0] : Bot.Radar;
+            foreach (var dt in dots)
+            {
+                float x = cx + (float)dt.X * scale, y = cy - (float)dt.Y * scale;
+                double rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                if (rr > R - 5) { x = cx + (float)((x - cx) * (R - 5) / rr); y = cy + (float)((y - cy) * (R - 5) / rr); }
+                Color c = dt.Target ? Theme.Red : dt.Diff == Vision.Difficulty.Green ? Theme.Fel : dt.Diff == Vision.Difficulty.Grey ? Theme.Muted
+                        : dt.Diff == Vision.Difficulty.Orange || dt.Diff == Vision.Difficulty.Red ? Color.FromArgb(255, 140, 60) : Theme.Amber;
+                if (dt.Target) target++; else yellow++;
+                float pulse = dt.Target ? 2 + (float)Math.Abs(Math.Sin(Environment.TickCount / 300.0)) * 4 : 0;
+                if (dt.Target) using (var pen = new Pen(Color.FromArgb(160, c), 1.5f)) g.DrawEllipse(pen, x - 5 - pulse, y - 5 - pulse, 10 + 2 * pulse, 10 + 2 * pulse);
+                if (dt.Target) using (var pen = new Pen(Theme.Amber, 1.5f) { DashStyle = DashStyle.Dash }) g.DrawLine(pen, cx, cy, x, y);
+                using (var b = new SolidBrush(c)) g.FillEllipse(b, x - 4, y - 4, 8, 8);
+                if (dt.Hurt && !dt.Target) using (var pen = new Pen(Theme.Red)) g.DrawEllipse(pen, x - 6, y - 6, 12, 12);
+            }
+            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, cx - 6, cy - 6, 12, 12);
+            using (var pen = new Pen(Theme.Text, 1.5f)) g.DrawEllipse(pen, cx - 6, cy - 6, 12, 12);
+            float lx = cx + R + 10; float ly = 8;
+            using (var f = Theme.F(7.5f))
+            {
+                Action<Color, string> leg = (col, t) =>
+                {
+                    using (var b = new SolidBrush(col)) g.FillEllipse(b, lx, ly + 4, 7, 7);
+                    using (var b = new SolidBrush(Theme.Text)) g.DrawString(t, f, b, lx + 10, ly);
+                    ly += 16;
+                };
+                leg(Theme.Purple, "você"); leg(Theme.Red, "alvo"); leg(Theme.Fel, "verde"); leg(Theme.Amber, "amarelo");
+                leg(Color.FromArgb(255, 140, 60), "forte"); leg(Theme.Muted, "cinza");
+                ly += 6;
+                using (var b = new SolidBrush(Theme.Muted))
+                {
+                    g.DrawString("tracejado =", f, b, lx, ly); ly += 14;
+                    g.DrawString("limite de caça", f, b, lx, ly); ly += 20;
+                    g.DrawString(dots.Length + " mob(s) à vista", f, b, lx, ly);
+                }
+            }
+            if (!running) using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
+                g.DrawString("parado", f, b, new RectangleF(circ.X, cy + R / 2, circ.Width, 16), new StringFormat { Alignment = StringAlignment.Center });
+        }
+    }
+
     public sealed class MainForm : Form
     {
         readonly Config cfg;
@@ -105,9 +180,13 @@ namespace NvsHunting
         readonly ListBox log = new ListBox();
         readonly Panel settings = new Panel();
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
-        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
+        readonly FlatButton tabLive = new FlatButton(), tabRadar = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
+        readonly RadarView radar = new RadarView();
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 50 };   // animações (20 quadros/s)
+        bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
+        double avgXpH = -1; DateTime lastLogAdded = DateTime.MinValue;
         readonly ListBox hist = new ListBox();
-        int tab;   // 0 ao vivo, 1 ajustes, 3 histórico (a aba Avisos saiu na 1.53)
+        int tab;   // 0 ao vivo, 2 radar, 1 ajustes, 3 histórico
         readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
         Label lblBuffMark, lblPetMark, lblLearn;
         Rectangle pinRect, minRect, closeRect;
@@ -137,7 +216,7 @@ namespace NvsHunting
             Location = cfg.WindowX >= 0 && cfg.WindowY >= 0 && SystemInformation.VirtualScreen.Contains(cfg.WindowX + 20, cfg.WindowY + 20)
                 ? new Point(cfg.WindowX, cfg.WindowY) : new Point(wa.Left + 8, wa.Top + 140);
 
-            int y = 254;
+            int y = 274;
             Btn(btnStart, "Iniciar", "", Theme.Fel, new Rectangle(12, y, 88, 32), (s, e) => { bot.Avoid = Bounds; bot.Start(); });
             Btn(btnPause, "Pausar", "", Theme.Amber, new Rectangle(106, y, 88, 32), (s, e) =>
             {
@@ -145,11 +224,12 @@ namespace NvsHunting
             });
             Btn(btnStop, "Parar", "", Theme.Red, new Rectangle(200, y, 88, 32), (s, e) => bot.Stop());
 
-            y = 326;
-            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 88, 26), (s, e) => { tab = 0; UpdateTabs(); });
-            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(106, y, 88, 26), (s, e) => { tab = 1; UpdateTabs(); });
-            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(200, y, 88, 26), (s, e) => { tab = 3; UpdateTabs(); });
-            foreach (var tb in new[] { tabLive, tabSet, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
+            y = 346;
+            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 65, 26), (s, e) => { tab = 0; UpdateTabs(); });
+            Btn(tabRadar, "Radar", "", Theme.Purple, new Rectangle(81, y, 65, 26), (s, e) => { tab = 2; UpdateTabs(); });
+            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(150, y, 65, 26), (s, e) => { tab = 1; UpdateTabs(); });
+            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(219, y, 69, 26), (s, e) => { tab = 3; UpdateTabs(); });
+            foreach (var tb in new[] { tabLive, tabRadar, tabSet, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
             log.BorderStyle = BorderStyle.None;
@@ -174,12 +254,17 @@ namespace NvsHunting
             hist.DrawMode = DrawMode.OwnerDrawFixed; hist.ItemHeight = 34; hist.Font = Theme.F(8.25f); hist.IntegralHeight = false; hist.Visible = false;
             hist.DrawItem += DrawHist;
             Controls.Add(hist);
+            radar.Bot = bot; radar.Bounds = log.Bounds; radar.Visible = false;
+            Controls.Add(radar);
             UpdateTabs();
 
             bot.OnAlarm += Alarm;
             Background("Atualização", CheckUpdate);
             tick.Tick += (s, e) => Refresh2();
             tick.Start();
+            anim.Tick += (s, e) => Animate();
+            anim.Start();
+            avgXpH = AverageXpHour();
             AddLog("Abra o WoW, posicione o personagem e clique Iniciar (F9).", LogKind.Info);
             if (!cfg.HasPetSlot) AddLog("Marque o pet: no WoW, ponha o mouse em cima do ícone de invocar o pet e aperte F8.", LogKind.Warn);
         }
@@ -189,7 +274,7 @@ namespace NvsHunting
             b.Text = text; b.Glyph = glyph; b.Accent = accent; b.Bounds = r; b.Click += click; Controls.Add(b);
         }
 
-        const int BaseH = 584, PanelTop = 358, PanelH = 202;
+        const int BaseH = 604, PanelTop = 378, PanelH = 202;
 
         // Ajustes e Avisos sem barra de rolagem: a janela cresce até caber tudo (e volta ao tamanho normal no Ao vivo).
         static int ContentBottom(Control p)
@@ -201,7 +286,7 @@ namespace NvsHunting
 
         void UpdateTabs()
         {
-            log.Visible = tab == 0; settings.Visible = tab == 1; hist.Visible = tab == 3;
+            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; hist.Visible = tab == 3 && !compact; radar.Visible = tab == 2 && !compact;
             if (tab == 3) FillHist();
             var panel = tab == 1 ? settings : null;
             int h = panel == null ? PanelH : Math.Max(PanelH, ContentBottom(panel));
@@ -210,6 +295,7 @@ namespace NvsHunting
                 ((Panel)pnl).AutoScroll = false;
                 pnl.Bounds = new Rectangle(12, PanelTop, W - 24, pnl == panel ? h : PanelH);
             }
+            if (compact) return;
             int newH = BaseH + (h - PanelH);
             if (ClientSize.Height != newH)
             {
@@ -219,6 +305,7 @@ namespace NvsHunting
                 Invalidate();
             }
             tabLive.Accent = tab == 0 ? Theme.Purple : Theme.Muted;
+            tabRadar.Accent = tab == 2 ? Theme.Purple : Theme.Muted; tabRadar.Invalidate();
             tabSet.Accent = tab == 1 ? Theme.Purple : Theme.Muted;
             tabHist.Accent = tab == 3 ? Theme.Purple : Theme.Muted;
             tabLive.Invalidate(); tabSet.Invalidate(); tabHist.Invalidate();
@@ -428,6 +515,7 @@ namespace NvsHunting
             {
                 log.BeginUpdate();
                 foreach (var it in items) log.Items.Add(it);
+                lastLogAdded = DateTime.Now;
                 while (log.Items.Count > 300) log.Items.RemoveAt(0);
                 log.EndUpdate();
                 log.TopIndex = Math.Max(0, log.Items.Count - 1);
@@ -442,14 +530,17 @@ namespace NvsHunting
             btnStop.Enabled = st != RunState.Stopped;
             btnStart.Invalidate(); btnPause.Invalidate();
             if (lblPetMark != null) UpdateMarks();
-            Invalidate(new Rectangle(0, 0, W, 196));
-            Invalidate(new Rectangle(0, 232, W, 34));
+            if (compact) Invalidate();
+            else Invalidate(new Rectangle(0, 0, W, 272));
         }
 
         void DrawLog(object sender, DrawItemEventArgs e)
         {
             e.Graphics.FillRectangle(new SolidBrush(Theme.Panel), e.Bounds);
             if (e.Index < 0) return;
+            double age = (DateTime.Now - lastLogAdded).TotalSeconds;
+            if (e.Index == log.Items.Count - 1 && age < 1.2)
+                using (var hb = new SolidBrush(Color.FromArgb((int)(70 * (1 - age / 1.2)), Theme.Purple))) e.Graphics.FillRectangle(hb, e.Bounds);
             var it = (KeyValuePair<string, LogKind>)log.Items[e.Index];
             Color c = it.Value == LogKind.Good ? Theme.Fel : it.Value == LogKind.Warn ? Theme.Amber : it.Value == LogKind.Error ? Theme.Red
                     : it.Value == LogKind.Action ? Theme.Blue : Theme.Text;
@@ -457,9 +548,15 @@ namespace NvsHunting
             string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
             e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             using (var mb = new SolidBrush(Theme.Muted)) e.Graphics.DrawString(time, log.Font, mb, e.Bounds.X + 4, e.Bounds.Y + 1);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var ib = new SolidBrush(c))
+            {
+                float dy = e.Bounds.Y + e.Bounds.Height / 2f, dx0 = e.Bounds.X + 54;
+                e.Graphics.FillPolygon(ib, new[] { new PointF(dx0, dy - 3f), new PointF(dx0 + 3f, dy), new PointF(dx0, dy + 3f), new PointF(dx0 - 3f, dy) });
+            }
             using (var b = new SolidBrush(c))
             {
-                var r = new RectangleF(e.Bounds.X + 56, e.Bounds.Y + 1, W - 24 - 58 - SystemInformation.VerticalScrollBarWidth, e.Bounds.Height);
+                var r = new RectangleF(e.Bounds.X + 61, e.Bounds.Y + 1, W - 24 - 63 - SystemInformation.VerticalScrollBarWidth, e.Bounds.Height);
                 e.Graphics.DrawString(msg, log.Font, b, r);
             }
         }
@@ -472,66 +569,121 @@ namespace NvsHunting
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             using (var pen = new Pen(Theme.Line)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
 
+            if (compact) { PaintCompact(g); return; }
             // header
             using (var hb = new LinearGradientBrush(new Rectangle(0, 0, W, HeaderH), Color.FromArgb(44, 32, 74), Theme.Bg, 0f)) g.FillRectangle(hb, 1, 1, W - 2, HeaderH);
             DrawLogo(g, 12, 9, 20);
             using (var f = Theme.F(11f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString("Nvs", f, b, 38, 9);
             using (var f = Theme.F(11f)) using (var b = new SolidBrush(Theme.Fel)) g.DrawString("Hunting", f, b, 70, 9);
             using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("v" + Program.Version, f, b, 136, 14);
+            compactRect = new Rectangle(W - 122, 7, 26, 24);
             pinRect = new Rectangle(W - 92, 7, 26, 24); minRect = new Rectangle(W - 62, 7, 26, 24); closeRect = new Rectangle(W - 32, 7, 26, 24);
             using (var f = Theme.Icons(10f))
             {
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                 using (var b = new SolidBrush(TopMost ? Theme.Fel : Theme.Muted)) g.DrawString(TopMost ? "" : "", f, b, pinRect, sf);
+                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("\uE73F", f, b, compactRect, sf);   // modo compacto (faixa em cima)
                 using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, minRect, sf);
                 using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, closeRect, sf);
             }
 
-            // status line
+            // status (1.62): bolinha pulsando + o que está fazendo; 2ª linha: vida do alvo e ✓ do 3 e do 2 em cima dele
             var st = bot.State;
             Color sc = st == RunState.Running ? Theme.Fel : st == RunState.Paused ? Theme.Amber : Theme.Red;
             string stText = st == RunState.Running ? "Rodando" : st == RunState.Paused ? "Pausado" : "Parado";
-            var pill = new RectangleF(12, 46, W - 24, 26);
-            using (var p = Theme.Round(pill, 13)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
-            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 22, 55, 9, 9);
-            using (var f = Theme.F(8.75f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(stText, f, b, 36, 51);
+            var pill = new RectangleF(12, 46, W - 24, 44);
+            using (var p = Theme.Round(pill, 12)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+            if (st == RunState.Running)
+            {
+                float ph = (Environment.TickCount % 1600) / 1600f;
+                using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 26.5f - 4.5f - 6 * ph, 56.5f - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
+            }
+            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 22, 52, 9, 9);
+            using (var f = Theme.F(8.75f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(stText, f, b, 36, 48);
             using (var f = Theme.F(8.5f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString(st == RunState.Stopped ? "pronto para iniciar" : bot.Step, f, b, new RectangleF(98, 52, W - 116, 16), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+                g.DrawString(st == RunState.Stopped ? "pronto para iniciar" : bot.Step, f, b, new RectangleF(98, 49, W - 116, 16), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+            {
+                var sn = bot.Snap;
+                using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("Alvo", f, b, 22, 69);
+                var tb = new RectangleF(52, 73, 140, 6);
+                using (var p = Theme.Round(tb, 3)) using (var b = new SolidBrush(Color.FromArgb(52, 30, 38))) g.FillPath(b, p);
+                if (sn.TargetHp > 0)
+                    using (var p = Theme.Round(new RectangleF(tb.X, tb.Y, Math.Max(6, tb.Width * (float)sn.TargetHp), tb.Height), 3)) using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, p);
+                int dx = 200;
+                var keys = bot.DebuffKeys; var on = bot.DebuffsOn;
+                using (var f = Theme.F(7.75f, FontStyle.Bold))
+                    foreach (var k in keys)
+                    {
+                        bool ok = sn.TargetHp > 0 && Array.IndexOf(on, k) >= 0;
+                        using (var b = new SolidBrush(sn.TargetHp <= 0 ? Theme.Muted : ok ? Theme.Amber : Theme.Red))
+                            g.DrawString(k + (sn.TargetHp <= 0 ? " ·" : ok ? " ✓" : " ✗"), f, b, dx, 67);
+                        dx += 34;
+                    }
+            }
 
-            // stat cards
+            // cartões
             var el = bot.Elapsed;
             double hours = el.TotalHours;
-            Card(g, new Rectangle(12, 80, 135, 52), "TEMPO", string.Format("{0:00}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds), Theme.Text);
-            Card(g, new Rectangle(153, 80, 135, 52), "MOBS", bot.Kills.ToString(), Theme.Purple);
-            Card(g, new Rectangle(12, 138, 135, 52), "EXP", bot.Xp.ToString("N0"), Theme.Fel);
-            Card(g, new Rectangle(153, 138, 135, 52), "EXP / HORA", hours > 0.005 ? (bot.Xp / hours).ToString("N0") : "—", Theme.Fel);
-
-            // level progress (barra roxa de EXP do WoW)
+            bool live = st != RunState.Stopped && bot.HuntStart != default(DateTime);
+            Card(g, new Rectangle(12, 96, 135, 52), live ? "TEMPO · desde " + bot.HuntStart.ToString("HH:mm") : "TEMPO", string.Format("{0:00}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds), Theme.Text);
+            Card(g, new Rectangle(153, 96, 135, 52), "MOBS", bot.Kills.ToString(), Theme.Purple);
+            Spark(g, new RectangleF(210, 120, 70, 20), bot.KillTimes);
+            Card(g, new Rectangle(12, 154, 135, 52), "EXP", bot.Xp.ToString("N0"), Theme.Fel);
+            double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
+            if (sinceXp < 2.5 && bot.LastXpGain > 0)
             {
-                var lr = new RectangleF(12, 196, W - 24, 24);
+                float k = (float)(sinceXp / 2.5);
+                using (var f = Theme.F(9.5f + (k < 0.15f ? (0.15f - k) * 20 : 0), FontStyle.Bold))
+                using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 200, 120, 230)))
+                    g.DrawString("+" + bot.LastXpGain, f, b, 92, 176 - 10 * k);
+            }
+            string xph = hours > 0.005 ? (bot.Xp / hours).ToString("N0") : "—";
+            string cmp = "";
+            if (hours > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / hours / avgXpH - 1) * 100); cmp = " · " + (pct >= 0 ? "▲" : "▼") + Math.Abs(pct) + "%"; }
+            Card(g, new Rectangle(153, 154, 135, 52), "EXP / HORA" + cmp, xph, Theme.Fel);
+
+            // nível (barra roxa de EXP do WoW), com brilho correndo
+            {
+                var lr = new RectangleF(12, 212, W - 24, 28);
                 using (var p = Theme.Round(lr, 9)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
                 double lv = bot.LevelFill;
-                var bar = new RectangleF(20, 213, W - 40, 3);
-                using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, bar);
-                if (lv >= 0) using (var b = new SolidBrush(Theme.Purple)) g.FillRectangle(b, bar.X, bar.Y, (float)(bar.Width * lv), bar.Height);
+                var bar = new RectangleF(20, 229, W - 40, 5);
+                using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
+                if (lv >= 0)
+                {
+                    var fill = new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(bar.Width * lv)), bar.Height);
+                    using (var p = Theme.Round(fill, 2.5f)) using (var b = new SolidBrush(Theme.Purple)) g.FillPath(b, p);
+                    if (st == RunState.Running)
+                    {
+                        float sx = fill.X + ((Environment.TickCount % 2400) / 2400f) * (fill.Width + 40) - 40;
+                        var sr = new RectangleF(Math.Max(fill.X, sx), fill.Y, Math.Min(40, fill.Right - Math.Max(fill.X, sx)), fill.Height);
+                        if (sr.Width > 1)
+                            using (var lb = new LinearGradientBrush(new RectangleF(sx, fill.Y, 40, fill.Height), Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 0f))
+                            {
+                                var cb = new ColorBlend { Positions = new[] { 0f, 0.5f, 1f }, Colors = new[] { Color.FromArgb(0, 255, 255, 255), Color.FromArgb(110, 255, 255, 255), Color.FromArgb(0, 255, 255, 255) } };
+                                lb.InterpolationColors = cb;
+                                g.FillRectangle(lb, sr);
+                            }
+                    }
+                }
                 string eta = double.IsNaN(bot.LevelEtaHours) ? (st == RunState.Stopped ? "—" : "calculando…")
                     : bot.LevelEtaHours >= 99 ? "muito tempo" : "~" + (int)bot.LevelEtaHours + "h" + ((int)((bot.LevelEtaHours % 1) * 60)).ToString("00");
                 string lt = lv >= 0 ? "Nível " + (int)(lv * 100) + "%   ·   sobe em " + eta : "Nível: barra de EXP não lida ainda";
-                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(lt, f, b, 20, 198);
+                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(lt, f, b, 20, 213);
             }
 
             // ouro / itens / bolsa
             {
-                var lr = new RectangleF(12, 224, W - 24, 24);
+                var lr = new RectangleF(12, 244, W - 24, 24);
                 using (var p = Theme.Round(lr, 9)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
                 string lt = "Ouro " + History.Money(bot.Copper) + "  ·  " + bot.Items + " itens" + (bot.LootMissed > 0 ? "  ·  " + bot.LootMissed + " sem loot" : "");
-                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Amber)) g.DrawString(lt, f, b, 20, 229);
-                if (bot.BagFull) using (var f = Theme.F(7.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Red)) g.DrawString("BOLSA CHEIA", f, b, W - 98, 229);
+                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Amber)) g.DrawString(lt, f, b, 20, 249);
+                if (bot.BagFull) using (var f = Theme.F(7.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Red)) g.DrawString("BOLSA CHEIA", f, b, W - 98, 249);
             }
 
             // sensors
             var s = bot.Snap;
-            int x = 12; int y = 296;
+            int x = 12; int y = 316;
             x = Chip(g, x, y, "Buff", s.Buff == 1 ? Theme.Fel : s.Buff == 0 ? Theme.Red : Theme.Muted);
             x = Chip(g, x, y, s.PetHp >= 0 ? "Pet " + (int)(s.PetHp * 100) + "%" : "Pet", s.PetHp > 0 ? Theme.Fel : s.PetHp == -1 ? Theme.Red : Theme.Muted);
             x = Chip(g, x, y, s.Mana >= 0 ? "Mana " + (int)(s.Mana * 100) + "%" : "Mana", s.Mana >= 0.4 ? Theme.Blue : s.Mana >= 0 ? Theme.Amber : Theme.Muted);
@@ -573,12 +725,134 @@ namespace NvsHunting
             }
         }
 
+        // Mini gráfico de mobs por 5 min (últimos 40 min).
+        static void Spark(Graphics g, RectangleF r, DateTime[] kills)
+        {
+            if (kills.Length < 2) return;
+            var now = DateTime.Now; var n = new int[8];
+            foreach (var k in kills) { int i = 7 - (int)((now - k).TotalMinutes / 5); if (i >= 0 && i < 8) n[i]++; }
+            int mx = Math.Max(1, n.Max());
+            var pts = new PointF[8];
+            for (int i = 0; i < 8; i++) pts[i] = new PointF(r.X + r.Width * i / 7f, r.Bottom - r.Height * n[i] / (float)mx);
+            using (var pen = new Pen(Color.FromArgb(180, Theme.Purple), 1.6f)) g.DrawLines(pen, pts);
+            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, pts[7].X - 2.5f, pts[7].Y - 2.5f, 5, 5);
+        }
+
+        // Faixa fina em cima do jogo (1.62): status, mobs, EXP/h, tempo, nível, pausar e abrir o painel.
+        void PaintCompact(Graphics g)
+        {
+            g.Clear(Theme.Bg);
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var p = Theme.Round(r, Height / 2f - 1)) using (var b = new SolidBrush(Color.FromArgb(22, 20, 32))) g.FillPath(b, p);
+            using (var p = Theme.Round(r, Height / 2f - 1)) using (var pen = new Pen(Color.FromArgb(70, 62, 110))) g.DrawPath(pen, p);
+            var st = bot.State;
+            Color sc = st == RunState.Running ? Theme.Fel : st == RunState.Paused ? Theme.Amber : Theme.Red;
+            float cy = Height / 2f;
+            if (st == RunState.Running)
+            {
+                float ph = (Environment.TickCount % 1600) / 1600f;
+                using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 20 - 6 * ph, cy - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
+            }
+            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 20, cy - 4.5f, 9, 9);
+            var el = bot.Elapsed; double h = el.TotalHours;
+            float x = 36;
+            Action<string, Color, bool> txt = (t, c, bold) =>
+            {
+                using (var f = Theme.F(8.75f, bold ? FontStyle.Bold : FontStyle.Regular)) using (var b = new SolidBrush(c))
+                {
+                    g.DrawString(t, f, b, x, cy - 8); x += g.MeasureString(t, f).Width + 1;
+                }
+            };
+            txt(st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado", sc, true); x += 8;
+            txt(bot.Kills.ToString(), Theme.Purple, true); x += 2; txt("mobs", Theme.Muted, false); x += 6;
+            txt(h > 0.005 ? (bot.Xp / h).ToString("N0") : "—", Theme.Fel, true); x += 2; txt("EXP/h", Theme.Muted, false); x += 6;
+            txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, false); x += 8;
+            double lv = bot.LevelFill;
+            var bar = new RectangleF(x, cy - 2.5f, 64, 5);
+            using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
+            if (lv >= 0) using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(bar.Width * lv)), bar.Height), 2.5f)) using (var b = new SolidBrush(Theme.Purple)) g.FillPath(b, p);
+            double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
+            if (sinceXp < 2.5 && bot.LastXpGain > 0)
+            {
+                float k = (float)(sinceXp / 2.5);
+                using (var f = Theme.F(8.5f, FontStyle.Bold)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
+                    g.DrawString("+" + bot.LastXpGain, f, b, bar.Right + 6, cy - 8 - 4 * k);
+            }
+            cPauseRect = new Rectangle(Width - 72, (Height - 28) / 2, 28, 28);
+            cOpenRect = new Rectangle(Width - 38, (Height - 28) / 2, 28, 28);
+            using (var b = new SolidBrush(Color.FromArgb(46, Theme.Amber))) g.FillEllipse(b, cPauseRect);
+            using (var b = new SolidBrush(Color.FromArgb(46, Theme.Purple))) g.FillEllipse(b, cOpenRect);
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            using (var f = Theme.Icons(9f))
+            {
+                using (var b = new SolidBrush(Theme.Amber)) g.DrawString(st == RunState.Running ? "" : "", f, b, cPauseRect, sf);   // pausar / continuar
+                using (var b = new SolidBrush(Theme.Text)) g.DrawString("", f, b, cOpenRect, sf);                                       // abrir o painel
+            }
+        }
+
+        void SetCompact(bool on)
+        {
+            if (on == compact) return;
+            compact = on;
+            if (on)
+            {
+                normalBounds = Bounds;
+                foreach (Control c in Controls) c.Visible = false;
+                var wa = Screen.FromControl(this).WorkingArea;
+                Bounds = new Rectangle(wa.Left + (wa.Width - 560) / 2, wa.Top + 2, 560, 40);
+            }
+            else
+            {
+                Bounds = normalBounds;
+                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabRadar, tabSet, tabHist }) c.Visible = true;
+                UpdateTabs();
+            }
+            bot.Avoid = Bounds;
+            Invalidate();
+        }
+
+        // Animações: só redesenha o que se mexe (bolinha, "+EXP", brilho da barra, radar, linha nova do Ao vivo).
+        void Animate()
+        {
+            if (WindowState == FormWindowState.Minimized) return;
+            if (compact) { Invalidate(); return; }
+            bool run = bot.State == RunState.Running;
+            if (run) Invalidate(new Rectangle(8, 44, 90, 26));
+            if ((DateTime.Now - bot.LastXpAt).TotalSeconds < 2.6) Invalidate(new Rectangle(12, 154, 140, 54));
+            if (run) Invalidate(new Rectangle(12, 224, W - 24, 16));
+            if (radar.Visible) radar.Invalidate();
+            if (log.Visible && log.Items.Count > 0 && (DateTime.Now - lastLogAdded).TotalSeconds < 1.3)
+                log.Invalidate(log.GetItemRectangle(log.Items.Count - 1));
+        }
+
+        // Média de EXP/h das caçadas de 10 min ou mais (para o "▲ 12%" do cartão).
+        static double AverageXpHour()
+        {
+            try
+            {
+                var l = History.Load().Where(x => x.Secs >= 600 && x.Xp > 0).ToList();
+                return l.Count == 0 ? -1 : l.Sum(x => (double)x.Xp) * 3600.0 / l.Sum(x => (double)x.Secs);
+            }
+            catch { return -1; }
+        }
+
         // ---------------- window behaviour ----------------
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            if (compact)
+            {
+                if (cOpenRect.Contains(e.Location)) { SetCompact(false); return; }
+                if (cPauseRect.Contains(e.Location))
+                {
+                    if (bot.State == RunState.Running) bot.Pause(); else if (bot.State == RunState.Paused) bot.Resume(); else { bot.Avoid = Bounds; bot.Start(); }
+                    Invalidate(); return;
+                }
+                Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); bot.Avoid = Bounds; return;
+            }
+            if (compactRect.Contains(e.Location)) { SetCompact(true); return; }
             if (pinRect.Contains(e.Location)) { TopMost = !TopMost; cfg.TopMost = TopMost; cfg.Save(); Invalidate(); return; }
             if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
             if (closeRect.Contains(e.Location)) { Close(); return; }
@@ -659,7 +933,8 @@ namespace NvsHunting
             bot.Stop();
             Input.ReleaseAll();
             try { for (int i = 0; i < 5; i++) if (hotRegistered[i]) Native.UnregisterHotKey(Handle, i + 1); } catch { }
-            if (WindowState == FormWindowState.Normal) { cfg.WindowX = Left; cfg.WindowY = Top; }
+            if (compact) { cfg.WindowX = normalBounds.Left; cfg.WindowY = normalBounds.Top; }
+            else if (WindowState == FormWindowState.Normal) { cfg.WindowX = Left; cfg.WindowY = Top; }
             cfg.Save();
             base.OnFormClosing(e);
         }
@@ -667,7 +942,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.61";
+        public const string Version = "1.62";
         [STAThread]
         static void Main(string[] args)
         {
