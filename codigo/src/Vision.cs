@@ -112,6 +112,9 @@ namespace NvsHunting
         public const int BuffX0 = 1100, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
         public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
         public const int ChatX0 = 1445, ChatX1 = 1780, ChatY0 = 840, ChatY1 = 1058;
+        // Para rolagem/cor do saque só o começo das linhas: a dica do WoW (tooltip, ex. "Cardume de Sabichões" no print
+        // de 05/12) aparece em cima da ponta direita do chat (x ≥ ~1730) e embaralhava a comparação.
+        public const int ChatInkX1 = 1650;
 
         // World area searched for hostile nameplates (centre anchored).
         public const int NpX0 = 270, NpX1 = 1650, NpY0 = 60, NpY1 = 655;

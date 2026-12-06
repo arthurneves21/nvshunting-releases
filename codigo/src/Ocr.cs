@@ -195,6 +195,13 @@ namespace NvsHunting
             return res;
         }
 
+        // Só o começo das linhas do chat (rolagem e cor do saque), longe de onde aparece a dica do WoW.
+        public static Rectangle ChatInkRect(Frame f)
+        {
+            var r = ChatRect(f);
+            return Rectangle.FromLTRB(r.Left, r.Top, Math.Min(r.Right, f.X(Ref.ChatInkX1, Anchor.Right)), r.Bottom);
+        }
+
         public static Rectangle ChatRect(Frame f)
         {
             return Rectangle.FromLTRB(f.X(Ref.ChatX0, Anchor.Right), f.Y(Ref.ChatY0), f.X(Ref.ChatX1, Anchor.Right), Math.Min(f.H, f.Y(Ref.ChatY1)));
@@ -204,7 +211,7 @@ namespace NvsHunting
         public static bool[][] ChatInk(Frame f)
         {
             if (f == null) return null;
-            var r = ChatRect(f);
+            var r = ChatInkRect(f);
             var m = new bool[r.Height][];
             for (int y = 0; y < r.Height; y++)
             {
@@ -289,7 +296,7 @@ namespace NvsHunting
         // "Você recebe o saque:" (~50,155,50) — medidos no print de 29/11.
         public static int LootInk(Frame f, int fromRow)
         {
-            var r = ChatRect(f);
+            var r = ChatInkRect(f);
             int n = 0;
             for (int y = Math.Max(0, fromRow); y < r.Height; y++)
                 for (int x = 0; x < r.Width; x++)

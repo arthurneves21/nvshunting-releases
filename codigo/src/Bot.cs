@@ -351,6 +351,14 @@ namespace NvsHunting
         DateTime ownActionAt = DateTime.MinValue;
         bool RecentlyOurs { get { return (DateTime.Now - ownActionAt).TotalSeconds < 20; } }
 
+        // Tira o mouse de cima do jogo: em cima de árvore/peixe/mob o WoW mostra uma dica (tooltip) no canto de baixo
+        // à direita, EM CIMA do chat de saque (print de 05/12). Em cima da janela do Nvs Hunting não aparece nada.
+        void ParkMouse(Frame f)
+        {
+            if (Avoid.Width > 40 && Avoid.Height > 40) Input.MoveTo(Avoid.Left + Avoid.Width / 2, Avoid.Top + 14);
+            else Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.12));
+        }
+
         void Hold(string k, int ms) { Gate(); Input.Down(k); try { Wait(ms); } finally { Input.Up(k); } }
 
         void ClickAt(Point p, bool right, bool shift = false)
@@ -603,7 +611,7 @@ namespace NvsHunting
             WaitGcd();
             lastSpellAt = DateTime.Now;
             ClickAt(Scr(f, f.X(cfg.PetSlotX, Anchor.Center), f.Y(cfg.PetSlotY)), true);
-            Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.15));
+            ParkMouse(f);
             var end = DateTime.Now.AddMilliseconds(cfg.PetWaitMs);
             while (DateTime.Now < end)
             {
@@ -659,7 +667,7 @@ namespace NvsHunting
             WaitGcd();
             lastSpellAt = DateTime.Now;
             ClickAt(Scr(f, f.X(pos.X, Anchor.Center), f.Y(pos.Y)), true);
-            Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.15));
+            ParkMouse(f);
             if (WaitBuffOn()) return;
             Log("O buff não apareceu. Tento de novo em 15 s.", LogKind.Warn);
             buffRetryAfter = DateTime.Now.AddSeconds(15);
@@ -993,7 +1001,7 @@ namespace NvsHunting
             Step = "Selecionando mob";
             var p = Scr(f, np.FullCx, np.Cy);
             ClickAt(p, false);
-            Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.12));   // tira o mouse de cima dos mobs
+            ParkMouse(f);   // tira o mouse de cima dos mobs
             Wait(250);
             f = Cap();
             if (!HostileAlive(f))
@@ -1035,7 +1043,7 @@ namespace NvsHunting
             if (hurt != null)
             {
                 ClickAt(Scr(f0, hurt.FullCx, hurt.Cy), false);
-                Input.MoveTo(f0.OX + f0.W / 2, f0.OY + (int)(f0.H * 0.12));
+                ParkMouse(f0);
                 Wait(200);
                 if (HostileAlive(Cap())) { Log("Mob brigando com o pet — selecionado", LogKind.Action); AttackCurrent(); return; }
             }
@@ -1790,9 +1798,12 @@ namespace NvsHunting
             return true;
         }
 
+        bool killGaveXp = true;   // o último mob morto deu EXP? (sem EXP e sem barra andando = mob de outro jogador → sem loot)
+
         void ReadXp()
         {
-            if (!WinOcr.Available) { XpFromBar(); return; }
+            killGaveXp = false;
+            if (!WinOcr.Available) { killGaveXp = XpFromBar() || XpBarDelta() > 0.002; return; }
             var end = DateTime.Now.AddSeconds(3);
             bool changed = false;
             while (DateTime.Now < end)
@@ -1810,6 +1821,7 @@ namespace NvsHunting
                     int got = lines.Sum(l => GameText.ParseXp(l));
                     if (got > 0)
                     {
+                        killGaveXp = true;
                         Xp += got; chatBase = now; Log("+" + got + " EXP", LogKind.Good);
                         double d = XpBarDelta();
                         if (d >= 0.004) learn.AddXpPerLevel(got / d);   // aprende quanto EXP vale o nível inteiro
@@ -1819,7 +1831,8 @@ namespace NvsHunting
                 Wait(400);
             }
             chatBase = GameText.ChatInk(Cap());
-            if (XpFromBar()) return;
+            if (XpFromBar()) { killGaveXp = true; return; }
+            if (XpBarDelta() > 0.002) killGaveXp = true;
             if (changed) WarnOnce("xp", "Não li a mensagem de EXP no chat \"Saque / Negociar\" desta vez.", 60);
             else Log("Sem mensagem de EXP nesse mob (mob cinza?)", LogKind.Info);
         }
@@ -2080,10 +2093,15 @@ namespace NvsHunting
                         else { Key(cfg.InteractKey); LootAppeared(1500); }
                     }
                 }
-                if (!lootConfirmed)
+                if (!lootConfirmed && !LootSince(before))
                 {
-                    LootMissed++;
-                    Log("Conferência: esse corpo ficou sem loot (" + LootMissed + " na caçada) — pode ser mob sem loot", LogKind.Warn);
+                    if (!killGaveXp)
+                        Log("Esse mob não deu EXP nem loot — provavelmente outro jogador bateu nele primeiro (no chat não apareceu \"… morre, você ganha …\")", LogKind.Info);
+                    else
+                    {
+                        LootMissed++;
+                        Log("Conferência: esse corpo ficou sem loot (" + LootMissed + " na caçada) — pode ser mob sem loot", LogKind.Warn);
+                    }
                 }
             }
             Wait(500);
@@ -2109,6 +2127,15 @@ namespace NvsHunting
                 Copper += cu; Items += it;
                 Log("Saque: " + (cu > 0 ? History.Money(cu) : "") + (cu > 0 && it > 0 ? " · " : "") + (it > 0 ? it + " item(ns)" : ""), LogKind.Good);
             }
+        }
+
+        // Entrou linha com cor de saque no chat desde "before"? (última conferência antes de dizer que não pegou)
+        bool LootSince(bool[][] before)
+        {
+            var f = Cap(); var now = GameText.ChatInk(f);
+            double c0; int sc = GameText.ChatScroll(before, now, out c0);
+            if (sc > 0 && GameText.LootInk(f, now.Length - sc - 2) > 15) { lootConfirmed = true; Log("Loot pego (conferido no chat)", LogKind.Good); return true; }
+            return false;
         }
 
         void LootInner(Point? plate)
@@ -2168,7 +2195,7 @@ namespace NvsHunting
                     var p = Scr(f, plate.Value.X, plate.Value.Y + f.L(dy));
                     if (Avoid.Contains(p)) continue;
                     ClickAt(p, true);
-                    Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.12));
+                    ParkMouse(f);
                     if (LootAppeared(900)) { if (HostileAlive(Cap())) ClearTarget(); return; }
                     if (HostileAlive(Cap())) { ClearTarget(); break; }  // clicked a living mob by mistake
                 }
