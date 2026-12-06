@@ -123,28 +123,49 @@ namespace NvsHunting
             using (var pen = new Pen(Color.FromArgb(70, 120, 70)) { DashStyle = DashStyle.Dash })
                 g.DrawEllipse(pen, cx - lim * scale, cy - lim * scale, 2 * lim * scale, 2 * lim * scale);
             bool running = Bot != null && Bot.State == RunState.Running;
-            if (running)
+            int now = Environment.TickCount & int.MaxValue;
+            // varredura igual ao desenho B: gira uma volta a cada 3 s, borda clara na frente e rastro de 60° sumindo (sempre gira; parado fica mais fraca)
             {
-                float a = (Environment.TickCount % 3000) / 3000f * 360f;
-                for (int i = 0; i < 12; i++)
-                    using (var b = new SolidBrush(Color.FromArgb(70 - i * 6, Theme.Fel)))
-                        g.FillPie(b, circ.X, circ.Y, circ.Width, circ.Height, a - 90 - i * 4, 4);
+                float a = (now % 3000) / 3000f * 360f - 90f;
+                int top = running ? 82 : 34;
+                using (var clip = new GraphicsPath())
+                {
+                    clip.AddEllipse(circ); var old = g.Clip; g.SetClip(clip, CombineMode.Intersect);
+                    for (int i = 0; i < 30; i++)
+                        using (var b = new SolidBrush(Color.FromArgb((int)(top * (1 - i / 30f)), 122, 224, 108)))
+                            g.FillPie(b, circ.X, circ.Y, circ.Width, circ.Height, a - (i + 1) * 2f, 2.2f);
+                    using (var pen = new Pen(Color.FromArgb(running ? 150 : 60, 122, 224, 108), 1.2f))
+                        g.DrawLine(pen, cx, cy, cx + R * (float)Math.Cos(a * Math.PI / 180), cy + R * (float)Math.Sin(a * Math.PI / 180));
+                    g.Clip = old;
+                }
             }
-            int target = 0, yellow = 0;
             var dots = Bot == null ? new Bot.RadarDot[0] : Bot.Radar;
+            int k = 0;
             foreach (var dt in dots)
             {
+                k++;
                 float x = cx + (float)dt.X * scale, y = cy - (float)dt.Y * scale;
                 double rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
                 if (rr > R - 5) { x = cx + (float)((x - cx) * (R - 5) / rr); y = cy + (float)((y - cy) * (R - 5) / rr); }
-                Color c = dt.Target ? Theme.Red : dt.Diff == Vision.Difficulty.Green ? Theme.Fel : dt.Diff == Vision.Difficulty.Grey ? Theme.Muted
-                        : dt.Diff == Vision.Difficulty.Orange || dt.Diff == Vision.Difficulty.Red ? Color.FromArgb(255, 140, 60) : Theme.Amber;
-                if (dt.Target) target++; else yellow++;
-                float pulse = dt.Target ? 2 + (float)Math.Abs(Math.Sin(Environment.TickCount / 300.0)) * 4 : 0;
-                if (dt.Target) using (var pen = new Pen(Color.FromArgb(160, c), 1.5f)) g.DrawEllipse(pen, x - 5 - pulse, y - 5 - pulse, 10 + 2 * pulse, 10 + 2 * pulse);
-                if (dt.Target) using (var pen = new Pen(Theme.Amber, 1.5f) { DashStyle = DashStyle.Dash }) g.DrawLine(pen, cx, cy, x, y);
-                using (var b = new SolidBrush(c)) g.FillEllipse(b, x - 4, y - 4, 8, 8);
-                if (dt.Hurt && !dt.Target) using (var pen = new Pen(Theme.Red)) g.DrawEllipse(pen, x - 6, y - 6, 12, 12);
+                Color c = dt.Target ? Color.FromArgb(224, 82, 79) : dt.Diff == Vision.Difficulty.Green ? Color.FromArgb(122, 224, 108) : dt.Diff == Vision.Difficulty.Grey ? Color.FromArgb(141, 134, 166)
+                        : dt.Diff == Vision.Difficulty.Orange || dt.Diff == Vision.Difficulty.Red ? Color.FromArgb(255, 140, 60) : Color.FromArgb(255, 207, 106);
+                if (dt.Target)
+                {
+                    // linha tracejada andando até o alvo + anel que cresce e some (1,8 s)
+                    using (var pen = new Pen(Color.FromArgb(255, 207, 106), 2f) { DashPattern = new float[] { 2.5f, 2.5f }, DashOffset = -(now % 1000) / 1000f * 5f })
+                        g.DrawLine(pen, cx, cy, x, y);
+                    float ph = (now % 1800) / 1800f, rs = 8 * (0.3f + 1.3f * (1 - (1 - ph) * (1 - ph)));
+                    using (var pen = new Pen(Color.FromArgb((int)(205 * (1 - ph)), c), 2f)) g.DrawEllipse(pen, x - rs, y - rs, 2 * rs, 2 * rs);
+                    using (var b = new SolidBrush(c)) g.FillEllipse(b, x - 5, y - 5, 10, 10);
+                }
+                else
+                {
+                    // "blip": pulsa tamanho e brilho, cada mob num tempo diferente
+                    double ph = ((now + k * 600) % 1800) / 1800.0, ez = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
+                    float sz = (float)(9 * (0.8 + 0.45 * ez)); int al = (int)(255 * (0.35 + 0.65 * ez));
+                    using (var b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, x - sz / 2, y - sz / 2, sz, sz);
+                    if (dt.Hurt) using (var pen = new Pen(Color.FromArgb(224, 82, 79))) g.DrawEllipse(pen, x - 7, y - 7, 14, 14);
+                }
             }
             using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, cx - 6, cy - 6, 12, 12);
             using (var pen = new Pen(Theme.Text, 1.5f)) g.DrawEllipse(pen, cx - 6, cy - 6, 12, 12);
@@ -180,13 +201,14 @@ namespace NvsHunting
         readonly ListBox log = new ListBox();
         readonly Panel settings = new Panel();
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
-        readonly FlatButton tabLive = new FlatButton(), tabRadar = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
+        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
         readonly RadarView radar = new RadarView();
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 50 };   // animações (20 quadros/s)
         bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
         double avgXpH = -1; DateTime lastLogAdded = DateTime.MinValue;
         readonly ListBox hist = new ListBox();
-        int tab;   // 0 ao vivo, 2 radar, 1 ajustes, 3 histórico
+        int tab;   // 0 ao vivo (com o radar embaixo), 1 ajustes, 3 histórico
+        Rectangle radarHdr;   // faixa "Radar" embaixo do Ao vivo: clique abre/minimiza
         readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
         Label lblBuffMark, lblPetMark, lblLearn;
         Rectangle pinRect, minRect, closeRect;
@@ -225,11 +247,10 @@ namespace NvsHunting
             Btn(btnStop, "Parar", "", Theme.Red, new Rectangle(200, y, 88, 32), (s, e) => bot.Stop());
 
             y = 346;
-            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 65, 26), (s, e) => { tab = 0; UpdateTabs(); });
-            Btn(tabRadar, "Radar", "", Theme.Purple, new Rectangle(81, y, 65, 26), (s, e) => { tab = 2; UpdateTabs(); });
-            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(150, y, 65, 26), (s, e) => { tab = 1; UpdateTabs(); });
-            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(219, y, 69, 26), (s, e) => { tab = 3; UpdateTabs(); });
-            foreach (var tb in new[] { tabLive, tabRadar, tabSet, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
+            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 88, 26), (s, e) => { tab = 0; UpdateTabs(); });
+            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(106, y, 88, 26), (s, e) => { tab = 1; UpdateTabs(); });
+            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(200, y, 88, 26), (s, e) => { tab = 3; UpdateTabs(); });
+            foreach (var tb in new[] { tabLive, tabSet, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
             log.BorderStyle = BorderStyle.None;
@@ -254,7 +275,7 @@ namespace NvsHunting
             hist.DrawMode = DrawMode.OwnerDrawFixed; hist.ItemHeight = 34; hist.Font = Theme.F(8.25f); hist.IntegralHeight = false; hist.Visible = false;
             hist.DrawItem += DrawHist;
             Controls.Add(hist);
-            radar.Bot = bot; radar.Bounds = log.Bounds; radar.Visible = false;
+            radar.Bot = bot; radar.Bounds = new Rectangle(12, PanelTop + PanelH + RadarHdrH, W - 24, RadarH); radar.Visible = false;
             Controls.Add(radar);
             UpdateTabs();
 
@@ -274,7 +295,7 @@ namespace NvsHunting
             b.Text = text; b.Glyph = glyph; b.Accent = accent; b.Bounds = r; b.Click += click; Controls.Add(b);
         }
 
-        const int BaseH = 604, PanelTop = 378, PanelH = 202;
+        const int BaseH = 604, PanelTop = 378, PanelH = 202, RadarHdrH = 30, RadarH = 176;
 
         // Ajustes e Avisos sem barra de rolagem: a janela cresce até caber tudo (e volta ao tamanho normal no Ao vivo).
         static int ContentBottom(Control p)
@@ -286,7 +307,7 @@ namespace NvsHunting
 
         void UpdateTabs()
         {
-            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; hist.Visible = tab == 3 && !compact; radar.Visible = tab == 2 && !compact;
+            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; hist.Visible = tab == 3 && !compact; radar.Visible = tab == 0 && cfg.RadarOpen && !compact;
             if (tab == 3) FillHist();
             var panel = tab == 1 ? settings : null;
             int h = panel == null ? PanelH : Math.Max(PanelH, ContentBottom(panel));
@@ -296,7 +317,7 @@ namespace NvsHunting
                 pnl.Bounds = new Rectangle(12, PanelTop, W - 24, pnl == panel ? h : PanelH);
             }
             if (compact) return;
-            int newH = BaseH + (h - PanelH);
+            int newH = BaseH + (h - PanelH) + (tab == 0 ? RadarHdrH + (cfg.RadarOpen ? RadarH : 0) : 0);
             if (ClientSize.Height != newH)
             {
                 ClientSize = new Size(W, newH);
@@ -305,7 +326,6 @@ namespace NvsHunting
                 Invalidate();
             }
             tabLive.Accent = tab == 0 ? Theme.Purple : Theme.Muted;
-            tabRadar.Accent = tab == 2 ? Theme.Purple : Theme.Muted; tabRadar.Invalidate();
             tabSet.Accent = tab == 1 ? Theme.Purple : Theme.Muted;
             tabHist.Accent = tab == 3 ? Theme.Purple : Theme.Muted;
             tabLive.Invalidate(); tabSet.Invalidate(); tabHist.Invalidate();
@@ -531,7 +551,7 @@ namespace NvsHunting
             btnStart.Invalidate(); btnPause.Invalidate();
             if (lblPetMark != null) UpdateMarks();
             if (compact) Invalidate();
-            else Invalidate(new Rectangle(0, 0, W, 272));
+            else { Invalidate(new Rectangle(0, 0, W, 272)); if (!radarHdr.IsEmpty) Invalidate(radarHdr); }
         }
 
         void DrawLog(object sender, DrawItemEventArgs e)
@@ -689,6 +709,22 @@ namespace NvsHunting
             x = Chip(g, x, y, s.Mana >= 0 ? "Mana " + (int)(s.Mana * 100) + "%" : "Mana", s.Mana >= 0.4 ? Theme.Blue : s.Mana >= 0 ? Theme.Amber : Theme.Muted);
             x = Chip(g, x, y, s.TargetHp > 0 ? "Alvo " + (int)(s.TargetHp * 100) + "%" : (s.Combat ? "Combate" : "Alvo"), s.Combat ? Theme.Red : s.TargetHp > 0 ? Theme.Amber : Theme.Muted);
 
+            // faixa do radar embaixo do Ao vivo (1.63): clique abre/minimiza
+            if (tab == 0)
+            {
+                radarHdr = new Rectangle(12, PanelTop + PanelH + 6, W - 24, RadarHdrH - 8);
+                using (var p = Theme.Round(radarHdr, 6)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+                var rd = bot.Radar; int n = rd == null ? 0 : rd.Length;
+                using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text))
+                    g.DrawString((cfg.RadarOpen ? "▾  " : "▸  ") + "Radar", f, b, radarHdr.X + 8, radarHdr.Y + 4);
+                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Muted))
+                {
+                    string right = (n > 0 ? n + " mob(s) à vista · " : "") + (cfg.RadarOpen ? "minimizar" : "mostrar");
+                    var sz = g.MeasureString(right, f);
+                    g.DrawString(right, f, b, radarHdr.Right - 8 - sz.Width, radarHdr.Y + 5);
+                }
+            }
+            else radarHdr = Rectangle.Empty;
             using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(Theme.Muted))
                 g.DrawString("F6 print · F7 buff · F8 pet · F9 iniciar/pausar · F10 parar", f, b, new RectangleF(0, Height - 20, W, 16), new StringFormat { Alignment = StringAlignment.Center });
         }
@@ -804,7 +840,7 @@ namespace NvsHunting
             else
             {
                 Bounds = normalBounds;
-                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabRadar, tabSet, tabHist }) c.Visible = true;
+                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet, tabHist }) c.Visible = true;
                 UpdateTabs();
             }
             bot.Avoid = Bounds;
@@ -853,6 +889,7 @@ namespace NvsHunting
                 Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); bot.Avoid = Bounds; return;
             }
             if (compactRect.Contains(e.Location)) { SetCompact(true); return; }
+            if (radarHdr.Contains(e.Location)) { cfg.RadarOpen = !cfg.RadarOpen; cfg.Save(); UpdateTabs(); Invalidate(); return; }
             if (pinRect.Contains(e.Location)) { TopMost = !TopMost; cfg.TopMost = TopMost; cfg.Save(); Invalidate(); return; }
             if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
             if (closeRect.Contains(e.Location)) { Close(); return; }
@@ -942,7 +979,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.62";
+        public const string Version = "1.63";
         [STAThread]
         static void Main(string[] args)
         {

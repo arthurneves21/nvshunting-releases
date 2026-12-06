@@ -27,6 +27,7 @@ namespace NvsHunting
         public double MaxWalkSec = 2;        // how long it may walk toward a mob (0 = never walks)
         public bool AutoBuff = true, AutoPet = true, AutoLoot = true, ReturnHome = true;
         public bool TopMost = true;
+        public bool RadarOpen = true;        // radar aberto embaixo do Ao vivo (1.63)
         public bool OnlyDefend = true;
         public bool RestBeforePull = true;   // caçando sozinho: só puxa se vida/mana/pet aguentam mais um mob
         public string RestKey = "";          // tecla opcional para recuperar mana no descanso (beber etc.)
@@ -77,6 +78,7 @@ namespace NvsHunting
                 sb.AppendLine("AutoLoot=" + AutoLoot);
                 sb.AppendLine("ReturnHome=" + ReturnHome);
                 sb.AppendLine("TopMost=" + TopMost);
+                sb.AppendLine("RadarOpen=" + RadarOpen);
                 sb.AppendLine("OnlyDefend=" + OnlyDefend);
                 sb.AppendLine("RestBeforePull=" + RestBeforePull);
                 sb.AppendLine("RestKey=" + RestKey);
@@ -134,6 +136,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("AutoLoot", out v) && bool.TryParse(v, out b)) c.AutoLoot = b;
                 if (kv.TryGetValue("ReturnHome", out v) && bool.TryParse(v, out b)) c.ReturnHome = b;
                 if (kv.TryGetValue("TopMost", out v) && bool.TryParse(v, out b)) c.TopMost = b;
+                if (kv.TryGetValue("RadarOpen", out v) && bool.TryParse(v, out b)) c.RadarOpen = b;
                 if (kv.TryGetValue("OnlyDefend", out v) && bool.TryParse(v, out b)) c.OnlyDefend = b;
                 if (kv.TryGetValue("RestBeforePull", out v) && bool.TryParse(v, out b)) c.RestBeforePull = b;
                 if (kv.TryGetValue("RestKey", out v)) c.RestKey = v.Trim();
