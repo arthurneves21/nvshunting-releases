@@ -105,14 +105,11 @@ namespace NvsHunting
         readonly ListBox log = new ListBox();
         readonly Panel settings = new Panel();
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
-        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabAlert = new FlatButton(), tabHist = new FlatButton();
+        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
         readonly ListBox hist = new ListBox();
-        readonly Panel alerts = new Panel();
-        Notifier notifier;
-        int tab;   // 0 ao vivo, 1 ajustes, 2 avisos
+        int tab;   // 0 ao vivo, 1 ajustes, 3 histórico (a aba Avisos saiu na 1.53)
         readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
-        Label lblBuffMark, lblPetMark, lblRemote, lblLearn, lblNtfy;
-        RemoteServer remote;
+        Label lblBuffMark, lblPetMark, lblLearn;
         Rectangle pinRect, minRect, closeRect;
 
         const int W = 300, HeaderH = 38;
@@ -149,11 +146,10 @@ namespace NvsHunting
             Btn(btnStop, "Parar", "", Theme.Red, new Rectangle(200, y, 88, 32), (s, e) => bot.Stop());
 
             y = 326;
-            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 65, 26), (s, e) => { tab = 0; UpdateTabs(); });
-            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(81, y, 65, 26), (s, e) => { tab = 1; UpdateTabs(); });
-            Btn(tabAlert, "Avisos", "", Theme.Purple, new Rectangle(150, y, 65, 26), (s, e) => { tab = 2; UpdateTabs(); });
-            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(219, y, 69, 26), (s, e) => { tab = 3; UpdateTabs(); });
-            foreach (var tb in new[] { tabLive, tabSet, tabAlert, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
+            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 88, 26), (s, e) => { tab = 0; UpdateTabs(); });
+            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(106, y, 88, 26), (s, e) => { tab = 1; UpdateTabs(); });
+            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(200, y, 88, 26), (s, e) => { tab = 3; UpdateTabs(); });
+            foreach (var tb in new[] { tabLive, tabSet, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
             log.BorderStyle = BorderStyle.None;
@@ -174,17 +170,12 @@ namespace NvsHunting
             settings.Bounds = log.Bounds; settings.BackColor = Theme.Panel; settings.AutoScroll = false; settings.Visible = false;
             BuildSettings();
             Controls.Add(settings);
-            alerts.Bounds = log.Bounds; alerts.BackColor = Theme.Panel; alerts.AutoScroll = false; alerts.Visible = false;
-            BuildAlerts();
-            Controls.Add(alerts);
             hist.Bounds = log.Bounds; hist.BorderStyle = BorderStyle.None; hist.BackColor = Theme.Panel; hist.ForeColor = Theme.Text;
             hist.DrawMode = DrawMode.OwnerDrawFixed; hist.ItemHeight = 34; hist.Font = Theme.F(8.25f); hist.IntegralHeight = false; hist.Visible = false;
             hist.DrawItem += DrawHist;
             Controls.Add(hist);
             UpdateTabs();
 
-            if (cfg.RemoteEnabled) ApplyRemote();
-            notifier = new Notifier(bot, cfg, AddLog);
             bot.OnAlarm += Alarm;
             Background("Atualização", CheckUpdate);
             tick.Tick += (s, e) => Refresh2();
@@ -210,11 +201,11 @@ namespace NvsHunting
 
         void UpdateTabs()
         {
-            log.Visible = tab == 0; settings.Visible = tab == 1; alerts.Visible = tab == 2; hist.Visible = tab == 3;
+            log.Visible = tab == 0; settings.Visible = tab == 1; hist.Visible = tab == 3;
             if (tab == 3) FillHist();
-            var panel = tab == 1 ? settings : tab == 2 ? alerts : null;
+            var panel = tab == 1 ? settings : null;
             int h = panel == null ? PanelH : Math.Max(PanelH, ContentBottom(panel));
-            foreach (var pnl in new Control[] { settings, alerts })
+            foreach (var pnl in new Control[] { settings })
             {
                 ((Panel)pnl).AutoScroll = false;
                 pnl.Bounds = new Rectangle(12, PanelTop, W - 24, pnl == panel ? h : PanelH);
@@ -229,9 +220,8 @@ namespace NvsHunting
             }
             tabLive.Accent = tab == 0 ? Theme.Purple : Theme.Muted;
             tabSet.Accent = tab == 1 ? Theme.Purple : Theme.Muted;
-            tabAlert.Accent = tab == 2 ? Theme.Purple : Theme.Muted;
             tabHist.Accent = tab == 3 ? Theme.Purple : Theme.Muted;
-            tabLive.Invalidate(); tabSet.Invalidate(); tabAlert.Invalidate(); tabHist.Invalidate();
+            tabLive.Invalidate(); tabSet.Invalidate(); tabHist.Invalidate();
         }
 
         // ---------------- histórico ----------------
@@ -352,13 +342,9 @@ namespace NvsHunting
             Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
             lblPetMark = Lbl("", 176, y + 4, 88, Theme.Muted);
             y += 24;
-            var rc = new DarkCheck { Text = "Ver pelo celular (mesmo Wi-Fi)", Checked = cfg.RemoteEnabled, Left = 6, Top = y, Width = 250 };
-            rc.CheckedChanged += (s2, e2) => { cfg.RemoteEnabled = rc.Checked; cfg.Save(); ApplyRemote(); };
-            settings.Controls.Add(rc);
-            y += 22;
-            lblRemote = Lbl("", 8, y, 248, Theme.Blue);
-            lblRemote.Cursor = Cursors.Hand;
-            lblRemote.Click += (s2, e2) => { if (remote != null && remote.Running) { try { Clipboard.SetText(remote.Url); AddLog("Endereço copiado: " + remote.Url, LogKind.Good); } catch { } } };
+            var al = new DarkCheck { Text = "Alarme no PC se morrer ou desconectar", Checked = cfg.AlarmSound, Left = 6, Top = y, Width = 250 };
+            al.CheckedChanged += (s2, e2) => { cfg.AlarmSound = al.Checked; cfg.Save(); };
+            settings.Controls.Add(al);
             y += 24;
             Lbl("O que ele já aprendeu jogando", 6, y + 3, 180, Theme.Text);
             var zr = new FlatButton { Text = "Zerar", Accent = Theme.Red, Bounds = new Rectangle(200, y, 56, 22), Font = Theme.F(8f, FontStyle.Bold) };
@@ -371,31 +357,12 @@ namespace NvsHunting
                 if (bot.State != RunState.Stopped) { AddLog("Pare o bot antes de zerar o aprendizado", LogKind.Warn); return; }
                 bot.ResetLearning(); lblLearn.Text = bot.LearnSummary; AddLog("Aprendizado zerado — ele recomeça a aprender na próxima caçada", LogKind.Good);
             };
+            y += 34;
+            var up = new FlatButton { Text = "Procurar atualização", Accent = Theme.Fel, Bounds = new Rectangle(6, y, 136, 22), Font = Theme.F(8f, FontStyle.Bold) };
+            up.Click += (s2, e2) => Background("Atualização", CheckUpdate);
+            settings.Controls.Add(up);
+            Lbl("v" + Program.Version + " instalada", 148, y + 3, 110, Theme.Muted);
             UpdateMarks();
-        }
-
-        Label ALbl(string t, int x, int y, int w, Color c, float size = 8.25f)
-        {
-            var l = new Label { Text = t, Left = x, Top = y, Width = w, Height = 18, ForeColor = c, BackColor = Color.Transparent, Font = Theme.F(size) };
-            alerts.Controls.Add(l); return l;
-        }
-
-        TextBox ABox(string val, int x, int y, int w, Action<string> set, bool secret = false)
-        {
-            var t = new TextBox
-            {
-                Text = val, Left = x, Top = y, Width = w, BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(8.5f), UseSystemPasswordChar = secret
-            };
-            t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
-            alerts.Controls.Add(t); return t;
-        }
-
-        FlatButton ABtn(string text, int x, int y, int w, Color c, Action click)
-        {
-            var b = new FlatButton { Text = text, Accent = c, Bounds = new Rectangle(x, y, w, 22), Font = Theme.F(8f, FontStyle.Bold) };
-            b.Click += (s, e) => click();
-            alerts.Controls.Add(b); return b;
         }
 
         void Background(string what, Action work)
@@ -405,55 +372,6 @@ namespace NvsHunting
                 try { work(); }
                 catch (Exception ex) { AddLog(what + " falhou: " + ex.Message, LogKind.Error); }
             });
-        }
-
-        void BuildAlerts()
-        {
-            int y = 4;
-            ALbl("WhatsApp — seu nº com DDD", 6, y + 3, 190, Theme.Text);
-            ABtn("Testar", 200, y, 56, Theme.Blue, () => Background("WhatsApp", () => { notifier.TestWhatsApp(); AddLog("WhatsApp: teste enviado — confira o celular", LogKind.Good); }));
-            y += 24;
-            ABox(cfg.WhatsPhone, 6, y, 250, v => cfg.WhatsPhone = v);
-            y += 26;
-            ALbl("Opção 1 · CallMeBot apikey", 6, y + 3, 150, Theme.Muted);
-            ABox(cfg.WhatsKey, 160, y, 96, v => cfg.WhatsKey = v, true);
-            y += 24;
-            ALbl("Opção 2 · Green-API  id", 6, y + 3, 128, Theme.Muted);
-            ABox(cfg.GreenId, 136, y, 120, v => cfg.GreenId = v);
-            y += 24;
-            ALbl("token", 6, y + 3, 40, Theme.Muted);
-            ABox(cfg.GreenToken, 46, y, 210, v => cfg.GreenToken = v, true);
-            y += 24;
-            ALbl("apiUrl", 6, y + 3, 40, Theme.Muted);
-            ABox(cfg.GreenApiUrl, 46, y, 210, v => cfg.GreenApiUrl = v);
-            y += 26;
-            ALbl("Avisar se ficar", 6, y + 3, 84, Theme.Muted);
-            ABox(cfg.IdleAlertMin.ToString(), 92, y, 30, v => { int n; if (int.TryParse(v, out n)) cfg.IdleAlertMin = Math.Max(0, Math.Min(600, n)); });
-            ALbl("min sem novidade", 126, y + 3, 130, Theme.Muted);
-            y += 26;
-            var al = new DarkCheck { Text = "Alarme no PC se morrer ou desconectar", Checked = cfg.AlarmSound, Left = 6, Top = y, Width = 250 };
-            al.CheckedChanged += (s2, e2) => { cfg.AlarmSound = al.Checked; cfg.Save(); };
-            alerts.Controls.Add(al);
-            y += 24;
-            var nt = new DarkCheck { Text = "Celular de qualquer lugar (ntfy)", Checked = cfg.NtfyOn, Left = 6, Top = y, Width = 196 };
-            nt.CheckedChanged += (s2, e2) => { cfg.NtfyOn = nt.Checked; cfg.Save(); ShowNtfy(); if (nt.Checked) AddLog("No celular abra " + NtfyLink + " (navegador ou app ntfy) — resumo a cada 10 min e avisos", LogKind.Good); };
-            alerts.Controls.Add(nt);
-            ABtn("Testar", 200, y, 56, Theme.Blue, () => Background("Celular (ntfy)", () => { notifier.TestNtfy(); AddLog("Teste enviado — abra " + NtfyLink + " no celular", LogKind.Good); }));
-            y += 24;
-            lblNtfy = ALbl("", 8, y, 248, Theme.Blue, 7.5f);
-            lblNtfy.Cursor = Cursors.Hand;
-            lblNtfy.Click += (s2, e2) => { try { Clipboard.SetText(NtfyLink); AddLog("Endereço copiado: " + NtfyLink, LogKind.Good); } catch { } };
-            ShowNtfy();
-            y += 22;
-            ABtn("Procurar atualização", 6, y, 136, Theme.Fel, () => Background("Atualização", CheckUpdate));
-            ALbl("v" + Program.Version + " instalada", 148, y + 3, 110, Theme.Muted);
-        }
-
-        string NtfyLink { get { return "https://ntfy.sh/" + cfg.NtfyTopic; } }
-
-        void ShowNtfy()
-        {
-            if (lblNtfy != null) lblNtfy.Text = cfg.NtfyOn ? NtfyLink.Replace("https://", "") + "  (copiar)" : "";
         }
 
         void Alarm(string msg)
@@ -476,16 +394,6 @@ namespace NvsHunting
                 BeginInvoke(new Action(Close));
         }
 
-        void ApplyRemote()
-        {
-            if (cfg.RemoteEnabled)
-            {
-                if (remote == null) remote = new RemoteServer(bot, cfg.RemoteCode);
-                if (remote.Start()) AddLog("No celular (mesmo Wi-Fi), abra: " + remote.Url, LogKind.Good);
-                else AddLog("Não consegui abrir a página do celular: " + remote.Error, LogKind.Error);
-            }
-            else if (remote != null) { remote.Stop(); AddLog("Página do celular desligada", LogKind.Info); }
-        }
 
         void UpdateMarks()
         {
@@ -494,8 +402,6 @@ namespace NvsHunting
             lblBuffMark.ForeColor = byKey || cfg.HasBuffSlot ? Theme.Fel : Theme.Muted;
             lblPetMark.Text = cfg.HasPetSlot ? "✔ marcado" : "✖ falta";
             lblPetMark.ForeColor = cfg.HasPetSlot ? Theme.Fel : Theme.Amber;
-            if (lblRemote != null)
-                lblRemote.Text = remote != null && remote.Running ? remote.Url.Replace("http://", "") + "  (copiar)" : "";
             if (lblLearn != null) { string ls = bot.LearnSummary; if (lblLearn.Text != ls) lblLearn.Text = ls; }
         }
 
@@ -752,8 +658,6 @@ namespace NvsHunting
         {
             bot.Stop();
             Input.ReleaseAll();
-            if (remote != null) remote.Stop();
-            if (notifier != null) notifier.Dispose();
             try { for (int i = 0; i < 5; i++) if (hotRegistered[i]) Native.UnregisterHotKey(Handle, i + 1); } catch { }
             if (WindowState == FormWindowState.Normal) { cfg.WindowX = Left; cfg.WindowY = Top; }
             cfg.Save();
@@ -763,11 +667,11 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.52";
+        public const string Version = "1.53";
         [STAThread]
         static void Main(string[] args)
         {
-            try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }   // TLS 1.2 (GitHub, Discord)
+            try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }   // TLS 1.2 (GitHub)
             bool created;
             using (var mutex = new Mutex(true, "NvsHunting_single_instance", out created))
             {

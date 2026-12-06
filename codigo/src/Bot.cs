@@ -31,7 +31,7 @@ namespace NvsHunting
         volatile RunState state = RunState.Stopped;
         public RunState State { get { return state; } }
         public event Action<string, LogKind> OnLog;
-        public event Action<string> OnAlert;          // morte / parou por erro → WhatsApp e Discord
+        public event Action<string> OnAlert;          // morte / parou por erro (só no Ao vivo desde a 1.53)
         public DateTime LastProgress = DateTime.Now;  // última vez que matou, ganhou EXP ou pegou loot
         void RaiseAlert(string m) { var h = OnAlert; if (h != null) h(m); }
         public event Action<string> OnAlarm;          // morreu / desconectou: alarme no PC + aviso urgente no celular

@@ -1,4 +1,4 @@
-# HANDOFF — Nvs Hunting (v1.52, 2026-12-05)
+# HANDOFF — Nvs Hunting (v1.53, 2026-12-05)
 
 ## Pedido do usuário (Arthur), resumido fiel
 App de um único `.exe` (abre como administrador) que **lê a tela** do **WoW Forever** (o usuário confirmou em 28/11; cliente pt-BR,
@@ -108,6 +108,7 @@ Build: `build.cmd` (Windows, csc do .NET Framework — sem instalar nada) ou `bu
 1.50 (05/12) Usuário: "esse negócio dele continuar andando procurando loot não está dando certo". Com "Mover por clique" ligado o loot agora é só: G (corpo) + F; se parou no caminho, pula e F de novo (máx. 2 tentativas) e volta desfazendo. Removidos nesse modo: andar de lado (A/D), andar para frente apertando F (WalkToCorpse), girar procurando (ScanLoot), a 2ª caminhada da conferência e o ScanLoot do LootSweep. Se o F não andar: aviso para ligar "Mover por clique" e segue. Sem o modo (desligado em Ajustes) o comportamento antigo continua.
 1.51 (05/12) Loot como o usuário pediu: G → confere que o corpo está selecionado (quadro do alvo aberto e sem vida; senão G de novo — SelectCorpse) → F → acompanha a caminhada e espera o loot no chat. Não identificou → confere/G e F de novo. Máximo 2 F (ClickWalk agora aperta F uma vez só; antes apertava até 3). Sem pulo. Volta desfazendo o total andado.
 1.52 (05/12) Revisão de bugs: (1) EXP pela barra — o aprendizado do "EXP de um nível" era apagado quando uma leitura vinha 30% diferente, e lutas curtas andam só 2–7 px na barra (1 px = 15–40% de erro): agora só aprende com a barra andando ≥ 1%, sem apagar, mediana das últimas 10. (2) Aviso do ntfy em segundo plano (o OnAlert já era em ThreadPool; Alert chamado direto pelo aviso de "parado sem progresso" também).
+1.53 (05/12) Pedido do usuário: "retire todas essas coisas de notificações por celular, deixar mais clean". Removidos: Notify.cs (WhatsApp CallMeBot/Green-API, Discord ao vivo, ntfy, aviso de "parado sem novidade") e Remote.cs (página no Wi-Fi), a aba Avisos e as opções no Config. Ficou: alarme no PC ao morrer/desconectar (checkbox em Ajustes) e "Procurar atualização" no fim de Ajustes. Abas agora: Ao vivo · Ajustes · Histórico (tab 0/1/3). NÃO recolocar notificação de celular sem ele pedir.
   - Sem EXP (chat e barra) no kill: a conferência diz "provavelmente outro jogador bateu primeiro" e não conta como loot perdido.
   - LootSince(before): última conferência pela rolagem do chat desde antes do loot, antes de declarar que não pegou.
   - Dica do WoW (tooltip "Cardume de Sabichões") aparece em cima da ponta direita do chat: ChatInk/LootInk agora só em x 1445..1650 (Ref.ChatInkX1). ParkMouse: o mouse descansa na barra de título do Nvs Hunting (não mostra dica) em vez do meio da tela. Teste no print: rolagem de 12 px detectada, 126 pixels de saque na linha nova.

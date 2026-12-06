@@ -34,14 +34,6 @@ namespace NvsHunting
         public bool ClickMoveLoot = true;    // "Mover por clique" ligado no WoW: o F anda sozinho até o corpo (testado pelo usuário em 05/12)
         public int MobLevels = 1;            // caçando: 1 = só verde e amarelo, 2 = até laranja, 3 = todos (cor do nível na plaquinha)
         public bool AlarmSound = true;       // alarme no PC quando morre ou o WoW desconecta
-        public bool NtfyOn = false;          // ao vivo e avisos no celular de qualquer lugar (ntfy.sh, grátis)
-        public string NtfyTopic = "";        // nome do canal no ntfy (gerado na primeira vez, difícil de adivinhar)
-        public bool RemoteEnabled = false;   // página para ver pelo celular (mesmo Wi-Fi)
-        public string RemoteCode = "";       // código no endereço, gerado na primeira vez
-        public string DiscordWebhook = "", DiscordMessageId = "";   // ao vivo de qualquer lugar (canal seu)
-        public string WhatsPhone = "", WhatsKey = "";               // seu número; apikey do CallMeBot (opção 1)
-        public string GreenId = "", GreenToken = "", GreenApiUrl = "";   // Green-API (opção 2: 2º número manda para o seu)
-        public int IdleAlertMin = 30;        // avisa se ficar esse tempo rodando sem novidade (0 = nunca)
         public string UpdateRepo = "arthurneves21/nvshunting-releases";      // só ataca quem bate em você ou no pet
 
         // Action-bar positions in 1920x1080 reference pixels; NaN = not set.
@@ -92,18 +84,6 @@ namespace NvsHunting
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
                 sb.AppendLine("MobLevels=" + MobLevels);
                 sb.AppendLine("AlarmSound=" + AlarmSound);
-                sb.AppendLine("NtfyOn=" + NtfyOn);
-                sb.AppendLine("NtfyTopic=" + NtfyTopic);
-                sb.AppendLine("RemoteEnabled=" + RemoteEnabled);
-                sb.AppendLine("RemoteCode=" + RemoteCode);
-                sb.AppendLine("DiscordWebhook=" + DiscordWebhook);
-                sb.AppendLine("DiscordMessageId=" + DiscordMessageId);
-                sb.AppendLine("WhatsPhone=" + WhatsPhone);
-                sb.AppendLine("WhatsKey=" + WhatsKey);
-                sb.AppendLine("GreenId=" + GreenId);
-                sb.AppendLine("GreenToken=" + GreenToken);
-                sb.AppendLine("GreenApiUrl=" + GreenApiUrl);
-                sb.AppendLine("IdleAlertMin=" + IdleAlertMin);
                 sb.AppendLine("UpdateRepo=" + UpdateRepo);
                 sb.AppendLine("BuffSlotX=" + D(BuffSlotX));
                 sb.AppendLine("BuffSlotY=" + D(BuffSlotY));
@@ -161,18 +141,6 @@ namespace NvsHunting
                 int hr; if (kv.TryGetValue("HuntRange", out v) && int.TryParse(v, out hr) && hr >= 1 && hr <= 3) c.HuntRange = hr;
                 int ml; if (kv.TryGetValue("MobLevels", out v) && int.TryParse(v, out ml) && ml >= 1 && ml <= 3) c.MobLevels = ml;
                 if (kv.TryGetValue("AlarmSound", out v) && bool.TryParse(v, out b)) c.AlarmSound = b;
-                if (kv.TryGetValue("NtfyOn", out v) && bool.TryParse(v, out b)) c.NtfyOn = b;
-                if (kv.TryGetValue("NtfyTopic", out v)) c.NtfyTopic = v.Trim();
-                if (kv.TryGetValue("RemoteEnabled", out v) && bool.TryParse(v, out b)) c.RemoteEnabled = b;
-                if (kv.TryGetValue("RemoteCode", out v)) c.RemoteCode = v;
-                if (kv.TryGetValue("DiscordWebhook", out v)) c.DiscordWebhook = v;
-                if (kv.TryGetValue("DiscordMessageId", out v)) c.DiscordMessageId = v;
-                if (kv.TryGetValue("WhatsPhone", out v)) c.WhatsPhone = v;
-                if (kv.TryGetValue("WhatsKey", out v)) c.WhatsKey = v;
-                if (kv.TryGetValue("GreenId", out v)) c.GreenId = v;
-                if (kv.TryGetValue("GreenToken", out v)) c.GreenToken = v;
-                if (kv.TryGetValue("GreenApiUrl", out v)) c.GreenApiUrl = v;
-                if (kv.TryGetValue("IdleAlertMin", out v) && int.TryParse(v, out n)) c.IdleAlertMin = Math.Max(0, Math.Min(600, n));
                 if (kv.TryGetValue("UpdateRepo", out v) && v.Length > 0) c.UpdateRepo = v;
                 if (kv.TryGetValue("BuffSlotX", out v)) c.BuffSlotX = PD(v);
                 if (kv.TryGetValue("BuffSlotY", out v)) c.BuffSlotY = PD(v);
@@ -188,8 +156,6 @@ namespace NvsHunting
                 if (kv.TryGetValue("TurnCalibrated", out v)) c.TurnCalibrated = v;
             }
             catch { }
-            if (string.IsNullOrEmpty(c.RemoteCode)) { c.RemoteCode = new Random().Next(1000, 9999).ToString(); c.Save(); }
-            if (string.IsNullOrEmpty(c.NtfyTopic)) { c.NtfyTopic = "nvs-" + Guid.NewGuid().ToString("N").Substring(0, 16); c.Save(); }
             return c;
         }
     }
