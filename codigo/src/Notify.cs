@@ -115,8 +115,13 @@ namespace NvsHunting
             if (cfg.NtfyOn && cfg.NtfyTopic.Length > 0)
             {
                 bool urgent = text.Contains("morreu") || text.Contains("WoW") || text.Contains("desconect");
-                try { Ntfy(urgent ? "Nvs Hunting: URGENTE" : "Nvs Hunting: aviso", text + "\n\n" + StatusText(), urgent ? 5 : 3, urgent ? "rotating_light" : "warning"); log("Aviso enviado no celular (ntfy)", LogKind.Info); }
-                catch (Exception e) { log("Celular (ntfy) não enviou o aviso: " + e.Message, LogKind.Warn); }
+                string body = text + "\n\n" + StatusText();
+                // em segundo plano: a internet lenta não pode travar o bot no meio da caçada (até 15 s de espera)
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try { Ntfy(urgent ? "Nvs Hunting: URGENTE" : "Nvs Hunting: aviso", body, urgent ? 5 : 3, urgent ? "rotating_light" : "warning"); log("Aviso enviado no celular (ntfy)", LogKind.Info); }
+                    catch (Exception e) { log("Celular (ntfy) não enviou o aviso: " + e.Message, LogKind.Warn); }
+                });
             }
             if (WhatsConfigured)
             {

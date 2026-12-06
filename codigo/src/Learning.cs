@@ -23,11 +23,14 @@ namespace NvsHunting
         public readonly List<double> XpLevel = new List<double>();    // EXP de um nível inteiro (EXP lida no chat ÷ quanto a barra andou)
         public readonly Dictionary<string, double[]> DebuffSig = new Dictionary<string, double[]>();
 
-        void Push2(double v) { if (v > 50) Push(XpLevel, v); }
+        void Push2(double v) { AddXpPerLevel(v); }
         static void Push(List<double> l, double v) { l.Add(v); while (l.Count > Keep) l.RemoveAt(0); }
         public void AddIn(double d) { if (d > 0 && d < 2) Push(InRange, d); }
         public void AddOut(double d) { if (d > 0 && d < 2) Push(OutRange, d); }
-        public void AddXpPerLevel(double v) { if (v > 50 && v < 10000000) { if (XpLevel.Count > 0 && Math.Abs(v / Q(XpLevel, 0.5) - 1) > 0.3 && XpLevel.Count >= 3) { /* subiu de nível: o nível novo vale outro tanto */ XpLevel.Clear(); } Push(XpLevel, v); } }
+        // Sem "zerar quando muda": uma luta curta anda só uns 2–7 px na barra, e 1 px de erro já dá 15–40% — antes isso
+        // apagava o que tinha aprendido. Agora só aprende com a barra andando ≥ 1% e usa a mediana das últimas 10
+        // (o EXP por nível cresce ~10% a cada nível, a mediana acompanha sozinha).
+        public void AddXpPerLevel(double v) { if (v > 50 && v < 10000000) { XpLevel.Add(v); while (XpLevel.Count > 10) XpLevel.RemoveAt(0); } }
         public double XpPerLevel { get { return XpLevel.Count < 2 ? -1 : Q(XpLevel, 0.5); } }
         public void AddWalk(double rate) { if (rate > 0.005 && rate < 1) Push(WalkRate, rate); }
 

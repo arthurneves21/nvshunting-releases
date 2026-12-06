@@ -1824,7 +1824,7 @@ namespace NvsHunting
                         killGaveXp = true;
                         Xp += got; chatBase = now; Log("+" + got + " EXP", LogKind.Good);
                         double d = XpBarDelta();
-                        if (d >= 0.004) learn.AddXpPerLevel(got / d);   // aprende quanto EXP vale o nível inteiro
+                        if (d >= 0.01) learn.AddXpPerLevel(got / d);    // aprende quanto EXP vale o nível inteiro (barra andou ≥ 1%)
                         return;
                     }
                 }
