@@ -292,7 +292,7 @@ namespace NvsHunting
 
             bot.OnAlarm += Alarm;
             Background("Atualização", CheckUpdate);
-            tick.Tick += (s, e) => Refresh2();
+            tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); };
             tick.Start();
             anim.Tick += (s, e) => Animate();
             anim.Start();
@@ -877,30 +877,46 @@ namespace NvsHunting
             var rc = new RectangleF(cPauseRect.X - 8 - rd, 4, rd, rd);
             RadarView.Draw(g, bot, rc, true);
 
-            // Ao vivo: ocupa o que sobrar no meio; a linha nova entra subindo e, se não cabe, passa como letreiro
-            if (log.Items.Count > 0)
+            // Ao vivo (1.66): as 2 últimas linhas, paradas, uma em cima da outra; a nova entra embaixo subindo e a de cima fica apagadinha.
+            // Na ponta direita, 3 pontinhos ondulando = aguardando a próxima linha.
+            int nItems = log.Items.Count;
+            if (nItems > 0)
             {
-                var it = (KeyValuePair<string, LogKind>)log.Items[log.Items.Count - 1];
+                var it = (KeyValuePair<string, LogKind>)log.Items[nItems - 1];
                 string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
                 if (msg != tickText) { tickText = msg; tickKind = it.Value; tickSince = Environment.TickCount; }
             }
             var area = new RectangleF(x, 3, rc.X - 8 - x, Height - 6);
-            if (tickText.Length > 0 && area.Width > 30)
+            if (area.Width > 40)
             {
-                Color c = tickKind == LogKind.Good ? Theme.Fel : tickKind == LogKind.Warn ? Theme.Amber : tickKind == LogKind.Error ? Theme.Red
-                        : tickKind == LogKind.Action ? Theme.Blue : Theme.Text;
-                int age = Environment.TickCount - tickSince;
-                float slide = age < 300 ? (1 - age / 300f) * 10 : 0;
-                int alpha = age < 300 ? (int)(255 * age / 300f) : 255;
                 var old = g.Clip; g.SetClip(area);
-                using (var b = new SolidBrush(Color.FromArgb(alpha, c)))
-                    g.FillPolygon(b, new[] { new PointF(area.X + 3, cy - 3 + slide), new PointF(area.X + 6, cy + slide), new PointF(area.X + 3, cy + 3 + slide), new PointF(area.X, cy + slide) });
-                float tw = g.MeasureString(tickText, fR, 4000, StringFormat.GenericTypographic).Width, avail = area.Width - 12, off = 0;
-                if (tw > avail && age > 1500) off = ((age - 1500) / 1000f * 40f) % (tw + 40);   // 40 px/s
-                using (var b = new SolidBrush(Color.FromArgb(alpha, c)))
+                int age = Environment.TickCount - tickSince;
+                float slide = age < 350 ? (1 - age / 350f) * 13 : 0;
+                float dotsW = 18, lineW = area.Width - 12 - dotsW;
+                var trim = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                using (var f = Theme.F(7.5f))
+                    for (int i = 0; i < 2 && i < nItems; i++)
+                    {
+                        var it = (KeyValuePair<string, LogKind>)log.Items[nItems - 1 - i];
+                        string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
+                        Color c = it.Value == LogKind.Good ? Theme.Fel : it.Value == LogKind.Warn ? Theme.Amber : it.Value == LogKind.Error ? Theme.Red
+                                : it.Value == LogKind.Action ? Theme.Blue : Theme.Text;
+                        int alpha = i == 0 ? (age < 350 ? (int)(255 * age / 350f) : 255) : 120;
+                        float ly = (i == 0 ? cy + 1 : cy - 13) + slide;
+                        using (var b = new SolidBrush(Color.FromArgb(alpha, c)))
+                        {
+                            float dy = ly + 6;
+                            g.FillPolygon(b, new[] { new PointF(area.X + 3, dy - 2.5f), new PointF(area.X + 5.5f, dy), new PointF(area.X + 3, dy + 2.5f), new PointF(area.X + 0.5f, dy) });
+                            g.DrawString(msg, f, b, new RectangleF(area.X + 9, ly, lineW, 14), trim);
+                        }
+                    }
+                // aguardando: 3 pontinhos em onda (mais fortes logo depois de uma linha nova, depois ficam calmos)
+                int t = Environment.TickCount & int.MaxValue;
+                for (int i = 0; i < 3; i++)
                 {
-                    g.DrawString(tickText, fR, b, area.X + 11 - off, cy - 6.5f + slide, StringFormat.GenericTypographic);
-                    if (off > 0) g.DrawString(tickText, fR, b, area.X + 11 - off + tw + 40, cy - 6.5f + slide, StringFormat.GenericTypographic);
+                    double ph = ((t + i * 180) % 1200) / 1200.0, e = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
+                    float dx = area.Right - dotsW + i * 6, dyy = cy + 7 - (float)(e * 3);
+                    using (var b = new SolidBrush(Color.FromArgb((int)(70 + 150 * e), Theme.Purple))) g.FillEllipse(b, dx, dyy - 1.5f, 3.5f, 3.5f);
                 }
                 g.Clip = old;
             }
@@ -1072,7 +1088,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.66";
+        public const string Version = "1.67";
         [STAThread]
         static void Main(string[] args)
         {

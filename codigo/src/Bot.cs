@@ -65,6 +65,37 @@ namespace NvsHunting
         public volatile string[] DebuffsOn = new string[0], DebuffKeys = new string[0];   // teclas no mob / teclas da sequência
         DateTime nextRadar = DateTime.MinValue;
 
+        // 1.66: parado ou pausado o bot também LÊ a tela (sem apertar nada): vida, mana, pet, alvo, buff, nível e radar,
+        // para o painel e a régua nunca ficarem vazios. Só com o WoW em primeiro plano; roda fora da tela do app.
+        int peeking; DateTime nextPeek = DateTime.MinValue;
+        public void PeekIdle()
+        {
+            if (state == RunState.Running || DateTime.Now < nextPeek) return;
+            if (Interlocked.Exchange(ref peeking, 1) == 1) return;
+            nextPeek = DateTime.Now.AddMilliseconds(700);
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    var h = Wow.ForegroundWow();
+                    if (h == IntPtr.Zero) { var s0 = Snap; s0.WowFocused = false; return; }
+                    var f = Wow.Capture(h);
+                    if (f == null || state == RunState.Running) return;
+                    double lv = Vision.XpLevelFill(f);
+                    if (lv >= 0) LevelFill = lv;
+                    var old = Snap;
+                    Snap = new Sensors
+                    {
+                        Buff = old.Buff, PetHp = Vision.PetHp(f), Combat = old.Combat, TargetHp = Vision.TargetHp(f), Mana = Vision.PlayerMana(f),
+                        Hp = Vision.PlayerHp(f), Pos = old.Pos, Home = old.Home, HomeDist = old.HomeDist, WowFocused = true
+                    };
+                    UpdateRadar(f);
+                }
+                catch { }
+                finally { peeking = 0; }
+            });
+        }
+
         void UpdateRadar(Frame f)
         {
             if (DateTime.Now < nextRadar) return;
