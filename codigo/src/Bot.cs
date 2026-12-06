@@ -772,19 +772,24 @@ namespace NvsHunting
         // Depois de cada contorno quem chamou vira de novo para o mob (WalkIntoRange mira pela plaquinha a cada passo).
         bool StuckAfterWalk(int ms)
         {
-            bool stuck = false;
-            if (lastWalkBlocked) { freeSteps = 0; if (++blockedSteps >= 2) stuck = true; }
+            // 06/12 (v1.60): na 1.54 a cena "parada" sozinha já contava como preso — em grama escura/árvores balançando
+            // isso disparava contornos sem obstáculo nenhum ("sai correndo que nem louco"). Agora a cena parada só
+            // ADIANTA a conferência das coordenadas; preso mesmo = coordenadas que não mudaram. Sem OCR: cena (3 passos).
+            bool stuck = false, checkNow = false;
+            if (lastWalkBlocked) { freeSteps = 0; blockedSteps++; }
             else { blockedSteps = 0; if (++freeSteps >= 5) stuckTries = 0; }   // andou ~2 s livre: próximo obstáculo começa do pulo
-            if (!stuck && WinOcr.Available)
+            if (!WinOcr.Available) stuck = blockedSteps >= 3;
+            else
             {
                 stuckWalked += ms;
-                if (stuckWalked >= 1500)
+                if (blockedSteps >= 2 && stuckWalked >= 800) checkNow = true;
+                if (stuckWalked >= 1500 || checkNow)
                 {
                     var p = GameText.ReadCoords(Cap());
                     stuckWalked = 0;
                     if (p.HasValue)
                     {
-                        if (!stuckRef.HasValue || p.Value.Dist(stuckRef.Value) >= 0.05) { stuckRef = p; if (!lastWalkBlocked) stuckTries = 0; }
+                        if (!stuckRef.HasValue || p.Value.Dist(stuckRef.Value) >= 0.05) { stuckRef = p; blockedSteps = 0; }
                         else stuck = true;
                     }
                 }
