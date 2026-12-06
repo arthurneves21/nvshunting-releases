@@ -209,6 +209,23 @@ namespace NvsHunting
             return n;
         }
 
+        // Pixels de nome vermelho (mob hostil) no mundo. Com as barras dos inimigos desligadas (tecla V) o WoW mostra
+        // só o nome vermelho pequeno (prints de 06/12: 53 e 221 pixels) — o bot não acha mob nenhum.
+        public static int RedNamePixels(Frame f, Rectangle skip)
+        {
+            int n = 0, step = 1;
+            var err = Rectangle.FromLTRB(f.X(700, Anchor.Center), f.Y(100), f.X(1220, Anchor.Center), f.Y(160));
+            int x0 = (int)(f.W * 0.05), x1 = (int)(f.W * 0.95), y0 = (int)(f.H * 0.05), y1 = (int)(f.H * 0.60);   // acima do quadro do alvo (faixa vermelha em y 683)
+            for (int y = y0; y < y1; y += step)
+                for (int x = x0; x < x1; x += step)
+                {
+                    if (skip.Contains(x, y) || err.Contains(x, y)) continue;   // nem a janela do bot nem o "Fora de alcance"
+                    int c = f.Get(x, y);
+                    if (Frame.R(c) > 170 && Frame.G(c) < 60 && Frame.B(c) < 60) n++;
+                }
+            return n;
+        }
+
         // Cor do número do nível na caixinha à direita da plaquinha do mob — o WoW pinta pela dificuldade em relação
         // ao seu nível: cinza (fácil demais), verde, amarelo (parecido), laranja, vermelho (forte / caveira).
         // Medido nos prints de 05/12: "20" verde, "21" amarelo, "18" verde, "13" cinza; dígitos em FullCx+70..+88.

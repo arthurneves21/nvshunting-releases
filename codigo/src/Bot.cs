@@ -97,7 +97,7 @@ namespace NvsHunting
         public Hunt CurrentHunt()
         {
             if (huntStart == default(DateTime)) return null;
-            return new Hunt { Start = huntStart, Secs = (int)clock.Elapsed.TotalSeconds, Kills = Kills, Xp = Xp, Copper = Copper, Items = Items, Deaths = Deaths, Levels = levelUps };
+            return new Hunt { Start = huntStart, End = DateTime.Now, Secs = (int)clock.Elapsed.TotalSeconds, Kills = Kills, Xp = Xp, Copper = Copper, Items = Items, Deaths = Deaths, Levels = levelUps };
         }
 
         public void Stop()
@@ -424,6 +424,7 @@ namespace NvsHunting
                     }
                     if (MeHitForSure || PetAttacked || DamagedPlate(f) != null) { AcquireAttacker(); continue; }
                     if (Idle(f)) continue;
+                    CheckPlatesOff(f);
                     if (!cfg.OnlyDefend)
                     {
                         if (!ReadyToPull(f)) { Wait(500); continue; }
@@ -521,10 +522,48 @@ namespace NvsHunting
                 if (home.HasValue) Log("Ponto inicial: " + home.Value + " (o bot volta pelo mesmo caminho que andar)", LogKind.Good);
             }
             Log("Loot pela Tecla de interação (" + cfg.InteractKey + "). No WoW: Opções → Controles → Ativar tecla de interação.", LogKind.Info);
+            Checkup(Cap());
             nextBuffCheck = DateTime.MinValue;
             Step = "Pronto";
         }
 
+
+        // Checagem ao dar Iniciar (06/12): quase todo bug recente foi algo que mudou no WoW sem o bot perceber
+        // (números em cima das barras, dica em cima do chat, barras dos mobs desligadas no V). Confere tudo e fala.
+        void Checkup(Frame f)
+        {
+            var ok = new List<string>(); int bad = 0;
+            double hp = Vision.PlayerHp(f), mana = Vision.PlayerMana(f), pet = Vision.PetHp(f);
+            if (hp < 0) { bad++; Log("Checagem: não acho a sua barra de vida (embaixo, ao lado do retrato) — ela mudou de lugar?", LogKind.Warn); }
+            else ok.Add("vida " + (int)Math.Round(hp * 100) + "%");
+            if (mana < 0) { bad++; Log("Checagem: não acho a sua barra de mana (azul, embaixo da vida).", LogKind.Warn); }
+            else ok.Add("mana " + (int)Math.Round(mana * 100) + "%");
+            if (pet < 0) Log("Checagem: a pet não aparece (sem pet invocada ou o quadro dela mudou de lugar).", LogKind.Warn);
+            else ok.Add("pet " + (int)Math.Round(pet * 100) + "%");
+            if (Vision.XpLevelFill(f) < 0) Log("Checagem: não acho a barra roxa de EXP — a previsão de nível fica desligada.", LogKind.Info);
+            else ok.Add("barra de EXP");
+            if (GameText.InkCount(GameText.ChatInk(f)) < 40) { bad++; Log("Checagem: o chat \"Saque / Negociar\" (embaixo à direita) está vazio ou fora do lugar — sem ele EXP e loot não são contados.", LogKind.Warn); }
+            else ok.Add("chat de saque");
+            if (WinOcr.Available && !home.HasValue) Log("Checagem: não consegui ler as coordenadas embaixo do minimapa — a volta pelo mapa fica desligada.", LogKind.Warn);
+            else if (home.HasValue) ok.Add("coordenadas");
+            int plates = Vision.FindNameplates(f).Count;
+            if (plates == 0 && Vision.RedNamePixels(f, WinRect(f, Avoid)) > 40) { bad++; Log("Checagem: tem mob na tela só com o nome vermelho, sem barra de vida — aperte V no WoW para ligar as barras dos inimigos.", LogKind.Warn); }
+            else if (plates > 0) ok.Add(plates + " mob(s) à vista");
+            Log("Checagem: " + (ok.Count > 0 ? string.Join(" · ", ok.ToArray()) + " — ok" : "nada lido") + (bad > 0 ? " (veja os avisos acima)" : ""), bad > 0 ? LogKind.Warn : LogKind.Good);
+        }
+
+        // Retângulo da tela (ex. a janela do Nvs Hunting) em coordenadas do quadro do WoW.
+        static Rectangle WinRect(Frame f, Rectangle screen) { var r = screen; r.Offset(-f.OX, -f.OY); return r; }
+
+        // Barras dos mobs desligadas no meio da caçada (tecla V sem querer): avisa a cada 5 min.
+        DateTime nextVCheck = DateTime.MinValue;
+        void CheckPlatesOff(Frame f)
+        {
+            if (DateTime.Now < nextVCheck) return;
+            nextVCheck = DateTime.Now.AddSeconds(20);
+            if (Vision.FindNameplates(f).Count == 0 && Vision.RedNamePixels(f, WinRect(f, Avoid)) > 40)
+                WarnOnce("tecla_v", "Tem mob na tela só com o nome vermelho, sem barra de vida — aperte V no WoW (barras dos inimigos). Sem elas eu não acho os mobs.", 300);
+        }
 
         MapPos? ReadPos(int tries)
         {

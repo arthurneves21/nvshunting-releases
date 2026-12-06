@@ -314,9 +314,24 @@ namespace NvsHunting
             if (f == null || !WinOcr.Available) return res;
             var r = ChatRect(f);
             if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
-            using (var bmp = WinOcr.Prepare(f, r, c => (Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))) - 90) / 90.0, 3))
+            using (var bmp = WinOcr.Prepare(f, r, ChatTextInk, 3))
                 res.AddRange(WinOcr.Lines(bmp));
             return res;
+        }
+
+        // Tinta das letras do chat por COR (06/12: "o loot sempre contabiliza errado"). Antes era só "brilho > 90", e o
+        // verde escuro de "Você recebe o saque:" (0,140,0) saía fraquinho (0,55) enquanto a grama atrás do chat
+        // transparente (~90,110,40) virava sujeira (0,2). Agora cada cor de texto do chat tem a sua regra:
+        // amarelo do dinheiro (200,200,0), verde do saque (0,140,0), branco do item, azul-lilás da EXP (85,85,200);
+        // a grama/terra não passa em nenhuma (medido no print de 05/12).
+        public static double ChatTextInk(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            double yellow = (Math.Min(r, g) - b - 60) / 60.0;
+            double green = (g - Math.Max(r, b) - 55) / 50.0;
+            double white = (Math.Min(r, Math.Min(g, b)) - 110) / 60.0;
+            double blue = (b - Math.Max(r, g) - 45) / 50.0;
+            return Math.Max(Math.Max(yellow, green), Math.Max(white, blue));
         }
 
         // "Você saqueia 1 de Prata, 33 de Cobre." → cobre total (1 ouro = 100 prata = 10000 cobre).

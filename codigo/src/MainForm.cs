@@ -229,7 +229,7 @@ namespace NvsHunting
         {
             var list = History.Load();
             var cur = bot.CurrentHunt();
-            if (cur != null && cur.Secs >= 30) { list.RemoveAll(x => x.Start == cur.Start); list.Add(cur); }
+            if (cur != null && cur.Secs >= 30) { list.RemoveAll(x => History.Same(x, cur)); list.Add(cur); }
             hist.BeginUpdate(); hist.Items.Clear();
             if (list.Count == 0) hist.Items.Add(new Hunt { Secs = -1 });
             else
@@ -257,7 +257,7 @@ namespace NvsHunting
             }
             bool total = h.Start == DateTime.MinValue;
             string top = total ? "TOTAL (" + (hist.Items.Count - 1) + " caçadas) · " + History.Dur(h.Secs)
-                               : h.Start.ToString("dd/MM HH:mm") + " · " + History.Dur(h.Secs) + (h.Deaths > 0 ? " · morreu" : "") + (h.Levels > 0 ? " · +" + h.Levels + " nível" : "");
+                               : h.Start.ToString("dd/MM HH:mm") + " → " + (h.End == default(DateTime) ? h.Start.AddSeconds(h.Secs) : h.End).ToString(h.End.Date != h.Start.Date && h.End != default(DateTime) ? "dd/MM HH:mm" : "HH:mm") + " · " + History.Dur(h.Secs) + (h.Deaths > 0 ? " · morreu" : "") + (h.Levels > 0 ? " · +" + h.Levels + " nível" : "");
             string bottom = h.Kills + " mobs · " + h.XpHour.ToString("N0") + " EXP/h · " + History.Money(h.Copper) + " · " + h.Items + " itens";
             using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(total ? Theme.Purple : Theme.Text)) g.DrawString(top, f, b, x, y);
             using (var b = new SolidBrush(Theme.Muted)) g.DrawString(bottom, hist.Font, b, x, y + 15);
@@ -667,7 +667,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.56";
+        public const string Version = "1.57";
         [STAThread]
         static void Main(string[] args)
         {
