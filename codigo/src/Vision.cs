@@ -752,6 +752,19 @@ namespace NvsHunting
 
         // Finds the action-bar icon that looks like the given icon. Returns ref coordinates,
         // the best score and the best score of any other slot (to judge ambiguity).
+        // Parecença do ícone no lugar marcado (±3 px) — o ícone pode estar fora das 2 barras principais (ex. barrinha F1–F4).
+        public static double ScoreAt(Frame f, Bitmap icon, double refX, double refY)
+        {
+            int inner = f.L(Ref.IconSize - 8);
+            var t = Tpl.From(icon, inner, inner, Math.Max(1, icon.Width / 8));
+            int cx = f.X((int)Math.Round(refX), Anchor.Center), cy = f.Y((int)Math.Round(refY));
+            double best = -2;
+            for (int dy = -3; dy <= 3; dy++)
+                for (int dx = -3; dx <= 3; dx++)
+                    best = Math.Max(best, Ncc(f, t, cx + dx - inner / 2, cy + dy - inner / 2));
+            return best;
+        }
+
         public static double FindOnBars(Frame f, Bitmap icon, out PointF refPos, out double second)
         {
             double best = -2; second = -2; refPos = PointF.Empty;

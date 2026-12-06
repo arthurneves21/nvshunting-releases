@@ -632,6 +632,8 @@ namespace NvsHunting
 
         void Relocate(Frame f, Bitmap icon, string what, ref double sx, ref double sy)
         {
+            // 06/12: continua no lugar marcado (mesmo fora das 2 barras, ex. invocar pet no F3)? Então não procura nem avisa.
+            if (Vision.ScoreAt(f, icon, sx, sy) >= 0.5) return;
             PointF pos; double second;
             double best = Vision.FindOnBars(f, icon, out pos, out second);
             if (best >= 0.5 && best - second >= 0.12)
