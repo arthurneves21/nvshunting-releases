@@ -1901,7 +1901,9 @@ namespace NvsHunting
             var moves = new List<KeyValuePair<char, int>>();   // C = andou pelo F, J = pulou p/ frente, B = recuou, L/R = de lado
             bool got = false; double walkedTotal = 0;
             Step = "Indo até o corpo (Mover por clique)";
-            for (int attempt = 0; attempt < 4 && !got; attempt++)
+            // 05/12: "esse negócio de continuar andando procurando loot não está dando certo" — agora no máximo
+            // 2 tentativas (F; se parou no caminho, pula e F de novo). Nada de andar de lado nem girar procurando.
+            for (int attempt = 0; attempt < 2 && !got; attempt++)
             {
                 bool moved; int ms = ClickWalk(out got, out moved);
                 if (moved || ms >= 700) { moves.Add(new KeyValuePair<char, int>('C', ms)); walkedTotal += ms; }
@@ -1914,17 +1916,6 @@ namespace NvsHunting
                 {
                     Log("Parou no caminho até o corpo (obstáculo?) — pulando", LogKind.Action);
                     JumpForward(700); moves.Add(new KeyValuePair<char, int>('J', 700));
-                }
-                else if (attempt == 1)
-                {
-                    Log("Ainda bloqueado — contornando pela esquerda", LogKind.Action);
-                    Hold("S", 400); moves.Add(new KeyValuePair<char, int>('B', 400));
-                    Hold("A", 1000); moves.Add(new KeyValuePair<char, int>('L', 1000));
-                }
-                else if (attempt == 2)
-                {
-                    Log("Ainda bloqueado — contornando pela direita", LogKind.Action);
-                    Hold("D", 2000); moves.Add(new KeyValuePair<char, int>('R', 2000));
                 }
                 else break;
             }
@@ -2081,7 +2072,8 @@ namespace NvsHunting
             if (!lootConfirmed && lootPending == pendingBefore && !MustFightNow && !BagFull)
             {
                 Wait(700);
-                if (!LootAppeared(300))
+                if (cfg.ClickMoveLoot) { }   // já tentou G + F (e pulo) no ClickMoveLoot: não anda de novo
+                else if (!LootAppeared(300))
                 {
                     Log("Conferência: o loot não entrou no chat — tentando de novo (G + F)", LogKind.Action);
                     Key(cfg.LastTargetKey); Wait(300);
@@ -2168,8 +2160,10 @@ namespace NvsHunting
                     int r = ClickMoveLoot(plate);
                     if (r == 1) return;                                 // pegou
                     if (r == 2) return;                                 // andou até o corpo e não tinha loot
-                    if (WalkToCorpse(plate)) return;                    // o F não andou: "Mover por clique" desligado?
-                    plate = null;
+                    // o F não andou: "Mover por clique" desligado no WoW? Não sai andando atrás do corpo.
+                    WarnOnce("clickmove", "O F não fez o personagem andar até o corpo. No WoW: Opções → Controles → \"Mover por clique\" ligado.", 300);
+                    Log("Não peguei loot desse corpo", LogKind.Info);
+                    return;
                 }
                 else
                 {
@@ -2185,6 +2179,7 @@ namespace NvsHunting
                 if (LootAppeared(1200)) return;
             }
             if (!WinOcr.Available) { Log("Loot: apertei " + cfg.InteractKey + " (sem leitura do chat para confirmar)", LogKind.Action); return; }
+            if (cfg.ClickMoveLoot) return;   // com "Mover por clique" só o G + F: não gira nem anda procurando corpo
 
             // B: botão direito onde o mob caiu — NÃO com "Mover por clique": o clique no chão faria o personagem andar
             if (plate.HasValue && !cfg.ClickMoveLoot)
@@ -2249,7 +2244,7 @@ namespace NvsHunting
                 if (HostileAlive(g)) ClearTarget();
                 else if (Vision.TargetFramePresent(g) && ClickMoveLoot(null) == 1) found++;
             }
-            if (found == 0) found = ScanLoot(true);
+            if (found == 0 && !cfg.ClickMoveLoot) found = ScanLoot(true);
             Shot(found > 0 ? "volta_loot_ok" : "volta_loot_nada");
             Log(found > 0 ? "Pegou " + found + " loot(s) em volta" : "Nenhum corpo com loot ao alcance", found > 0 ? LogKind.Good : LogKind.Info);
             lootPending = 0;

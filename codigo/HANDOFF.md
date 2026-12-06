@@ -1,4 +1,4 @@
-# HANDOFF — Nvs Hunting (v1.49, 2026-12-05)
+# HANDOFF — Nvs Hunting (v1.50, 2026-12-05)
 
 ## Pedido do usuário (Arthur), resumido fiel
 App de um único `.exe` (abre como administrador) que **lê a tela** do **WoW Forever** (o usuário confirmou em 28/11; cliente pt-BR,
@@ -105,6 +105,7 @@ Build: `build.cmd` (Windows, csc do .NET Framework — sem instalar nada) ou `bu
 1.47 (05/12) Texto de status do WoW ligado ("1.051 / 1.051" em cima das barras) quebrava BarFill: as letras cortavam a sequência verde → vida 30%, mana 20%, pet 13% com tudo cheio, e o bot ficava "descansando até encher" para sempre. BarFill agora pega o pixel colorido mais à direita nas linhas y±5 (as bordas da barra quase não têm letra). Testado: print com texto 1,00/1,00/1,00; barra cortada sinteticamente em 26/39/64/73% leu 0,26/0,39/0,64/0,73; prints antigos iguais à versão anterior.
 1.48 (05/12) "Não viu o EXP/loot, saiu andando, puxou outros e se perdeu" + "mais inteligência":
 1.49 (05/12) Print "diz que o loot não entrou no chat, mas entrou": no chat do print NÃO há linha "Rastejante… morre, você ganha…" — as linhas de saque visíveis eram do Batedor anterior; o Rastejante não deu EXP (provável mob de outro jogador) → sem loot. Mudanças:
+1.50 (05/12) Usuário: "esse negócio dele continuar andando procurando loot não está dando certo". Com "Mover por clique" ligado o loot agora é só: G (corpo) + F; se parou no caminho, pula e F de novo (máx. 2 tentativas) e volta desfazendo. Removidos nesse modo: andar de lado (A/D), andar para frente apertando F (WalkToCorpse), girar procurando (ScanLoot), a 2ª caminhada da conferência e o ScanLoot do LootSweep. Se o F não andar: aviso para ligar "Mover por clique" e segue. Sem o modo (desligado em Ajustes) o comportamento antigo continua.
   - Sem EXP (chat e barra) no kill: a conferência diz "provavelmente outro jogador bateu primeiro" e não conta como loot perdido.
   - LootSince(before): última conferência pela rolagem do chat desde antes do loot, antes de declarar que não pegou.
   - Dica do WoW (tooltip "Cardume de Sabichões") aparece em cima da ponta direita do chat: ChatInk/LootInk agora só em x 1445..1650 (Ref.ChatInkX1). ParkMouse: o mouse descansa na barra de título do Nvs Hunting (não mostra dica) em vez do meio da tela. Teste no print: rolagem de 12 px detectada, 126 pixels de saque na linha nova.
