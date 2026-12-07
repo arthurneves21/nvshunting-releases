@@ -112,6 +112,9 @@ namespace NvsHunting
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
         // 1.66: BuffX0 1100→1500 — no print de 06/12 os buffs dele ficam em x 1605..1670 (cabem mais ~3 à esquerda) e a régua do app vai até 1490.
         public const int BuffX0 = 1500, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
+        // 1.93: aviso de perda de controle no meio da tela ("Silenciado / 1,9 segundos" entre duas faixas vermelhas — print de 07/12:
+        // faixas de ~190 px, ~60 px uma da outra). Procura numa área larga em volta do centro; tamanhos em pixels de referência.
+        public const int LocX0 = 560, LocX1 = 1360, LocY0 = 140, LocY1 = 780, LocMinLine = 140, LocGapMin = 35, LocGapMax = 120;
         // Faixa compacta do app (1.65, uma linha só — régua): à direita do rastreador de objetivos (print de 06/12: termina em x≈265, y≈70) e à esquerda de BuffX0.
         public const int CompactX1 = 1490, CompactY0 = 2, CompactH = 46;
         public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
@@ -324,6 +327,48 @@ namespace NvsHunting
         }
 
         // Red WoW error message at the top centre ("O alvo precisa estar na sua frente", "Fora de alcance"...).
+        // Acha o aviso de perda de controle: duas faixas vermelhas horizontais (≥ LocMinLine) uma acima da outra.
+        // box = o miolo entre elas (ícone + "Silenciado" + segundos).
+        public static bool FindLocBanner(Frame f, out Rectangle box)
+        {
+            box = Rectangle.Empty;
+            int x0 = Math.Max(0, f.X(Ref.LocX0, Anchor.Center)), x1 = Math.Min(f.W - 1, f.X(Ref.LocX1, Anchor.Center));
+            int y0 = Math.Max(0, f.Y(Ref.LocY0)), y1 = Math.Min(f.H - 1, f.Y(Ref.LocY1));
+            int minRun = f.L(Ref.LocMinLine);
+            var lines = new List<int[]>();   // y, início, fim
+            for (int y = y0; y <= y1; y += 2)
+            {
+                int run = 0, best = 0, bs = 0, be = 0, start = 0;
+                int row = y * f.W;
+                for (int x = x0; x <= x1; x++)
+                {
+                    int c = f.Px[row + x];
+                    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+                    if (r > 150 && g < 70 && b < 70 && r > 2.5 * g) { if (run == 0) start = x; run++; if (run > best) { best = run; bs = start; be = x; } }
+                    else run = 0;
+                }
+                if (best >= minRun) lines.Add(new[] { y, bs, be });
+            }
+            if (lines.Count < 2) return false;
+            // agrupa linhas seguidas em faixas
+            var bands = new List<int[]>();
+            foreach (var l in lines)
+            {
+                if (bands.Count > 0 && l[0] - bands[bands.Count - 1][1] <= 4) { var b0 = bands[bands.Count - 1]; b0[1] = l[0]; b0[2] = Math.Min(b0[2], l[1]); b0[3] = Math.Max(b0[3], l[2]); }
+                else bands.Add(new[] { l[0], l[0], l[1], l[2] });
+            }
+            for (int i = 0; i + 1 < bands.Count; i++)
+            {
+                var a = bands[i]; var b = bands[i + 1];
+                int gap = b[0] - a[1];
+                if (gap < f.L(Ref.LocGapMin) || gap > f.L(Ref.LocGapMax)) continue;
+                if (Math.Abs((a[2] + a[3]) / 2 - (b[2] + b[3]) / 2) > f.L(60)) continue;   // uma em cima da outra
+                box = Rectangle.FromLTRB(Math.Min(a[2], b[2]), a[1] + 2, Math.Max(a[3], b[3]), b[0] - 1);
+                return box.Height > 8;
+            }
+            return false;
+        }
+
         public static bool ErrorText(Frame f)
         {
             int x0 = f.X(760, Anchor.Center), x1 = f.X(1160, Anchor.Center), y0 = f.Y(112), y1 = f.Y(150);

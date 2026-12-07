@@ -411,8 +411,61 @@ namespace NvsHunting
             LevelEtaHours = progress > 0.004 && h > 0.05 ? (1 - v) / (progress / h) : double.NaN;
         }
 
+        // ---------------- perda de controle (1.93) ----------------
+        // Aviso no meio da tela: "Silenciado" → não sai magia, mas o 1 (varinha, ataque automático) sai; "Atordoado",
+        // medo etc. → não sai nada, só espera. "Enraizado" → não anda (não é obstáculo). Pedido de 07/12 com print.
+        volatile string ccKind = ""; DateTime ccUntil = DateTime.MinValue, nextCcScan = DateTime.MinValue, nextCcOcr = DateTime.MinValue, ccLoggedAt = DateTime.MinValue;
+        bool CcOn { get { return DateTime.Now < ccUntil; } }
+        bool HardCc { get { return CcOn && ccKind == "hard"; } }
+        bool Silenced { get { return CcOn && (ccKind == "silence" || ccKind == ""); } }   // sem saber o tipo: age como silêncio (o 1 ainda tenta)
+        bool Rooted { get { return CcOn && (ccKind == "root" || ccKind == "hard"); } }
+        public string CcText { get { return CcOn ? (ccKind == "hard" ? "Atordoado" : ccKind == "root" ? "Preso" : ccKind == "disarm" ? "Desarmado" : "Silenciado") : ""; } }
+
+        void ScanCc(Frame f)
+        {
+            if (DateTime.Now < nextCcScan) return;
+            nextCcScan = DateTime.Now.AddMilliseconds(200);
+            Rectangle box;
+            if (!Vision.FindLocBanner(f, out box)) { if (CcOn && (DateTime.Now - ccLoggedAt).TotalSeconds > 0.4) ccUntil = DateTime.Now; return; }
+            bool fresh = !CcOn;
+            if (fresh || DateTime.Now >= nextCcOcr)
+            {
+                nextCcOcr = DateTime.Now.AddMilliseconds(600);
+                double secs; string k = GameText.ReadLoc(f, box, out secs);
+                if (k.Length > 0 || fresh) ccKind = k;
+                ccUntil = DateTime.Now.AddSeconds(secs > 0 ? Math.Min(12, secs) + 0.2 : 0.8);
+                if (fresh)
+                {
+                    ccLoggedAt = DateTime.Now;
+                    string what = ccKind == "hard" ? "não consigo fazer nada — espero passar" : ccKind == "root" ? "preso no lugar — não ando, mas taco magia"
+                                : ccKind == "disarm" ? "desarmado" : "sem magia — só o " + cfg.KeyLoop + " (varinha) até passar";
+                    Log(CcText + (secs > 0 ? string.Format(" ({0:0.#} s)", secs) : "") + ": " + what, LogKind.Warn);
+                }
+            }
+            else ccUntil = DateTime.Now > ccUntil ? DateTime.Now.AddMilliseconds(400) : ccUntil;   // o aviso continua na tela
+        }
+
+        // Espera a perda de controle que impede esta tecla. loopKey = o 1 (ataque automático: só o atordoado impede).
+        // Silenciado: garante o 1 ligado enquanto espera. Devolve false se o alvo morreu/sumiu esperando.
+        bool WaitCc(string key, bool needsTarget = true)
+        {
+            bool isLoop = key == cfg.KeyLoop;
+            var limit = DateTime.Now.AddSeconds(14);
+            bool loopPressed = false;
+            while (DateTime.Now < limit && (HardCc || (!isLoop && Silenced)))
+            {
+                if (Silenced && !isLoop && !loopPressed && LoopOn != true && !string.IsNullOrEmpty(cfg.KeyLoop)) { Key(cfg.KeyLoop); loopPressed = true; Log("Silenciado — ligando o " + cfg.KeyLoop + " (varinha) enquanto isso", LogKind.Action); }
+                Step = CcText + " — esperando passar";
+                Wait(150);
+                var g = Cap();
+                if (needsTarget && !HostileAlive(g)) return false;
+            }
+            return true;
+        }
+
         void Sense(Frame f)
         {
+            ScanCc(f);
             if (Vision.CombatFlash(f)) lastCombatFlash = DateTime.Now;
             double pet = Vision.PetHp(f);
             if (pet >= 0)
@@ -993,6 +1046,7 @@ namespace NvsHunting
             // isso disparava contornos sem obstáculo nenhum ("sai correndo que nem louco"). Agora a cena parada só
             // ADIANTA a conferência das coordenadas; preso mesmo = coordenadas que não mudaram. Sem OCR: cena (3 passos).
             bool stuck = false, checkNow = false;
+            if (Rooted) { stuckWalked = 0; blockedSteps = 0; lastWalkBlocked = false; return false; }   // 1.93: preso/atordoado não é obstáculo
             if (lastWalkBlocked) { freeSteps = 0; blockedSteps++; }
             else { blockedSteps = 0; if (++freeSteps >= 5) stuckTries = 0; }   // andou ~2 s livre: próximo obstáculo começa do pulo
             if (!HasPos) stuck = blockedSteps >= 3;
@@ -1619,6 +1673,7 @@ namespace NvsHunting
             for (int attempt = 1; attempt <= 2; attempt++)
             {
                 if (LoopOn == true) return;
+                if (!WaitCc(cfg.KeyLoop)) return;
                 Key(cfg.KeyLoop);
                 lastSpellAt = DateTime.Now;
                 Log(attempt == 1 ? "Ataque " + cfg.KeyLoop + " (em loop)" : "O " + cfg.KeyLoop + " não ligou — apertando de novo", LogKind.Action);
@@ -1684,6 +1739,7 @@ namespace NvsHunting
         // Ataque sem debuff para conferir: aperta uma vez e espera o tempo de conjurar (lido do jogo) ou ~1,7 s.
         bool CastOnce(string k)
         {
+            if (!WaitCc(k)) return false;
             WaitGcd();
             if (!HostileAlive(Cap())) return false;
             Key(k); lastSpellAt = DateTime.Now;
@@ -1755,6 +1811,7 @@ namespace NvsHunting
             int tries = first ? 4 : 3;
             for (int attempt = 1; attempt <= tries; attempt++)
             {
+                if (!WaitCc(key)) return false;
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
                 var before = Vision.TargetDebuffSigs(f0);
@@ -2186,6 +2243,15 @@ namespace NvsHunting
                     goneCount = 0; frameSeen = true;
                     if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
                     WatchLoop(f);
+                    // 1.93: atordoado/silenciado: não adianta reaplicar nem virar; silenciado = só o 1 (varinha)
+                    if (HardCc || Silenced)
+                    {
+                        lastChange = DateTime.Now; debuffLowSince = DateTime.MaxValue;
+                        if (Silenced && !HardCc && LoopOn == false && (DateTime.Now - lastSpellAt).TotalSeconds > 1.5) { Key(cfg.KeyLoop); lastSpellAt = DateTime.Now; }
+                        Step = CcText + " — esperando passar";
+                        if (!HardCc && UseStoneIfLow(Vision.PlayerHp(f))) continue;
+                        Wait(150); continue;
+                    }
                     if (WarlockFight(f, hp)) { lastChange = DateTime.Now; continue; }
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
                     var missing = MissingKeys(Vision.TargetDebuffSigs(f));
@@ -2426,7 +2492,14 @@ namespace NvsHunting
         bool WarlockFight(Frame f, double targetHp)
         {
             double me = Vision.PlayerHp(f), pet = Vision.PetHp(f);
-            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)))
+            if (UseStoneIfLow(me)) return true;
+            return WarlockFight2(f, targetHp, me, pet);
+        }
+
+        // pedra/poção é item: vale mesmo silenciado (atordoado não)
+        bool UseStoneIfLow(double me)
+        {
+            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
             {
                 Key(cfg.KeyStone);
                 Log(string.Format("Vida em {0:0}% — Pedra de Vida/poção ({1})", me * 100, cfg.KeyStone), LogKind.Action);
@@ -2438,9 +2511,15 @@ namespace NvsHunting
                 else { stoneNext = DateTime.Now.AddMinutes(1); WarnOnce("stone", "A Pedra de Vida/poção (" + cfg.KeyStone + ") não curou — não tinha?" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? " Ponha a magia Criar Pedra de Vida como \"Criar pedra\" em Classe e magias." : " Crio outra fora de luta."), 180); }
                 return true;
             }
+            return false;
+        }
+
+        bool WarlockFight2(Frame f, double targetHp, double me, double pet)
+        {
             if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= emergNext)
             {
                 // 1.88: cura da classe (Classe e magias → Emergência): conjura e espera o tempo dela
+                if (!WaitCc(cfg.KeyEmerg)) return true;
                 WaitGcd();
                 Key(cfg.KeyEmerg); lastSpellAt = DateTime.Now;
                 Log(string.Format("Vida em {0:0}% — cura de emergência ({1})", me * 100, cfg.KeyEmerg), LogKind.Action);
@@ -2473,6 +2552,7 @@ namespace NvsHunting
         {
             Step = "Funil de Vida no pet";
             Log(string.Format("Pet em {0:0}% — Funil de Vida ({1})", pet0 * 100, cfg.KeyFunnel), LogKind.Action);
+            if (!WaitCc(cfg.KeyFunnel)) return;
             WaitGcd();
             selfDmgUntil = DateTime.Now.AddSeconds(10);
             Key(cfg.KeyFunnel); lastSpellAt = DateTime.Now; FunnelsUsed++;
@@ -2498,6 +2578,7 @@ namespace NvsHunting
         {
             Step = "Drenar Alma";
             Log("Mob quase morto — Drenar Alma (" + cfg.KeyDrainSoul + ") para ganhar um fragmento", LogKind.Action);
+            if (!WaitCc(cfg.KeyDrainSoul)) return;
             WaitGcd();
             Key(cfg.KeyDrainSoul); lastSpellAt = DateTime.Now;
             var end = DateTime.Now.AddSeconds(12);

@@ -8,6 +8,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
@@ -170,6 +171,31 @@ namespace NvsHunting
                     }
             }
             return -1;
+        }
+
+        // 1.93: lê o aviso de perda de controle ("Silenciado" dourado + "1,9 segundos" branco). kind: "silence", "hard"
+        // (atordoado, medo, etc.: não faz nada), "root" (preso no lugar), "disarm" ou "" (não entendeu). secs = -1 sem número.
+        public static string ReadLoc(Frame f, Rectangle box, out double secs)
+        {
+            secs = -1;
+            if (f == null || !WinOcr.Available || box.Width < 20 || box.Height < 8) return "";
+            var sb = new StringBuilder();
+            using (var bmp = WinOcr.Prepare(f, box, c => (Math.Max(Frame.R(c), Frame.G(c)) - 120) / 80.0, 3))
+                foreach (var line in WinOcr.Lines(bmp)) sb.Append(line).Append(' ');
+            return ParseLoc(sb.ToString(), out secs);
+        }
+
+        public static string ParseLoc(string text, out double secs)
+        {
+            secs = -1;
+            string t = (text ?? "").ToLowerInvariant();
+            var m = Regex.Match(t, @"(\d+(?:[.,]\d+)?)\s*(?:seg|s\b)");
+            if (m.Success) { double v; if (double.TryParse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) secs = v; }
+            if (Regex.IsMatch(t, "silenciad|silêncio|silencio")) return "silence";
+            if (Regex.IsMatch(t, "enraizad|imobilizad|preso")) return "root";
+            if (Regex.IsMatch(t, "desarmad")) return "disarm";
+            if (Regex.IsMatch(t, "atordoad|paralisad|incapacitad|desorientad|amedrontad|aterroriz|medo|horroriz|fugindo|dormindo|adormecid|congelad|enfeitiçad|enfeiticad|banid|polimorf|seduzid|possuíd|possuid|controlad|derrubad|sem controle")) return "hard";
+            return "";
         }
 
         // Coordinates text under the minimap (light text).

@@ -182,7 +182,6 @@ namespace NvsHunting
             using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Wd - 1, Ht - 1), 10)) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
             // cabeçalho
             using (var f = Theme.F(11f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString("Classe e magias", f, b, 16, 10);
-            using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("ícone e descrição do site (Wowhead · WoW: Forever) e do seu jogo", f, b, 150, 14);
             using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 12, Hdr, Wd - 12, Hdr);
 
             // classes
@@ -209,7 +208,7 @@ namespace NvsHunting
                 ClassData cd; bool has = data.TryGetValue(t, out cd);
                 using (var f = Theme.F(9.25f, FontStyle.Bold)) using (var b = new SolidBrush(on ? cc : Theme.Text)) g.DrawString(SpellBook.Names[Array.IndexOf(SpellBook.Tokens, t)], f, b, r.X + 44, r.Y + 6);
                 using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(has ? Theme.Muted : Color.FromArgb(110, Theme.Muted)))
-                    g.DrawString(!has ? "sem lista" : cd.FromGame ? cd.Spells.Count(x => x.Learned) + " do jogo" + (string.IsNullOrEmpty(cd.Char) ? "" : " · " + cd.Char) : cd.Spells.Count + " magias (site)", f, b, new RectangleF(r.X + 44, r.Y + 24, r.Width - 70, 16), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+                    g.DrawString(!has ? "sem lista" : cd.FromGame ? cd.Spells.Count(x => x.Learned) + " do jogo" + (string.IsNullOrEmpty(cd.Char) ? "" : " · " + cd.Char) : cd.Spells.Count + " magias", f, b, new RectangleF(r.X + 44, r.Y + 24, r.Width - 70, 16), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
                 var sr = new Rectangle(r.Right - 26, r.Y + 13, 20, 20);
                 starRects[i] = sr;
                 bool fav = favs.Contains(t);
@@ -227,8 +226,8 @@ namespace NvsHunting
             using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
             {
                 string sub = !sh ? "ainda não li as magias desta classe"
-                    : sd.FromGame ? (string.IsNullOrEmpty(sd.Char) ? "" : sd.Char + " · ") + sd.Spells.Count(x => x.Learned) + " magias do jogo + " + sd.Spells.Count(x => !x.Learned) + " do site" + (sd.At > 0 ? " · lido em " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(sd.At).ToLocalTime().ToString("dd/MM HH:mm") : "")
-                    : sd.Spells.Count + " magias do site (Wowhead) · /reload no WoW traz os seus graus";
+                    : sd.FromGame ? (string.IsNullOrEmpty(sd.Char) ? "" : sd.Char + " · ") + sd.Spells.Count(x => x.Learned) + " magias suas + " + sd.Spells.Count(x => !x.Learned) + " para aprender" + (sd.At > 0 ? " · lido em " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(sd.At).ToLocalTime().ToString("dd/MM HH:mm") : "")
+                    : sd.Spells.Count + " magias · dê /reload no WoW para marcar as que você já tem";
                 g.DrawString(sub, f, b, rx + 46, Hdr + 33);
             }
             if (!sh)
@@ -477,7 +476,7 @@ namespace NvsHunting
                 parts.Add("aprende no nível " + sp.Ranks[0].Lvl);
                 var w = Wowhead.Get(sp.Ranks[0].Id);
                 if (w != null && w.Cast >= 0) parts.Add(w.Cast > 0 ? (w.Cast / 1000.0).ToString("0.#") + " s" : "instantâneo");
-                parts.Add(w == null ? "buscando no site…" : "do site");
+                if (w == null) parts.Add("carregando…");
                 return string.Join(" · ", parts.ToArray());
             }
             int mine = sp.Ranks.Count(r => !r.FromSite);
@@ -599,7 +598,7 @@ namespace NvsHunting
                 {
                     // só a frase do que faz (custo, alcance, tempo e nível já estão no cabeçalho/na linha da magia)
                     string d = string.Join("\n", full.Split('\n').Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"de Mana|Alcance|seg de lançamento|^Instantâneo|^Canalizado|^Requer|Recarga|^\d+(\.\d+)? seg")).ToArray()).Trim();
-                    if (d.Length == 0) d = Wowhead.Get(r.Id) == null && !r.HasOwnDesc ? "buscando no site…" : full;
+                    if (d.Length == 0) d = Wowhead.Get(r.Id) == null && !r.HasOwnDesc ? "carregando…" : full;
                     var sz = g.MeasureString(d, f, (int)w);
                     if (draw) using (var b = new SolidBrush(Theme.Text)) g.DrawString(d, f, b, new RectangleF(12, y, w, sz.Height + 2));
                     y += sz.Height + 2;
