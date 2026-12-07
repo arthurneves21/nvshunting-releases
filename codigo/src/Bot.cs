@@ -465,6 +465,33 @@ namespace NvsHunting
 
         void Hold(string k, int ms) { Gate(); Input.Down(k); try { Wait(ms); } finally { Input.Up(k); } }
 
+        // 1.84: andar para a frente OLHANDO a tela a cada ~200 ms. Se eu ou o pet levarmos dano DEPOIS que a caminhada
+        // começou, solta o W na hora e devolve quanto andou (antes segurava o W 1–3 s às cegas: apanhava e seguia andando).
+        int WalkW(int ms, DateTime since)
+        {
+            Gate();
+            int done = 0;
+            Input.Down("W");
+            try
+            {
+                while (done < ms)
+                {
+                    int step = Math.Min(200, ms - done);
+                    Wait(step); done += step;
+                    Cap();
+                    if (HitSince(since)) break;
+                }
+            }
+            finally { Input.Up("W"); }
+            return done;
+        }
+        // levei dano (eu ou o pet) depois de "since"? (meio segundo de folga para não contar o golpe que já vinha)
+        bool HitSince(DateTime since)
+        {
+            var t = since.AddMilliseconds(500);
+            return (MeAttacked && lastMeHit > t) || (PetAttacked && lastPetHit > t);
+        }
+
         void ClickAt(Point p, bool right, bool shift = false)
         {
             Gate();
@@ -924,12 +951,14 @@ namespace NvsHunting
             return false;
         }
 
+        DateTime walkHitLogAt = DateTime.MinValue;
         void WalkMs(int ms)
         {
             if (ms <= 0) return;
             var f0 = sceneThr > 0 ? Cap() : null;
-            Hold("W", ms);
-            journal.Add(new KeyValuePair<char, int>('W', ms));
+            int done = WalkW(ms, DateTime.Now);                       // 1.84: para se começar a apanhar no caminho
+            journal.Add(new KeyValuePair<char, int>('W', done));
+            if (done < ms && (DateTime.Now - walkHitLogAt).TotalSeconds > 5) { walkHitLogAt = DateTime.Now; Log("Apanhando enquanto andava — parei para lutar", LogKind.Warn); }
             lastWalkBlocked = f0 != null && Vision.SceneDiff(f0, Cap()) < sceneThr;
         }
 
@@ -947,10 +976,20 @@ namespace NvsHunting
             var path = new List<KeyValuePair<char, int>>(journal);
             journal.Clear();
             Hold(cfg.TurnRightKey, half);                                   // meia-volta
+            var walkStart = DateTime.Now;
             for (int i = path.Count - 1; i >= 0; i--)
             {
-                if (HitAfterKill) { Log("Fui atacado no caminho — volto depois da luta", LogKind.Warn); RestoreJournal(path, i, half); return true; }
-                if (path[i].Key == 'W') Hold("W", path[i].Value);
+                if (HitAfterKill || HitSince(walkStart)) { Log("Fui atacado no caminho — paro de voltar e luto primeiro", LogKind.Warn); RestoreJournal(path, i, half); return true; }
+                if (path[i].Key == 'W')
+                {
+                    int w = WalkW(path[i].Value, walkStart);
+                    if (w < path[i].Value)
+                    {
+                        Log("Apanhando no caminho de volta — paro e luto primeiro", LogKind.Warn);
+                        path[i] = new KeyValuePair<char, int>('W', path[i].Value - w);   // guarda só o que falta deste trecho
+                        RestoreJournal(path, i, half); return true;
+                    }
+                }
                 else Hold(path[i].Value > 0 ? cfg.TurnLeftKey : cfg.TurnRightKey, Math.Abs(path[i].Value));   // curva espelhada
             }
             Hold(cfg.TurnRightKey, half);                                   // olha para onde olhava no início
@@ -993,13 +1032,15 @@ namespace NvsHunting
             double startDist = start.Value.Dist(home.Value), best = startDist;
             // 1.82: limite de tempo proporcional à distância (antes: até 40 s andando, mesmo indo para o lado errado)
             int maxWalk = Math.Min(40000, 6000 + (int)(startDist * 9000));
+            var walkStart = DateTime.Now;
             while (walked < maxWalk)
             {
-                if (UnderAttack) { Log("Fui atacado no caminho — paro de andar e luto", LogKind.Warn); return true; }
+                if (HitSince(walkStart)) { Log("Fui atacado no caminho — paro de andar e luto primeiro", LogKind.Warn); return true; }
                 var a = GameText.ReadCoords(Cap());
                 if (!a.HasValue) { if (++misses > 4) break; Wait(300); continue; }
                 if (a.Value.Dist(home.Value) <= tol) break;
-                Hold("W", stepMs); walked += stepMs;
+                int w0 = WalkW(stepMs, walkStart); walked += w0;
+                if (w0 < stepMs) { Log("Apanhando no caminho — paro de andar e luto primeiro", LogKind.Warn); return true; }
                 var b = GameText.ReadCoords(Cap());
                 if (!b.HasValue) { if (++misses > 4) break; continue; }
                 double mx = b.Value.X - a.Value.X, my = b.Value.Y - a.Value.Y, moved = Math.Sqrt(mx * mx + my * my);
