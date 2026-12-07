@@ -632,6 +632,12 @@ namespace NvsHunting
                         bool far = false;
                         if (np == null && (np = PickNameplate(f, true)) != null) far = true;
                         if (np != null) { noMobSince = DateTime.MinValue; Engage(f, np, far); continue; }
+                        // 2.01: na rota, sem mob à vista no ponto → vai direto para o próximo (sem esperar nem olhar em volta)
+                        if (RouteActive && routePts.Count >= 2)
+                        {
+                            if ((DateTime.Now - wpArrivedAt).TotalSeconds >= 1.5) { Log("Nenhum mob à vista em " + WpName(wpIdx), LogKind.Info); NextWaypoint(); continue; }
+                            Wait(300); continue;   // acabou de chegar: as plaquinhas aparecem em ~1 s
+                        }
                         if (LookAround()) continue;
                     }
                     Step = cfg.OnlyDefend ? "Esperando algum mob atacar você ou o pet…" : "Esperando mob no alcance (respawn)…";
@@ -1488,7 +1494,6 @@ namespace NvsHunting
             noMobSince = DateTime.MinValue;
             // a volta completa não precisa ser desfeita ao voltar para o ponto
             if (journal.Count >= 4) journal.RemoveRange(journal.Count - 4, 4);
-            if (RouteActive && emptyLooks >= Math.Max(1, cfg.RouteLooks)) { NextWaypoint(); return true; }
             Log("Nada em volta — olho de novo em 25 s", LogKind.Info);
             return true;
         }
@@ -1500,7 +1505,8 @@ namespace NvsHunting
         // raio, coleira e volta depois da luta valem para ele); depois de N voltas olhando em volta sem achar mob, vai para o próximo.
         readonly List<MapPos> routePts = new List<MapPos>();
         int wpIdx, wpDir = 1;
-        bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 2 && !cfg.OnlyDefend && HasPos; } }
+        bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 1 && !cfg.OnlyDefend && HasPos; } }
+        DateTime wpArrivedAt = DateTime.MinValue;
 
         public static string RouteText(List<MapPos> l)
         {
@@ -1549,17 +1555,24 @@ namespace NvsHunting
             if (pts.Count == 0) { Log("Rota ligada mas sem pontos — marque com F12 dentro do WoW (fico caçando aqui)", LogKind.Warn); return; }
             if (!home.HasValue) { Log("Rota: não sei onde estou (sem farol nem coordenadas) — rota desligada nesta caçada", LogKind.Warn); return; }
             if (cfg.OnlyDefend) { Log("Rota: no modo \"Só se defender\" eu não ando pela rota", LogKind.Info); return; }
-            routePts.Add(home.Value);
+            // 2.01: a rota começa no PONTO 1 (não onde apertou Iniciar) — pedido de 07/12
             routePts.AddRange(pts);
-            Log(string.Format((string.IsNullOrEmpty(cfg.RouteName) ? "Rota" : "Rota \"" + cfg.RouteName + "\"") + ": início + {0} ponto(s), {1} — caço em cada ponto e sigo depois de {2} volta(s) sem mob", pts.Count,
-                cfg.RouteBackForth ? "bate e volta (volta pelos mesmos pontos ao contrário)" : "no fim volta direto para o início", Math.Max(1, cfg.RouteLooks)), LogKind.Good);
+            Log(string.Format((string.IsNullOrEmpty(cfg.RouteName) ? "Rota" : "Rota \"" + cfg.RouteName + "\"") + ": {0} ponto(s), {1} — caço em cada ponto; sem mob à vista, vou direto para o próximo", pts.Count,
+                pts.Count == 1 ? "fico no ponto 1" : cfg.RouteBackForth ? "bate e volta (volta pelos mesmos pontos ao contrário)" : "no último volto direto para o ponto 1"), LogKind.Good);
+            wpIdx = 0; home = routePts[0]; homeFacing = double.NaN; journal.Clear();
+            var s0 = Snap; s0.Home = home.Value.ToString();
+            Step = "Indo para o ponto 1";
+            Log("Indo para o ponto 1 da rota (" + home.Value + ")", LogKind.Action);
+            HomeByCoords(true);
+            wpArrivedAt = DateTime.Now;
         }
 
-        string WpName(int i) { return i == 0 ? "o início" : "o ponto " + i; }
+        string WpName(int i) { return "o ponto " + (i + 1); }
 
         void NextWaypoint()
         {
             int n = routePts.Count;
+            if (n < 2) return;
             int next;
             if (cfg.RouteBackForth)
             {
@@ -1572,8 +1585,9 @@ namespace NvsHunting
             home = routePts[next]; homeFacing = double.NaN; journal.Clear();
             var s = Snap; s.Home = home.Value.ToString();
             Step = "Indo para " + WpName(next);
-            Log(string.Format("Nada por aqui — indo para {0} ({1})", WpName(next), home.Value), LogKind.Action);
+            Log(string.Format("Indo para {0} ({1})", WpName(next), home.Value), LogKind.Action);
             HomeByCoords(true);   // atacado no caminho: luta e a coleira continua o caminho até o ponto
+            wpArrivedAt = DateTime.Now;
         }
 
         void Engage(Frame f, Nameplate np, bool far = false)

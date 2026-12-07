@@ -613,18 +613,7 @@ namespace NvsHunting
             host.Controls.Add(rUndo); host.Controls.Add(rClear);
             ShowRoute();
             y += 26;
-            Lbl("Muda de ponto", 6, y + 3, 90, Theme.Muted);
-            var rl = Lbl("", 98, y + 3, 150, Theme.Purple);
-            rl.Cursor = Cursors.Hand;
-            Action showRl = () => rl.Text = "◀ " + cfg.RouteLooks + " volta(s) sem mob ▶";
-            showRl();
-            rl.MouseDown += (s2, e2) =>
-            {
-                int v0 = cfg.RouteLooks + (e2.Button == MouseButtons.Right || e2.X < 20 ? -1 : 1);
-                cfg.RouteLooks = Math.Max(1, Math.Min(5, v0)); cfg.Save(); showRl();
-            };
-            y += 26;
-            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. O início é onde você aperta Iniciar; em cada ponto ele caça em volta e, sem mob, vai para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
+            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto 1; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
             host = settings;
         }
 
@@ -1601,7 +1590,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.00";
+        public const string Version = "2.01";
         [STAThread]
         static void Main(string[] args)
         {
