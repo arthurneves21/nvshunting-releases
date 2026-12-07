@@ -638,7 +638,15 @@ namespace NvsHunting
                             if ((DateTime.Now - wpArrivedAt).TotalSeconds >= 1.5)
                             {
                                 if (!FitToTravel(f)) { Wait(500); continue; }
-                                if (AwayFromWaypoint()) { Step = "Indo para " + WpName(wpIdx); Log("Continuando até " + WpName(wpIdx), LogKind.Action); WalkToWaypoint(); continue; }
+                                // 2.06: bug de 07/12 (Ao vivo: pulava de ponto em ponto a cada 2 s sem andar) — sem ler a posição
+                                // ele achava que já estava no ponto. Agora: sem posição, não troca de ponto; espera conseguir ler.
+                                var cur = PosNow();
+                                if (!cur.HasValue)
+                                {
+                                    WarnOnce("routepos", "Rota: não consigo ler onde estou — os quadradinhos do addon NvsBeacon não aparecem no canto de cima à esquerda e não li as coordenadas do minimapa. Fico aqui caçando até conseguir (veja se o NvsBeacon está ligado na lista de AddOns e dê /reload).", 60);
+                                    Step = "Rota: sem posição"; Wait(1000); continue;
+                                }
+                                if (cur.Value.Dist(home.Value) > cfg.HomeTolerance + 0.15) { Step = "Indo para " + WpName(wpIdx); Log("Continuando até " + WpName(wpIdx), LogKind.Action); WalkToWaypoint(); continue; }
                                 Log("Nenhum mob à vista no ponto " + (wpIdx + 1), LogKind.Info); NextWaypoint(); continue;
                             }
                             Wait(300); continue;   // acabou de chegar: as plaquinhas aparecem em ~1 s
@@ -1189,7 +1197,8 @@ namespace NvsHunting
         {
             if (!HasPos || !home.HasValue) return false;
             if (Beacon.Active) { var rb = HomeByBeacon(force); if (rb.HasValue) return rb.Value; }
-            var start = GameText.ReadCoords(Cap());
+            MapPos? start = null;
+            for (int i = 0; i < 4 && !start.HasValue; i++) { start = GameText.ReadCoords(Cap()); if (!start.HasValue) Wait(250); }   // 2.06: tenta mais de uma vez
             if (!start.HasValue) return false;
             double tol = cfg.HomeTolerance;
             if (start.Value.Dist(home.Value) <= tol + (force ? 0 : 0.1)) return false;
@@ -1570,11 +1579,18 @@ namespace NvsHunting
             return false;
         }
 
+        // 2.06: lê a posição com até 4 tentativas (a leitura do minimapa às vezes falha num quadro só)
         MapPos? PosNow()
         {
-            MapPos p; double fa; var f = Cap();
-            if (Beacon.Read(f, out p, out fa)) return p;
-            return WinOcr.Available ? GameText.ReadCoords(f) : null;
+            for (int i = 0; i < 4; i++)
+            {
+                MapPos p; double fa; var f = Cap();
+                if (Beacon.Read(f, out p, out fa)) return p;
+                var c = WinOcr.Available ? GameText.ReadCoords(f) : null;
+                if (c.HasValue) return c;
+                Wait(250);
+            }
+            return null;
         }
 
         int routeStuck;
