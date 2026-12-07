@@ -1915,11 +1915,23 @@ namespace NvsHunting
             var cur = new[] { Vision.PlayerHp(f), Vision.PlayerMana(f), Vision.PetHp(f) };
             var low = new List<string>();
             bool any = false;
+            double etaMax = 0;
             for (int i = 0; i < 3; i++)
             {
                 if (cur[i] < 0) continue;                        // barra não achada: não trava a caçada por ela
-                double goal = resting ? (restLow[i] ? 0.95 : Need(i)) : Need(i);   // descansando: enche o que estava baixo
-                if (cur[i] < goal) { any = true; low.Add(ResName[i] + " " + (int)(cur[i] * 100) + "%"); }
+                // 1.75: descansando, enche o que estava baixo até dar para mais uma luta com folga (Need + 10%), não mais até 95% sempre
+                double goal = resting && restLow[i] ? Math.Min(0.95, Need(i) + 0.10) : Need(i);
+                if (cur[i] < goal)
+                {
+                    any = true;
+                    string eta = "";
+                    if (resting && restStart != null && restStart[i] >= 0)
+                    {
+                        double secs = (DateTime.Now - restSince).TotalSeconds, rate = secs > 4 ? (cur[i] - restStart[i]) / secs : 0;
+                        if (rate > 0.0005) { double e = (goal - cur[i]) / rate; etaMax = Math.Max(etaMax, e); eta = " (~" + (e >= 60 ? (int)(e / 60) + " min" : (int)Math.Ceiling(e) + " s") + ")"; }
+                    }
+                    low.Add(ResName[i] + " " + (int)(cur[i] * 100) + "% → " + (int)Math.Round(goal * 100) + "%" + eta);
+                }
             }
             if (!any)
             {

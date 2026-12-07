@@ -1094,8 +1094,19 @@ namespace NvsHunting
                 float slide = age < 350 ? (1 - age / 350f) * 13 : 0;
                 float dotsW = 18, lineW = area.Width - 12 - dotsW;
                 var trim = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                // descansando: a linha de cima vira o descanso AO VIVO (vida/mana subindo e quanto falta) em vez de uma linha velha
+                string step = bot.State == RunState.Running ? bot.Step ?? "" : "";
+                bool restLine = step.StartsWith("Descansando");
+                if (restLine)
+                    using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Amber))
+                    {
+                        float ly = cy - 13;
+                        float ph = (Anim.Now % 1400) / 1400f;   // reloginho girando
+                        using (var pen = new Pen(Theme.Amber, 1.3f)) { g.DrawEllipse(pen, area.X, ly + 3, 7, 7); g.DrawLine(pen, area.X + 3.5f, ly + 6.5f, area.X + 3.5f + 2.6f * (float)Math.Cos(ph * 6.283 - 1.57), ly + 6.5f + 2.6f * (float)Math.Sin(ph * 6.283 - 1.57)); }
+                        g.DrawString(step, f, b, new RectangleF(area.X + 11, ly, lineW - 2, 14), trim);
+                    }
                 using (var f = Theme.F(7.5f))
-                    for (int i = 0; i < 2 && i < nItems; i++)
+                    for (int i = 0; i < (restLine ? 1 : 2) && i < nItems; i++)
                     {
                         var it = (KeyValuePair<string, LogKind>)log.Items[nItems - 1 - i];
                         string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
@@ -1314,7 +1325,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.74";
+        public const string Version = "1.75";
         [STAThread]
         static void Main(string[] args)
         {
