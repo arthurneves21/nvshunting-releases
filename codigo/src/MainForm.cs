@@ -240,14 +240,21 @@ namespace NvsHunting
             float d = circ.Width, R = d / 2, cx = circ.X + R, cy = circ.Y + R;
             using (var b = new SolidBrush(Color.FromArgb(15, 26, 18))) g.FillEllipse(b, circ);
             float lim = bot == null ? 0.4f : Math.Max(0.1f, bot.RadarLimit);
-            float scale = R / (lim * 1.6f);                                   // o limite fica a 62% do raio
+            // 1.74: escala em raiz quadrada — mob perto sai de baixo do "você" e fica visível; o limite fica a ~79% do raio
+            float span = lim * 1.6f;
+            float me = small ? 2.5f : 4.5f;                      // "você" bem menor (antes cobria o mob perto)
+            float minR = me + (small ? 3.5f : 6f), edge = small ? R - 3 : R - 5;
+            Func<double, float> radial = dd => (float)Math.Min(edge, minR + (R - minR) * Math.Sqrt(Math.Max(0, dd) / span));
             using (var pen = new Pen(Color.FromArgb(35, 64, 42)))
             {
                 g.DrawEllipse(pen, circ); g.DrawEllipse(pen, cx - R / 3, cy - R / 3, R * 2 / 3, R * 2 / 3);
                 g.DrawLine(pen, cx - R, cy, cx + R, cy); g.DrawLine(pen, cx, cy - R, cx, cy + R);
             }
             using (var pen = new Pen(Color.FromArgb(70, 120, 70)) { DashStyle = DashStyle.Dash })
-                g.DrawEllipse(pen, cx - lim * scale, cy - lim * scale, 2 * lim * scale, 2 * lim * scale);
+            {
+                float lr = radial(lim);
+                g.DrawEllipse(pen, cx - lr, cy - lr, 2 * lr, 2 * lr);
+            }
             bool running = bot != null && bot.State == RunState.Running;
             int now = Anim.Now;
             // varredura igual ao desenho B: gira uma volta a cada 3 s, borda clara na frente e rastro de 60° sumindo (sempre gira; parado fica mais fraca)
@@ -272,10 +279,10 @@ namespace NvsHunting
             {
                 var gp = pos[k];
                 k++;
-                float x = cx + (float)gp[0] * scale, y = cy - (float)gp[1] * scale;
-                double rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
-                float edge = small ? R - 3 : R - 5;
-                if (rr > edge) { x = cx + (float)((x - cx) * edge / rr); y = cy + (float)((y - cy) * edge / rr); }
+                double dd = Math.Sqrt(gp[0] * gp[0] + gp[1] * gp[1]);
+                float rr = radial(dd);
+                double ux = dd > 1e-6 ? gp[0] / dd : 0, uy = dd > 1e-6 ? gp[1] / dd : 1;   // bem em cima de você → aparece logo à frente
+                float x = cx + (float)(ux * rr), y = cy - (float)(uy * rr);
                 Color c = dt.Target ? Color.FromArgb(224, 82, 79) : dt.Diff == Vision.Difficulty.Green ? Color.FromArgb(122, 224, 108) : dt.Diff == Vision.Difficulty.Grey ? Color.FromArgb(141, 134, 166)
                         : dt.Diff == Vision.Difficulty.Orange || dt.Diff == Vision.Difficulty.Red ? Color.FromArgb(255, 140, 60) : Color.FromArgb(255, 207, 106);
                 if (dt.Target)
@@ -297,7 +304,6 @@ namespace NvsHunting
                     if (dt.Hurt) using (var pen = new Pen(Color.FromArgb(224, 82, 79))) g.DrawEllipse(pen, x - 7, y - 7, 14, 14);
                 }
             }
-            float me = small ? 4.5f : 6;
             using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, cx - me, cy - me, 2 * me, 2 * me);
             using (var pen = new Pen(Theme.Text, small ? 1.2f : 1.5f)) g.DrawEllipse(pen, cx - me, cy - me, 2 * me, 2 * me);
             return dots;
@@ -1308,7 +1314,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.73";
+        public const string Version = "1.74";
         [STAThread]
         static void Main(string[] args)
         {
