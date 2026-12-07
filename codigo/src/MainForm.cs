@@ -665,17 +665,82 @@ namespace NvsHunting
         // ---------------- painting ----------------
 
         // 1.71: a janela em si tem os cantos cortados (Region), não só o desenho — antes sobravam os cantos quadrados.
-        const float WinRadius = 10;
+        // 1.72: bordas LISAS. Painel: cantos redondos do próprio Windows 11 (suavizados pelo DWM); no Windows 10 cai no recorte (Region).
+        // Régua: janela "layered" com transparência por pixel (UpdateLayeredWindow) — a pílula é desenhada com anti-serrilhado de verdade.
+        const float WinRadius = 8;
+        bool dwmRound, layered;
+        void SetupDwm()
+        {
+            try
+            {
+                int round = 2;   // DWMWCP_ROUND
+                dwmRound = Native.DwmSetWindowAttribute(Handle, 33, ref round, 4) == 0;
+                int border = Theme.Line.R | (Theme.Line.G << 8) | (Theme.Line.B << 16);   // borda fina do Windows na cor da nossa linha
+                if (dwmRound) Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);
+                if (dwmRound && Region != null) { var old = Region; Region = null; old.Dispose(); }
+            }
+            catch { dwmRound = false; }
+        }
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
             if (Width <= 0 || Height <= 0) return;
-            float rad = compact ? Height / 2f : WinRadius;
-            using (var p = Theme.Round(new RectangleF(0, 0, Width, Height), rad))
+            var old = Region;
+            if (compact || dwmRound) Region = null;
+            else using (var p = Theme.Round(new RectangleF(0, 0, Width, Height), WinRadius)) Region = new Region(p);
+            if (old != null) old.Dispose();
+            if (layered) RenderLayered(); else Invalidate();
+        }
+
+        void SetLayered(bool on)
+        {
+            if (on == layered) return;
+            try
             {
-                var old = Region; Region = new Region(p); if (old != null) old.Dispose();
+                const int GWL_EXSTYLE = -20, WS_EX_LAYERED = 0x80000;
+                int ex = Native.GetWindowLong(Handle, GWL_EXSTYLE);
+                Native.SetWindowLong(Handle, GWL_EXSTYLE, on ? ex | WS_EX_LAYERED : ex & ~WS_EX_LAYERED);
+                layered = on;
+                if (on) RenderLayered();
+                else Native.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);   // INVALIDATE|ERASE|ALLCHILDREN|UPDATENOW
             }
-            Invalidate();
+            catch { layered = false; }
+        }
+
+        // desenha a régua num bitmap com transparência e entrega pronto ao Windows (sem WM_PAINT)
+        Bitmap layerBmp;
+        void RenderLayered()
+        {
+            if (!layered || Width <= 0 || Height <= 0) return;
+            if (layerBmp == null || layerBmp.Width != Width || layerBmp.Height != Height)
+            {
+                if (layerBmp != null) layerBmp.Dispose();
+                layerBmp = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            }
+            using (var g = Graphics.FromImage(layerBmp))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                PaintCompact(g, true);
+            }
+            IntPtr screen = Native.GetDC(IntPtr.Zero), mem = Native.CreateCompatibleDC(screen), hbmp = IntPtr.Zero, oldBmp = IntPtr.Zero;
+            try
+            {
+                hbmp = layerBmp.GetHbitmap(Color.FromArgb(0));
+                oldBmp = Native.SelectObject(mem, hbmp);
+                var size = new Native.SIZE { cx = Width, cy = Height };
+                var src = new Native.POINT();
+                var dst = new Native.POINT { X = Left, Y = Top };
+                var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
+                Native.UpdateLayeredWindow(Handle, screen, ref dst, ref size, mem, ref src, 0, ref blend, 2);   // ULW_ALPHA
+            }
+            finally
+            {
+                Native.ReleaseDC(IntPtr.Zero, screen);
+                if (hbmp != IntPtr.Zero) { Native.SelectObject(mem, oldBmp); Native.DeleteObject(hbmp); }
+                Native.DeleteDC(mem);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -683,7 +748,7 @@ namespace NvsHunting
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             if (compact) { PaintCompact(g); return; }
-            using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), WinRadius - 0.5f)) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
+            if (!dwmRound) using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), WinRadius - 0.5f)) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
             // header
             using (var hb = new LinearGradientBrush(new Rectangle(0, 0, W, HeaderH), Color.FromArgb(44, 32, 74), Theme.Bg, 0f)) g.FillRectangle(hb, 1, 1, W - 2, HeaderH);
             DrawLogo(g, 11, 6, 20);
@@ -870,9 +935,9 @@ namespace NvsHunting
         // Status · mobs · EXP/h · EXP · tempo · nível · pet · mana · alvo + teclas · Ao vivo (letreiro) · mini radar · pausar · abrir.
         string tickText = ""; LogKind tickKind; int tickSince;
 
-        void PaintCompact(Graphics g)
+        void PaintCompact(Graphics g, bool transparent = false)
         {
-            g.Clear(Theme.Bg);
+            if (!transparent) g.Clear(Theme.Bg);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             float rad = Height / 2f - 0.5f;
             using (var p = Theme.Round(r, rad)) using (var b = new SolidBrush(Color.FromArgb(22, 20, 32))) g.FillPath(b, p);
@@ -1047,6 +1112,7 @@ namespace NvsHunting
                 foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet, tabHist }) c.Visible = true;
                 UpdateTabs();
             }
+            SetLayered(on);
             bot.Avoid = Bounds;
             Invalidate();
         }
@@ -1076,7 +1142,7 @@ namespace NvsHunting
         void Animate()
         {
             if (WindowState == FormWindowState.Minimized) return;
-            if (compact) { Invalidate(); return; }
+            if (compact) { if (layered) RenderLayered(); else Invalidate(); return; }
             bool run = bot.State == RunState.Running, moving = Anim.Moving;
             Anim.Moving = false;
             if (moving) Invalidate(new Rectangle(0, 32, W, 120));   // barras/números deslizando
@@ -1126,6 +1192,7 @@ namespace NvsHunting
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            SetupDwm();
             var names = new[] { "F7", "F8", "F9", "F10", "F6" };
             var failed = new List<string>();
             for (int i = 0; i < 5; i++)
@@ -1206,7 +1273,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.71";
+        public const string Version = "1.72";
         [STAThread]
         static void Main(string[] args)
         {
