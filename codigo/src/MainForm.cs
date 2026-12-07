@@ -614,6 +614,11 @@ namespace NvsHunting
             ShowRoute();
             y += 26;
             Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto 1; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
+            y += 58;
+            // 2.02: lista dos pontos da rota (ver, subir/descer, apagar um)
+            routeList = new Panel { Left = 0, Top = y, Width = W - 24, Height = 10, BackColor = Theme.Panel };
+            host.Controls.Add(routeList);
+            ShowRoute();
             host = settings;
         }
 
@@ -769,11 +774,55 @@ namespace NvsHunting
 
         TextBox boxOpener, boxLoop, boxBuff; Label lblSpells, lblRoute; SpellsForm spellsForm;
 
+        Panel routeList; int routeShownAt = -2;
+
         void ShowRoute()
         {
             if (lblRoute == null) return;
-            int n = Bot.ParseRoute(cfg.Route).Count;
+            var pts = Bot.ParseRoute(cfg.Route);
+            int n = pts.Count;
             lblRoute.Text = n == 0 ? "Sem pontos (F12)" : n + (n == 1 ? " ponto" : " pontos") + " (F12 +1)";
+            if (routeList == null) return;
+            int cur = bot.RoutePoint; routeShownAt = cur;
+            routeList.SuspendLayout();
+            foreach (Control c in routeList.Controls.Cast<Control>().ToList()) { routeList.Controls.Remove(c); c.Dispose(); }
+            int y = 0;
+            if (n == 0)
+            {
+                routeList.Controls.Add(new Label { Text = "Nenhum ponto ainda.", Left = 6, Top = 2, Width = 230, Height = 18, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8f) });
+                y = 22;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                int idx = i;
+                bool here = idx == cur;
+                var num = new Label { Text = (idx + 1) + ".", Left = 6, Top = y + 3, Width = 24, Height = 18, ForeColor = here ? Theme.Fel : Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) };
+                var pos = new Label { Text = pts[idx] + (here ? "  ◀ aqui" : ""), Left = 30, Top = y + 3, Width = 128, Height = 18, ForeColor = here ? Theme.Fel : Theme.Text, BackColor = Color.Transparent, Font = Theme.F(8.25f) };
+                var up = new FlatButton { Text = "▲", Accent = Theme.Muted, Bounds = new Rectangle(160, y, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx > 0 };
+                var dn = new FlatButton { Text = "▼", Accent = Theme.Muted, Bounds = new Rectangle(188, y, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx < n - 1 };
+                var del = new FlatButton { Text = "✕", Accent = Theme.Red, Bounds = new Rectangle(216, y, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+                up.Click += (s2, e2) => MoveRoutePoint(idx, -1);
+                dn.Click += (s2, e2) => MoveRoutePoint(idx, 1);
+                del.Click += (s2, e2) =>
+                {
+                    var l = Bot.ParseRoute(cfg.Route); if (idx >= l.Count) return;
+                    l.RemoveAt(idx); cfg.Route = Bot.RouteText(l); cfg.SyncNamedRoute(); ShowRoute();
+                    AddLog("Rota: ponto " + (idx + 1) + " apagado (" + l.Count + " restantes)" + (bot.State != RunState.Stopped ? " — vale no próximo Iniciar" : ""), LogKind.Info);
+                };
+                routeList.Controls.Add(num); routeList.Controls.Add(pos); routeList.Controls.Add(up); routeList.Controls.Add(dn); routeList.Controls.Add(del);
+                y += 26;
+            }
+            routeList.Height = y + 4;
+            routeList.ResumeLayout();
+            if (tab == 2) UpdateTabs();
+        }
+
+        void MoveRoutePoint(int idx, int d)
+        {
+            var l = Bot.ParseRoute(cfg.Route);
+            int j = idx + d; if (idx < 0 || idx >= l.Count || j < 0 || j >= l.Count) return;
+            var t = l[idx]; l[idx] = l[j]; l[j] = t;
+            cfg.Route = Bot.RouteText(l); cfg.SyncNamedRoute(); ShowRoute();
         }
 
         void ShowSpellSummary()
@@ -855,6 +904,7 @@ namespace NvsHunting
         DateTime nextLearnShow = DateTime.MinValue;
         void Refresh2()
         {
+            if (tab == 2 && routeList != null && bot.RoutePoint != routeShownAt) ShowRoute();   // 2.02: marca o ponto atual
             if (lblLearn != null && DateTime.Now >= nextLearnShow)
             {
                 nextLearnShow = DateTime.Now.AddSeconds(3);
@@ -1590,7 +1640,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.01";
+        public const string Version = "2.02";
         [STAThread]
         static void Main(string[] args)
         {

@@ -1507,6 +1507,7 @@ namespace NvsHunting
         int wpIdx, wpDir = 1;
         bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 1 && !cfg.OnlyDefend && HasPos; } }
         DateTime wpArrivedAt = DateTime.MinValue;
+        public int RoutePoint { get { return state != RunState.Stopped && RouteActive ? wpIdx : -1; } }   // 2.02: ponto atual (aba Rota)
 
         public static string RouteText(List<MapPos> l)
         {
