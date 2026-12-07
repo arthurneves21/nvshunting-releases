@@ -488,6 +488,7 @@ namespace NvsHunting
                     var f = Cap();
                     if (DateTime.Now >= nextHistorySave) { nextHistorySave = DateTime.Now.AddMinutes(2); History.Save(CurrentHunt()); learn.Save(); }
                     if ((DateTime.Now - lastPeriodicShot).TotalSeconds >= 60) { lastPeriodicShot = DateTime.Now; Shot("a_cada_minuto"); }
+                    CatchMissedKill(f);
                     if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 3)
                     {
                         // sem barra de vida E sem as barras de ação = não é morte, é a tela de login/carregando (desconectou)
@@ -2006,6 +2007,23 @@ namespace NvsHunting
 
         void GainXp(int n) { Xp += n; LastXpGain = n; LastXpAt = DateTime.Now; }
 
+        // 1.80: rede de segurança pelo "EXP: 139" roxo que sobe do mob morto (print do usuário de 06/12).
+        // A cada volta do laço: se esse texto aparece e nenhum kill foi contado nos últimos 6 s, o mob morreu sem o bot
+        // perceber pela luta (alvo sumiu, pet matou, etc.) → conta o mob e o EXP lido.
+        DateTime floatXpUsedAt = DateTime.MinValue;
+        void CatchMissedKill(Frame f)
+        {
+            if ((DateTime.Now - killAt).TotalSeconds < 6 || (DateTime.Now - floatXpUsedAt).TotalSeconds < 6) return;
+            int n = GameText.ReadFloatXp(f);
+            if (n <= 0) return;
+            floatXpUsedAt = DateTime.Now;
+            Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now;
+            lock (killTimes) killTimes.Add(DateTime.Now);
+            DebuffsOn = new string[0];
+            GainXp(n);
+            Log("Vi o EXP roxo subir (+" + n + " EXP) — mob morto que a luta não tinha contado (" + Kills + ")", LogKind.Good);
+        }
+
         bool xpRead;              // 1.79: o EXP desta luta já foi lido (alvo sumiu mas entrou EXP)
         bool killGaveXp = true;   // o último mob morto deu EXP? (sem EXP e sem barra andando = mob de outro jogador → sem loot)
 
@@ -2023,7 +2041,7 @@ namespace NvsHunting
                 int fx = GameText.ReadFloatXp(f);
                 if (fx > 0)
                 {
-                    killGaveXp = true;
+                    killGaveXp = true; floatXpUsedAt = DateTime.Now;
                     GainXp(fx); chatBase = now; Log("+" + fx + " EXP", LogKind.Good);
                     double d0 = XpBarDelta();
                     if (d0 >= 0.01) learn.AddXpPerLevel(fx / d0);
