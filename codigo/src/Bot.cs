@@ -639,7 +639,7 @@ namespace NvsHunting
                             {
                                 if (!FitToTravel(f)) { Wait(500); continue; }
                                 if (AwayFromWaypoint()) { Step = "Indo para " + WpName(wpIdx); Log("Continuando até " + WpName(wpIdx), LogKind.Action); WalkToWaypoint(); continue; }
-                                Log("Nenhum mob à vista em " + WpName(wpIdx), LogKind.Info); NextWaypoint(); continue;
+                                Log("Nenhum mob à vista no ponto " + (wpIdx + 1), LogKind.Info); NextWaypoint(); continue;
                             }
                             Wait(300); continue;   // acabou de chegar: as plaquinhas aparecem em ~1 s
                         }
@@ -1194,7 +1194,7 @@ namespace NvsHunting
             double tol = cfg.HomeTolerance;
             if (start.Value.Dist(home.Value) <= tol + (force ? 0 : 0.1)) return false;
             Step = "Voltando ao ponto inicial (pelo mapa)";
-            if (!force) Log(string.Format("Estou a {0:0.0} do ponto inicial — voltando pelas coordenadas do mapa", start.Value.Dist(home.Value)), LogKind.Action);
+            Log(string.Format("Estou a {0:0.0} do ponto — andando pelas coordenadas do mapa", start.Value.Dist(home.Value)), LogKind.Action);
             int walked = 0, still = 0, misses = 0, stepMs = 800, worse = 0, steps = 0;
             double startDist = start.Value.Dist(home.Value), best = startDist;
             // 1.82: limite de tempo proporcional à distância (antes: até 40 s andando, mesmo indo para o lado errado)
@@ -1570,11 +1570,41 @@ namespace NvsHunting
             return false;
         }
 
+        MapPos? PosNow()
+        {
+            MapPos p; double fa; var f = Cap();
+            if (Beacon.Read(f, out p, out fa)) return p;
+            return WinOcr.Available ? GameText.ReadCoords(f) : null;
+        }
+
+        int routeStuck;
         void WalkToWaypoint()
         {
+            var a = PosNow();
+            bool r;
             routeWalking = true;
-            try { HomeByCoords(true); } finally { routeWalking = false; }
+            try { r = HomeByCoords(true); } finally { routeWalking = false; }
             wpArrivedAt = DateTime.Now;
+            // 2.05: diagnóstico (bug de 07/12: "Indo para o ponto 3" e ficou parado) — diz no Ao vivo quando não andou
+            var b = PosNow();
+            if (!home.HasValue) return;
+            if (!a.HasValue || !b.HasValue) { Log("Rota: não consegui ler minha posição (farol/minimapa) — não sei andar até " + WpName(wpIdx), LogKind.Warn); return; }
+            double moved = a.Value.Dist(b.Value), left = b.Value.Dist(home.Value);
+            if (left <= cfg.HomeTolerance + 0.15) { routeStuck = 0; Log("Cheguei no ponto " + (wpIdx + 1), LogKind.Good); return; }
+            if (moved < 0.1 && !r)
+            {
+                routeStuck++;
+                Log(string.Format("Rota: não andei (estou em {0}, {1} fica a {2:0.0}; farol {3})", b.Value, WpName(wpIdx), left, Beacon.Active ? "ativo" : "desligado"), LogKind.Warn);
+                if (routeStuck >= 3) { Log("Rota: 3 tentativas sem sair do lugar — pulo para o próximo ponto", LogKind.Warn); routeStuck = 0; NextWaypointNoWalk(); }
+            }
+        }
+
+        void NextWaypointNoWalk()
+        {
+            int n = routePts.Count; if (n < 2) return;
+            int next = cfg.RouteBackForth ? Math.Max(0, Math.Min(n - 1, wpIdx + wpDir)) : (wpIdx + 1) % n;
+            if (cfg.RouteBackForth && (wpIdx + wpDir >= n || wpIdx + wpDir < 0)) { wpDir = -wpDir; next = wpIdx + wpDir; }
+            wpIdx = next; home = routePts[next]; homeFacing = double.NaN; journal.Clear();
         }
         public int RoutePoint { get { return state != RunState.Stopped && RouteActive ? wpIdx : -1; } }   // 2.02: ponto atual (aba Rota)
 
