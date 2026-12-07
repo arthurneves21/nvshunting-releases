@@ -152,6 +152,9 @@ namespace NvsHunting
         // Coordinates text under the minimap (light text).
         public static MapPos? ReadCoords(Frame f)
         {
+            // 1.86: primeiro o farol do addon NvsBeacon (cor exata, sem OCR); o texto do minimapa fica de reserva
+            MapPos bp; double bf;
+            if (Beacon.Read(f, out bp, out bf)) return bp;
             if (f == null || !WinOcr.Available) return null;
             var r = Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1));
             // 1.85: se a 1ª leitura falha, tenta outro corte de cor e outro tamanho (fundo claro do mapa atrapalha)

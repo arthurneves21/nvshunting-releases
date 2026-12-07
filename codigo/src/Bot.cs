@@ -360,6 +360,7 @@ namespace NvsHunting
         bool UnderAttack { get { return MeAttacked || PetAttacked; } }
         int turnSign = 1, lostCount;
         MapPos? lastPos;
+        double homeFacing = double.NaN;
 
         bool HitAfterKill
         {
@@ -645,10 +646,23 @@ namespace NvsHunting
             LoadLearned();
             if (cfg.TurnCalibrated != DateTime.Now.ToString("yyyy-MM-dd")) CalibrateTurn();
             if (!WinOcr.Available) Log("OCR do Windows indisponível (" + WinOcr.Error + "): contagem de EXP desligada.", LogKind.Warn);
-            else
+            // 1.86: farol de posição (addon NvsBeacon) — instala/atualiza sozinho na pasta do WoW aberto
+            {
+                string r = Beacon.Install();
+                MapPos bp0; double bf0;
+                bool on = Beacon.Read(Cap(), out bp0, out bf0);
+                if (on) Log("Farol de posição ativo (addon NvsBeacon): posição e direção exatas", LogKind.Good);
+                else if (r.StartsWith("novo:")) Log("Instalei o addon NvsBeacon no WoW (" + r.Substring(5) + "). Digite /reload no chat do WoW (ou relogue) e, se precisar, marque \"Carregar AddOns desatualizados\" na tela de AddOns. Até lá uso o texto do minimapa.", LogKind.Warn);
+                else if (Beacon.ColorsOff) Log("Vejo os quadradinhos do NvsBeacon, mas as cores chegam alteradas — deixe o Gamma/Brilho/Contraste do WoW no padrão (Opções → Gráficos). Até lá uso o texto do minimapa.", LogKind.Warn);
+                else if (r.StartsWith("ok:")) Log("Addon NvsBeacon instalado mas não estou vendo os quadradinhos no canto de cima à esquerda — ele está ligado na lista de AddOns? (dê /reload)", LogKind.Warn);
+                else Log("Não achei a pasta do WoW para instalar o addon NvsBeacon. Copie a pasta " + r.Substring(7) + " para \"Interface\\AddOns\" do WoW e dê /reload.", LogKind.Warn);
+            }
+            if (WinOcr.Available || Beacon.Active)
             {
                 home = ReadPos(5);
-                if (home.HasValue) Log("Ponto inicial: " + home.Value + " (o bot volta pelo mesmo caminho que andar)", LogKind.Good);
+                MapPos hp0; double hf0;
+                homeFacing = Beacon.Read(Cap(), out hp0, out hf0) ? hf0 : double.NaN;
+                if (home.HasValue) Log("Ponto inicial: " + home.Value + (double.IsNaN(homeFacing) ? "" : string.Format(", olhando para {0:0}°", homeFacing)) + " (o bot volta pelo mesmo caminho que andar)", LogKind.Good);
             }
             Log("Loot pela Tecla de interação (" + cfg.InteractKey + "). No WoW: Opções → Controles → Ativar tecla de interação.", LogKind.Info);
             Checkup(Cap());
@@ -1005,7 +1019,7 @@ namespace NvsHunting
                 {
                     Snap.Pos = p.Value.ToString();
                     double d = p.Value.Dist(home.Value);
-                    if (d <= cfg.HomeTolerance) Log(string.Format("No ponto inicial — conferido ({0} = {1})", p.Value, home.Value), LogKind.Good);
+                    if (d <= (Beacon.Active ? Math.Min(cfg.HomeTolerance, 0.08) : cfg.HomeTolerance)) { Log(string.Format("No ponto inicial — conferido ({0} = {1})", p.Value, home.Value), LogKind.Good); FaceHome(); }
                     else
                     {
                         Log(string.Format("O caminho de volta errou por {0:0.0} ({1} → {2}) — corrigindo pelas coordenadas do mapa", d, p.Value, home.Value), LogKind.Warn);
@@ -1022,7 +1036,8 @@ namespace NvsHunting
         // então ângulo positivo = virar à direita. Devolve true se andou.
         bool HomeByCoords(bool force)
         {
-            if (!WinOcr.Available || !home.HasValue) return false;
+            if ((!WinOcr.Available && !Beacon.Active) || !home.HasValue) return false;
+            if (Beacon.Active) { var rb = HomeByBeacon(force); if (rb.HasValue) return rb.Value; }
             var start = GameText.ReadCoords(Cap());
             if (!start.HasValue) return false;
             double tol = cfg.HomeTolerance;
@@ -1095,6 +1110,83 @@ namespace NvsHunting
                 Log(d <= tol + 0.05 ? "No ponto inicial (pelo mapa)" : string.Format("Parei a {0:0.0} do ponto inicial", d), d <= tol + 0.05 ? LogKind.Good : LogKind.Warn);
             }
             return walked > 0;
+        }
+
+        // 1.86: volta EXATA pelo farol: lê posição e direção, vira para o ponto (malha fechada pela direção) e anda em
+        // passos que encolhem perto do ponto; no fim vira para onde olhava ao dar Iniciar. null = farol sumiu (usa o modo antigo).
+        bool? HomeByBeacon(bool force)
+        {
+            MapPos p; double fa;
+            if (!Beacon.Read(Cap(), out p, out fa) || double.IsNaN(fa)) return null;
+            double tol = Math.Min(cfg.HomeTolerance, 0.08);
+            double startDist = p.Dist(home.Value);
+            if (startDist <= tol + (force ? 0 : 0.1)) { FaceHome(); return false; }
+            Step = "Voltando ao ponto inicial (farol)";
+            Log(string.Format("Estou a {0:0.00} do ponto inicial — voltando direto pelo farol", startDist), LogKind.Action);
+            var walkStart = DateTime.Now;
+            int walked = 0, still = 0, maxWalk = Math.Min(60000, 6000 + (int)(startDist * 9000));
+            double speed = -1;   // unidades do mapa por ms (medido)
+            while (walked < maxWalk)
+            {
+                if (HitSince(walkStart)) { Log("Fui atacado no caminho — paro de andar e luto primeiro", LogKind.Warn); return true; }
+                if (!Beacon.Read(Cap(), out p, out fa) || double.IsNaN(fa)) return null;
+                double tx = home.Value.X - p.X, ty = home.Value.Y - p.Y, dist = Math.Sqrt(tx * tx + ty * ty);
+                if (dist <= tol) break;
+                // direção do WoW: 0 = norte, cresce para a esquerda; no mapa X cresce para o leste e Y para o SUL
+                double want = Math.Atan2(-tx, -ty) * 180 / Math.PI;
+                if (!TurnToFacing(want, dist < 0.3 ? 6 : 10)) return null;
+                int stepMs = speed > 0 ? (int)(dist / speed * 0.9) : 600;
+                stepMs = Math.Max(120, Math.Min(1500, stepMs));
+                MapPos a = p;
+                int w = WalkW(stepMs, walkStart); walked += w;
+                if (w < stepMs) { Log("Apanhando no caminho — paro de andar e luto primeiro", LogKind.Warn); return true; }
+                if (!Beacon.Read(Cap(), out p, out fa)) return null;
+                double moved = a.Dist(p);
+                if (moved < 0.005)
+                {
+                    if (++still >= 3) { Log("Preso voltando pelo farol — parei aqui", LogKind.Warn); break; }
+                    Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }   // pula o obstáculo
+                    TurnMs((still == 1 ? 1 : -1) * (int)(45 / cfg.TurnDegPerSec * 1000));
+                    WalkW(500, walkStart);
+                    continue;
+                }
+                still = 0;
+                double sp = moved / w; speed = speed < 0 ? sp : speed * 0.6 + sp * 0.4;
+            }
+            journal.Clear();
+            Beacon.Read(Cap(), out p, out fa);
+            double d = p.Dist(home.Value);
+            lastPos = p; Snap.Pos = p.ToString(); Snap.HomeDist = d;
+            FaceHome();
+            Log(d <= tol + 0.03 ? string.Format("No ponto inicial pelo farol ({0} = {1})", p, home.Value) : string.Format("Parei a {0:0.00} do ponto inicial", d), d <= tol + 0.03 ? LogKind.Good : LogKind.Warn);
+            return true;
+        }
+
+        void FaceHome() { if (!double.IsNaN(homeFacing)) TurnToFacing(homeFacing, 8); }
+
+        // Vira até a direção do farol ficar a ±tolDeg do alvo (lê, vira, lê de novo). Aprende a velocidade real do giro.
+        bool TurnToFacing(double want, double tolDeg)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                MapPos p; double fa;
+                if (!Beacon.Read(Cap(), out p, out fa) || double.IsNaN(fa)) return false;
+                double d = want - fa;
+                while (d > 180) d -= 360; while (d < -180) d += 360;
+                if (Math.Abs(d) <= tolDeg) return true;
+                int ms = (int)Math.Round(Math.Abs(d) / cfg.TurnDegPerSec * 1000);
+                ms = Math.Max(30, Math.Min(2000, ms));
+                Hold(d > 0 ? cfg.TurnLeftKey : cfg.TurnRightKey, ms);   // ângulo do WoW cresce virando para a esquerda
+                Wait(60);
+                double fb;
+                if (Beacon.Read(Cap(), out p, out fb) && !double.IsNaN(fb) && ms >= 120)
+                {
+                    double turned = Math.Abs(fb - fa); if (turned > 180) turned = 360 - turned;
+                    double rate = turned / (ms / 1000.0);
+                    if (rate > 60 && rate < 720) cfg.TurnDegPerSec = cfg.TurnDegPerSec * 0.7 + rate * 0.3;   // velocidade real do giro, medida
+                }
+            }
+            return true;
         }
 
         // Interrupted while walking back: keep what is still missing (as if we had just walked it out).
