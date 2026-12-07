@@ -3,14 +3,14 @@ B:SetFrameStrata("TOOLTIP")
 B:SetFrameLevel(9999)
 B:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
 local sq = {}
-for i = 1, 4 do sq[i] = B:CreateTexture(nil, "OVERLAY") end
+for i = 1, 5 do sq[i] = B:CreateTexture(nil, "OVERLAY") end
 local function setc(t, r, g, b) if t.SetColorTexture then t:SetColorTexture(r / 255, g / 255, b / 255, 1) else t:SetTexture(r / 255, g / 255, b / 255, 1) end end
 local function layout()
   local u = 1
   if GetPhysicalScreenSize then local _, ph = GetPhysicalScreenSize(); if ph and ph > 0 then u = (768 / ph) / UIParent:GetEffectiveScale() end end
   local s = 6 * u
-  B:SetSize(4 * s, s)
-  for i = 1, 4 do sq[i]:ClearAllPoints(); sq[i]:SetSize(s, s); sq[i]:SetPoint("TOPLEFT", B, "TOPLEFT", (i - 1) * s, 0) end
+  B:SetSize(5 * s, s)
+  for i = 1, 5 do sq[i]:ClearAllPoints(); sq[i]:SetSize(s, s); sq[i]:SetPoint("TOPLEFT", B, "TOPLEFT", (i - 1) * s, 0) end
 end
 local function enc(t, v)
   if not v then setc(t, 0, 0, 0) return end
@@ -38,6 +38,8 @@ B:SetScript("OnUpdate", function(self, el)
   enc(sq[2], x); enc(sq[3], y)
   local f = GetPlayerFacing and GetPlayerFacing()
   enc(sq[4], f and (f / (2 * math.pi)) or nil)
+  -- 1.94: 5º quadradinho = itens que abrem na bolsa (+128 se a tecla de abrir está ligada) e espaços livres
+  if NvsBag then enc(sq[5], (NvsBag.hi * 256 + NvsBag.lo) / 65535) else enc(sq[5], nil) end
 end)
 
 -- 1.88: lista de magias da classe (nome, grau, descrição, nível) para a janela "Classe e magias" do Nvs Hunting.
@@ -180,4 +182,73 @@ A:SetScript("OnEvent", function()
     pcall(showIcons)
     C_Timer.After(6, function() G:Hide() end)
   end)
+end)
+
+-- 1.94: abrir itens da bolsa (mariscos, bolsinhas, caixas de saque…): pedido de 07/12 "para não lotar a bag".
+-- O WoW só deixa usar item com tecla apertada, então o addon deixa um botão seguro pronto com "/use bolsa espaço"
+-- do próximo item que abre, ligado na tecla que o app grava em NvsNeed.lua (NvsOpenKey). O app aperta essa tecla
+-- fora de luta e vê no 5º quadradinho quantos ainda faltam. Item trancado (cofre) fica de fora.
+NvsBag = { hi = 0, lo = 0 }
+local O = CreateFrame("Button", "NvsBeaconOpen", UIParent, "SecureActionButtonTemplate")
+O:SetAttribute("type", "macro"); O:SetAttribute("macrotext", "")
+O:RegisterForClicks("AnyUp", "AnyDown")
+local tip = CreateFrame("GameTooltip", "NvsBeaconTip", nil, "GameTooltipTemplate")
+local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+local numFree = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+local function slotInfo(bag, slot)
+  if C_Container and C_Container.GetContainerItemInfo then
+    local t = C_Container.GetContainerItemInfo(bag, slot)
+    if t then return true, t.hasLoot end
+    return false
+  end
+  local tex, _, _, _, _, lootable = GetContainerItemInfo(bag, slot)
+  return tex ~= nil, lootable
+end
+local function openable(bag, slot)
+  local has, loot = slotInfo(bag, slot)
+  if not has then return false end
+  local can = loot and true or false
+  tip:SetOwner(UIParent, "ANCHOR_NONE"); tip:ClearLines(); tip:SetBagItem(bag, slot)
+  for i = 1, tip:NumLines() do
+    local l = _G["NvsBeaconTipTextLeft" .. i]
+    local t = l and l:GetText()
+    if t then
+      if ITEM_OPENABLE and t == ITEM_OPENABLE then can = true end
+      if LOCKED and t == LOCKED then can = false; break end
+    end
+  end
+  tip:Hide()
+  return can
+end
+local bound = false
+local function scanBags()
+  local n, free, first = 0, 0, nil
+  for bag = 0, 4 do
+    local fr, kind = numFree(bag)
+    if fr and (kind == nil or kind == 0) then free = free + fr end   -- bolsa de almas/munição não conta
+    for slot = 1, (numSlots(bag) or 0) do
+      if openable(bag, slot) then n = n + 1; if not first then first = bag .. " " .. slot end end
+    end
+  end
+  if n > 127 then n = 127 end
+  if free > 255 then free = 255 end
+  NvsBag.hi = n + (bound and 128 or 0); NvsBag.lo = free
+  if not InCombatLockdown() then O:SetAttribute("macrotext", first and ("/use " .. first) or "") end
+end
+local function bindKey()
+  if InCombatLockdown() then return end
+  ClearOverrideBindings(O)
+  bound = false
+  if NvsOpenKey and NvsOpenKey ~= "" then SetOverrideBindingClick(O, true, NvsOpenKey, "NvsBeaconOpen"); bound = true end
+end
+local K = CreateFrame("Frame")
+K:RegisterEvent("PLAYER_ENTERING_WORLD")
+K:RegisterEvent("BAG_UPDATE")
+K:RegisterEvent("PLAYER_REGEN_ENABLED")
+local scanPend = false
+K:SetScript("OnEvent", function(_, ev)
+  if ev == "PLAYER_ENTERING_WORLD" or ev == "PLAYER_REGEN_ENABLED" then pcall(bindKey) end
+  if scanPend then return end
+  scanPend = true
+  C_Timer.After(0.3, function() scanPend = false; pcall(scanBags) end)
 end)

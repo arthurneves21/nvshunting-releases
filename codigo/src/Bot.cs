@@ -174,7 +174,7 @@ namespace NvsHunting
             var old = worker;
             if (old != null && old.IsAlive && old != Thread.CurrentThread) old.Join(3000);
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
-            Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN;
+            Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN; labelBase.Clear(); labelSeenRed = false; nextLabelBase = DateTime.MinValue; rangeKeySlot = -1;
             home = null; lifeTaps = 0; StonesUsed = 0; StonesMade = 0; stoneHave = true; makeStoneNext = DateTime.MinValue; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
             clock.Reset(); clock.Start();
             state = RunState.Running;
@@ -702,6 +702,8 @@ namespace NvsHunting
                 using (var s = typeof(Bot).Assembly.GetManifestResourceStream("buff.png")) buffIcon = new Bitmap(s);
             RelocateMarks(f);
 
+            MeasureLabelBase(f);
+            if (rangeKeySlot >= 0) Log((cfg.ClassSel == "WARLOCK" ? "Bruxo = à distância: " : "Alcance: ") + "ataco do mais longe possível — paro de andar assim que o número da tecla " + RangeKey() + " na barra sai do vermelho", LogKind.Info);
             // Opener icon colour without out-of-range tint.
             var slot = OpenerSlot();
             if (slot >= 0)
@@ -710,7 +712,7 @@ namespace NvsHunting
                 MeasureLoopIdle(f);
                 if (Vision.TargetHp(f) > 0) Log("Já existe um alvo: a referência de alcance foi medida com ele.", LogKind.Warn);
             }
-            else Log("Primeira tecla de ataque não é 1–0: checagem de alcance desligada.", LogKind.Warn);
+            else if (rangeKeySlot < 0) Log("Nenhuma tecla de ataque está nas barras (1–0, -, =, F1–F4, ALT+1–8): checagem de alcance desligada.", LogKind.Warn);
             Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys) + " → " + cfg.KeyLoop + " (loop) · debuff que já está no mob é pulado", LogKind.Info);
             Log("Aprendizado: " + learn.Summary(), LogKind.Info);
 
@@ -720,6 +722,7 @@ namespace NvsHunting
             if (!WinOcr.Available) Log("OCR do Windows indisponível (" + WinOcr.Error + "): contagem de EXP desligada.", LogKind.Warn);
             // 1.86: farol de posição (addon NvsBeacon) — instala/atualiza sozinho na pasta do WoW aberto
             {
+                Beacon.SetOpenKey(cfg.OpenBag ? cfg.KeyOpenBag : "");   // 1.94: tecla de abrir itens da bolsa (NvsNeed.lua)
                 string r = Beacon.Install();
                 MapPos bp0; double bf0;
                 bool on = Beacon.Read(Cap(), out bp0, out bf0);
@@ -798,6 +801,7 @@ namespace NvsHunting
         bool Idle(Frame f)
         {
             if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(15); ReadShards(f); }
+            if (DateTime.Now >= nextLabelBase) { nextLabelBase = DateTime.Now.AddSeconds(20); MeasureLabelBase(f); }
             if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available) { LootSweep(); return true; }
             lootPending = WinOcr.Available ? lootPending : 0;
             if (cfg.ReturnHome && GoHome()) return true;
@@ -850,6 +854,7 @@ namespace NvsHunting
             }
             if (LifeTap(f)) return true;
             if (MakeStone(f)) return true;
+            if (OpenBagItems(f)) return true;
 
             return false;
         }
@@ -2085,12 +2090,61 @@ namespace NvsHunting
         // aprendida (learn.Reach). null = não tem como saber (sem referência do ícone e nada aprendido ainda).
         bool? InRangeNow(Frame f, Nameplate tp)
         {
+            var lab = LabelOutOfRange(f);
+            if (lab == true) { labelSeenRed = true; NoteOutOfRange(f, tp); return false; }
+            if (lab == false && labelSeenRed) { NoteInRange(f, tp); return true; }
             bool tint = !double.IsNaN(rangeBase) && rangeBase >= 0.05 && OpenerSlot() >= 0;
             if (tint && OutOfRange(f)) { NoteOutOfRange(f, tp); return false; }
             double reach = learn.Reach;
             if (tp != null && reach > 0) return PlateDist(f, tp) <= reach * 1.03;
             if (tint) return true;
             return null;
+        }
+
+        // ---- 1.94: alcance pelo rótulo da tecla (fica vermelho fora de alcance) ----
+        // Pedido de 07/12: "as que não conseguem tacar porque ainda estão longe aparecem em vermelho, como a tecla 6 ...
+        // estou com um bruxo, então ele é ranged". O bruxo ataca do mais longe possível: só anda até o rótulo ficar branco.
+        Dictionary<int, int> labelBase = new Dictionary<int, int>();   // vermelho que o ícone já tem parado (sem alvo)
+        DateTime nextLabelBase = DateTime.MinValue, lastInSample = DateTime.MinValue;
+        bool labelSeenRed;        // só confia no "branco = alcança" depois de ver o rótulo vermelho uma vez
+        int rangeKeySlot = -1;    // (barra de cima ? 100 : 0) + botão, da tecla usada para medir o alcance
+
+        // A tecla que mede o alcance: a primeira da sequência que está nas barras (1–0, -, =, F1–F4, ALT+1–8).
+        string RangeKey()
+        {
+            var keys = new List<string>(OpenerKeys);
+            keys.AddRange(SpellBook.SplitKeys(cfg.KeyAttacks));
+            foreach (var k in keys) { bool top; int idx; if (Vision.KeySlot(k, out top, out idx)) return k.Trim(); }
+            return null;
+        }
+
+        void MeasureLabelBase(Frame f)
+        {
+            var k = RangeKey();
+            bool top; int idx;
+            if (k == null || !Vision.KeySlot(k, out top, out idx)) { rangeKeySlot = -1; return; }
+            int id = (top ? 100 : 0) + idx;
+            if (id != rangeKeySlot) labelSeenRed = false;
+            rangeKeySlot = id;
+            if (Vision.TargetHp(f) > 0) return;      // com alvo o rótulo pode estar vermelho: mede só sem alvo
+            labelBase[id] = Vision.LabelRedCount(f, top, idx);
+        }
+
+        // true = rótulo vermelho (não alcança), false = branco, null = não dá para saber.
+        bool? LabelOutOfRange(Frame f)
+        {
+            if (rangeKeySlot < 0) return null;
+            int b;
+            if (!labelBase.TryGetValue(rangeKeySlot, out b)) return null;
+            int red = Vision.LabelRedCount(f, rangeKeySlot >= 100, rangeKeySlot % 100);
+            return red - b >= f.L(5);
+        }
+
+        void NoteInRange(Frame f, Nameplate tp)
+        {
+            if (tp == null || (DateTime.Now - lastInSample).TotalSeconds < 2) return;
+            lastInSample = DateTime.Now;
+            learn.AddIn(PlateDist(f, tp));
         }
 
         void NoteOutOfRange(Frame f, Nameplate tp)
@@ -2129,6 +2183,13 @@ namespace NvsHunting
                 if (walked >= minMs)
                 {
                     var ok = InRangeNow(f, tp);
+                    if (ok == true && walked > 0 && labelSeenRed && cfg.RangeMarginMs > 0)
+                    {
+                        // acabou de entrar no alcance: um passinho a mais, para o mob que anda à toa não sair dele no meio do cast
+                        int m = Math.Min(cfg.RangeMarginMs, 1000);
+                        WalkMs(m); walked += m;
+                        Log(string.Format("No alcance (rótulo da tecla {0} branco) — ataco daqui", RangeKey()), LogKind.Info);
+                    }
                     if (ok == true || (ok == null && walked > 0)) return true;
                 }
                 if (walked >= maxMs) return false;
@@ -2416,6 +2477,58 @@ namespace NvsHunting
         }
 
         // Cria a Pedra de Vida: só FORA de luta, sem pedra, com fragmento de alma (ou sem saber quantos tem).
+        // ---- 1.94: abrir itens da bolsa (mariscos, bolsinhas, caixas de saque) ----
+        // Pedido de 07/12: "achar um jeito de abrir esses itens que são de abrir … de 15 em 15 minutos, sem luta".
+        // Não precisa abrir a bolsa (B): o addon NvsBeacon olha a bolsa sozinho, deixa pronto o "/use" do próximo item
+        // que abre (cofre trancado fica de fora) na tecla cfg.KeyOpenBag e mostra no 5º quadradinho quantos faltam.
+        DateTime nextOpenBag = DateTime.MinValue;
+        bool OpenBagItems(Frame f)
+        {
+            if (!cfg.OpenBag || string.IsNullOrEmpty(cfg.KeyOpenBag) || DateTime.Now < nextOpenBag || InCombat || UnderAttack || HostileAlive(f)) return false;
+            nextOpenBag = DateTime.Now.AddMinutes(Math.Max(1, cfg.OpenBagEveryMin));
+            MapPos bp; double bf;
+            Beacon.Read(f, out bp, out bf);
+            if (!Beacon.BagKnown)
+            {
+                WarnOnce("bagaddon", "Abrir itens da bolsa: o addon NvsBeacon ainda é o antigo — dê /reload no WoW (o app já instalou o novo)", 600);
+                nextOpenBag = DateTime.Now.AddMinutes(1);
+                return false;
+            }
+            if (!Beacon.OpenBound)
+            {
+                WarnOnce("bagkey", "Abrir itens da bolsa: a tecla " + cfg.KeyOpenBag + " ainda não está ligada no WoW — dê /reload", 600);
+                nextOpenBag = DateTime.Now.AddMinutes(1);
+                return false;
+            }
+            if (Beacon.OpenCount <= 0) return false;
+            Step = "Abrindo itens da bolsa";
+            Log(string.Format("Abrindo {0} item(ns) da bolsa (tecla {1})", Beacon.OpenCount, cfg.KeyOpenBag), LogKind.Action);
+            int opened = 0, stuck = 0;
+            for (int i = 0; i < 40 && Beacon.OpenCount > 0; i++)
+            {
+                if (Beacon.FreeSlots == 0) { Log("Bolsa sem espaço — parei de abrir (o que sai do item não cabe)", LogKind.Warn); break; }
+                int before = Beacon.OpenCount;
+                Key(cfg.KeyOpenBag);
+                var end = DateTime.Now.AddMilliseconds(2500);
+                while (DateTime.Now < end)
+                {
+                    Wait(250);
+                    var g = Cap();
+                    if (UnderAttack || HostileAlive(g)) { Log("Atacado abrindo a bolsa — luto primeiro (abro o resto depois)", LogKind.Warn); nextOpenBag = DateTime.Now.AddSeconds(30); return true; }
+                    Beacon.Read(g, out bp, out bf);
+                    if (Beacon.OpenCount < before) break;
+                }
+                if (Beacon.OpenCount < before) { opened++; stuck = 0; Wait(400); continue; }
+                if (++stuck >= 2)
+                {
+                    Log("O item não abriu (talvez a janela de saque ficou aberta — ligue o \"Saque automático\" no WoW)", LogKind.Warn);
+                    break;
+                }
+            }
+            if (opened > 0) Log(string.Format("Abri {0} item(ns) da bolsa · {1} espaço(s) livre(s)", opened, Math.Max(0, Beacon.FreeSlots)), LogKind.Good);
+            return true;
+        }
+
         bool MakeStone(Frame f)
         {
             if (string.IsNullOrEmpty(cfg.KeyMakeStone) || stoneHave || DateTime.Now < makeStoneNext || InCombat || UnderAttack) return false;

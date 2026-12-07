@@ -1,7 +1,7 @@
 ## Interface: 11507, 11508, 20505, 38000, 50500, 110205, 110207, 120000, 120001
 ## Title: NvsBeacon
 ## Notes: PosiÃ§Ã£o e direÃ§Ã£o para o Nvs Hunting (quadradinhos no canto da tela)
-## Version: 2
+## Version: 3
 ## SavedVariables: NvsBeaconDB
 NvsNeed.lua
 NvsBeacon.lua

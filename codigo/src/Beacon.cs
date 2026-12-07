@@ -15,7 +15,7 @@ namespace NvsHunting
 "## Interface: 11507, 11508, 20505, 38000, 50500, 110205, 110207, 120000, 120001\r\n" +
 "## Title: NvsBeacon\r\n" +
 "## Notes: Posição e direção para o Nvs Hunting (quadradinhos no canto da tela)\r\n" +
-"## Version: 2\r\n" +
+"## Version: 3\r\n" +
 "## SavedVariables: NvsBeaconDB\r\n" +
 "NvsNeed.lua\r\n" +
 "NvsBeacon.lua\r\n";
@@ -26,14 +26,14 @@ B:SetFrameStrata(""TOOLTIP"")
 B:SetFrameLevel(9999)
 B:SetPoint(""TOPLEFT"", UIParent, ""TOPLEFT"", 0, 0)
 local sq = {}
-for i = 1, 4 do sq[i] = B:CreateTexture(nil, ""OVERLAY"") end
+for i = 1, 5 do sq[i] = B:CreateTexture(nil, ""OVERLAY"") end
 local function setc(t, r, g, b) if t.SetColorTexture then t:SetColorTexture(r / 255, g / 255, b / 255, 1) else t:SetTexture(r / 255, g / 255, b / 255, 1) end end
 local function layout()
   local u = 1
   if GetPhysicalScreenSize then local _, ph = GetPhysicalScreenSize(); if ph and ph > 0 then u = (768 / ph) / UIParent:GetEffectiveScale() end end
   local s = 6 * u
-  B:SetSize(4 * s, s)
-  for i = 1, 4 do sq[i]:ClearAllPoints(); sq[i]:SetSize(s, s); sq[i]:SetPoint(""TOPLEFT"", B, ""TOPLEFT"", (i - 1) * s, 0) end
+  B:SetSize(5 * s, s)
+  for i = 1, 5 do sq[i]:ClearAllPoints(); sq[i]:SetSize(s, s); sq[i]:SetPoint(""TOPLEFT"", B, ""TOPLEFT"", (i - 1) * s, 0) end
 end
 local function enc(t, v)
   if not v then setc(t, 0, 0, 0) return end
@@ -61,6 +61,8 @@ B:SetScript(""OnUpdate"", function(self, el)
   enc(sq[2], x); enc(sq[3], y)
   local f = GetPlayerFacing and GetPlayerFacing()
   enc(sq[4], f and (f / (2 * math.pi)) or nil)
+  -- 1.94: 5º quadradinho = itens que abrem na bolsa (+128 se a tecla de abrir está ligada) e espaços livres
+  if NvsBag then enc(sq[5], (NvsBag.hi * 256 + NvsBag.lo) / 65535) else enc(sq[5], nil) end
 end)
 
 -- 1.88: lista de magias da classe (nome, grau, descrição, nível) para a janela ""Classe e magias"" do Nvs Hunting.
@@ -204,6 +206,75 @@ A:SetScript(""OnEvent"", function()
     C_Timer.After(6, function() G:Hide() end)
   end)
 end)
+
+-- 1.94: abrir itens da bolsa (mariscos, bolsinhas, caixas de saque…): pedido de 07/12 ""para não lotar a bag"".
+-- O WoW só deixa usar item com tecla apertada, então o addon deixa um botão seguro pronto com ""/use bolsa espaço""
+-- do próximo item que abre, ligado na tecla que o app grava em NvsNeed.lua (NvsOpenKey). O app aperta essa tecla
+-- fora de luta e vê no 5º quadradinho quantos ainda faltam. Item trancado (cofre) fica de fora.
+NvsBag = { hi = 0, lo = 0 }
+local O = CreateFrame(""Button"", ""NvsBeaconOpen"", UIParent, ""SecureActionButtonTemplate"")
+O:SetAttribute(""type"", ""macro""); O:SetAttribute(""macrotext"", """")
+O:RegisterForClicks(""AnyUp"", ""AnyDown"")
+local tip = CreateFrame(""GameTooltip"", ""NvsBeaconTip"", nil, ""GameTooltipTemplate"")
+local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+local numFree = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+local function slotInfo(bag, slot)
+  if C_Container and C_Container.GetContainerItemInfo then
+    local t = C_Container.GetContainerItemInfo(bag, slot)
+    if t then return true, t.hasLoot end
+    return false
+  end
+  local tex, _, _, _, _, lootable = GetContainerItemInfo(bag, slot)
+  return tex ~= nil, lootable
+end
+local function openable(bag, slot)
+  local has, loot = slotInfo(bag, slot)
+  if not has then return false end
+  local can = loot and true or false
+  tip:SetOwner(UIParent, ""ANCHOR_NONE""); tip:ClearLines(); tip:SetBagItem(bag, slot)
+  for i = 1, tip:NumLines() do
+    local l = _G[""NvsBeaconTipTextLeft"" .. i]
+    local t = l and l:GetText()
+    if t then
+      if ITEM_OPENABLE and t == ITEM_OPENABLE then can = true end
+      if LOCKED and t == LOCKED then can = false; break end
+    end
+  end
+  tip:Hide()
+  return can
+end
+local bound = false
+local function scanBags()
+  local n, free, first = 0, 0, nil
+  for bag = 0, 4 do
+    local fr, kind = numFree(bag)
+    if fr and (kind == nil or kind == 0) then free = free + fr end   -- bolsa de almas/munição não conta
+    for slot = 1, (numSlots(bag) or 0) do
+      if openable(bag, slot) then n = n + 1; if not first then first = bag .. "" "" .. slot end end
+    end
+  end
+  if n > 127 then n = 127 end
+  if free > 255 then free = 255 end
+  NvsBag.hi = n + (bound and 128 or 0); NvsBag.lo = free
+  if not InCombatLockdown() then O:SetAttribute(""macrotext"", first and (""/use "" .. first) or """") end
+end
+local function bindKey()
+  if InCombatLockdown() then return end
+  ClearOverrideBindings(O)
+  bound = false
+  if NvsOpenKey and NvsOpenKey ~= """" then SetOverrideBindingClick(O, true, NvsOpenKey, ""NvsBeaconOpen""); bound = true end
+end
+local K = CreateFrame(""Frame"")
+K:RegisterEvent(""PLAYER_ENTERING_WORLD"")
+K:RegisterEvent(""BAG_UPDATE"")
+K:RegisterEvent(""PLAYER_REGEN_ENABLED"")
+local scanPend = false
+K:SetScript(""OnEvent"", function(_, ev)
+  if ev == ""PLAYER_ENTERING_WORLD"" or ev == ""PLAYER_REGEN_ENABLED"" then pcall(bindKey) end
+  if scanPend then return end
+  scanPend = true
+  C_Timer.After(0.3, function() scanPend = false; pcall(scanBags) end)
+end)
 ";
 
         // Lê o farol. pos em unidades do mapa (0..100, igual ao texto do minimapa); facing em graus (0 = norte, cresce virando para a ESQUERDA).
@@ -219,6 +290,9 @@ end)
             double x, y, fa;
             bool okX = Dec(f.Get(w + w / 2, cy), out x), okY = Dec(f.Get(2 * w + w / 2, cy), out y), okF = Dec(f.Get(3 * w + w / 2, cy), out fa);
             if (okF) facingDeg = fa * 360.0;
+            // 1.94: 5º quadradinho (addon novo) = itens que abrem na bolsa (+128 = tecla de abrir ligada) e espaços livres
+            int hi5, lo5;
+            if (DecRaw(f.Get(4 * w + w / 2, cy), out hi5, out lo5)) { OpenCount = hi5 & 127; OpenBound = (hi5 & 128) != 0; FreeSlots = lo5; BagAt = DateTime.Now; }
             if (!okX || !okY) { ColorsOff = true; return false; }
             ColorsOff = false;
             pos = new MapPos(Math.Round(x * 100, 2), Math.Round(y * 100, 2));
@@ -230,6 +304,18 @@ end)
         public static bool Active { get { return (DateTime.Now - LastOk).TotalSeconds < 30; } }
 
         public static double Facing(Frame f) { MapPos p; double fa; Read(f, out p, out fa); return fa; }
+
+        public static int OpenCount = -1, FreeSlots = -1;
+        public static bool OpenBound;
+        public static DateTime BagAt = DateTime.MinValue;
+        public static bool BagKnown { get { return (DateTime.Now - BagAt).TotalSeconds < 10; } }
+        static bool DecRaw(int c, out int hi, out int lo)
+        {
+            hi = Frame.R(c); lo = Frame.G(c);
+            int want = (hi * 7 + lo * 13 + 101) % 256, chk = Frame.B(c);
+            int d = Math.Abs(chk - want); d = Math.Min(d, 256 - d);
+            return d <= 3;
+        }
 
         static bool Magenta(int c) { return Frame.R(c) > 235 && Frame.G(c) < 25 && Frame.B(c) > 235; }
         static bool Dec(int c, out double v)
@@ -264,9 +350,27 @@ end)
             return "falhou:" + copy;
         }
         // 1.88: avisa o addon se faltam ícones (vale no próximo /reload): a grade aparece sozinha por 6 s ao entrar.
-        public static void SetNeedIcons(bool need)
+        static bool needIcons = true;
+        static string openKey = "";
+        public static void SetNeedIcons(bool need) { needIcons = need; WriteNeed(); }
+        // 1.94: tecla de "abrir o próximo item da bolsa" (formato do app, ex. CTRL+F12 → no WoW CTRL-F12). Vale no próximo /reload.
+        public static void SetOpenKey(string appKey) { openKey = WowKey(appKey); WriteNeed(); }
+        public static string WowKey(string appKey)
         {
-            string txt = "NvsNeedIcons = " + (need ? "true" : "false") + "\n";
+            var parts = (appKey ?? "").ToUpperInvariant().Split(new[] { '+' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).ToList();
+            if (parts.Count == 0) return "";
+            string key = parts[parts.Count - 1];
+            if (key.StartsWith("NUM") && key.Length == 4 && char.IsDigit(key[3])) key = "NUMPAD" + key[3];
+            string pre = (parts.Contains("ALT") ? "ALT-" : "") + (parts.Contains("CTRL") ? "CTRL-" : "") + (parts.Contains("SHIFT") ? "SHIFT-" : "");
+            return pre + key;
+        }
+        static string NeedText()
+        {
+            return "NvsNeedIcons = " + (needIcons ? "true" : "false") + "\n" + "NvsOpenKey = \"" + openKey.Replace("\\", "").Replace("\"", "") + "\"\n";
+        }
+        static void WriteNeed()
+        {
+            string txt = NeedText();
             foreach (var dir in WowDirs().Concat(new[] { LastWowDir }).Where(d => !string.IsNullOrEmpty(d)).Distinct())
             {
                 try
@@ -282,7 +386,7 @@ end)
         static void Write(string dir)
         {
             Directory.CreateDirectory(dir);
-            if (!File.Exists(Path.Combine(dir, "NvsNeed.lua"))) File.WriteAllText(Path.Combine(dir, "NvsNeed.lua"), "NvsNeedIcons = true\n");
+            File.WriteAllText(Path.Combine(dir, "NvsNeed.lua"), NeedText());
             File.WriteAllText(Path.Combine(dir, "NvsBeacon.toc"), Toc);
             File.WriteAllText(Path.Combine(dir, "NvsBeacon.lua"), Lua);
         }

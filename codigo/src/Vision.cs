@@ -108,6 +108,9 @@ namespace NvsHunting
         // Action bars: top row and main bar (keys 1..=), icon centres. Defaults from the 1st recording;
         // Vision.LocateBars replaces them with what is on screen (the user moved/resized the bars on 30/11).
         public static int TopRowX = 824, TopRowY = 681, MainRowX = 770, MainRowY = 721, SlotPitch = 33, IconSize = 30, TopCount = 7;
+        // Canto do rótulo da tecla (ex. "6", "a-2") a partir do centro do botão, em px de um botão de 37 (print de 07/12):
+        // x de -3 a +18, y de -15 a -4.
+        public const int LabelX0 = 3, LabelX1 = 18, LabelY0 = 15, LabelY1 = 4;
 
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
         // 1.66: BuffX0 1100→1500 — no print de 06/12 os buffs dele ficam em x 1605..1670 (cabem mais ~3 à esquerda) e a régua do app vai até 1490.
@@ -673,9 +676,9 @@ namespace NvsHunting
             return r >= 75 && r <= 140 && g - r <= -6 && g - r >= -32 && b - g <= -6 && b - g >= -32;
         }
 
-        struct BarLine { public int Y, First, Last, Count; public double Pitch, Mid; }
+        internal struct BarLine { public int Y, First, Last, Count; public double Pitch, Mid; }
 
-        static BarLine? BarLineAt(Frame f, int y)
+        internal static BarLine? BarLineAt(Frame f, int y)
         {
             // runs of tan pixels (gaps up to 2 px merged)
             var starts = new List<int>(); var ends = new List<int>();
@@ -771,7 +774,13 @@ namespace NvsHunting
                 Ref.TopRowY = (int)Math.Round(f.RefY((int)Math.Round(top.Cy)));
                 Ref.TopCount = 12;
             }
-            else Ref.TopCount = 0;
+            else
+            {   // 1.94: a barra de cima (F1–F4, a-1..a-8) fica solta sobre o mundo, sem moldura em cima (print de 07/12):
+                // ela é a fileira logo acima da principal, mesmo X, um passo acima. Só serve para ler o rótulo das teclas.
+                Ref.TopRowX = Ref.MainRowX;
+                Ref.TopRowY = Ref.MainRowY - Ref.SlotPitch;
+                Ref.TopCount = 0;
+            }
             return string.Format("Barras de ação achadas: {0} barra(s), principal em {1},{2}, ícones de {3} px.",
                 bars.Count, Ref.MainRowX, Ref.MainRowY, Ref.IconSize);
         }
@@ -793,6 +802,44 @@ namespace NvsHunting
                     sum += Math.Abs(la - lb); n++;
                 }
             return n == 0 ? 0 : sum / (3.0 * n);
+        }
+
+        // 1.94: tecla → botão da barra, medido no print do usuário de 07/12:
+        // barra de baixo "1".."9","0","-","=" → 0..11; barra de cima "F1".."F4" → 0..3 e "ALT+1".."ALT+8" (rótulo a-1..a-8) → 4..11.
+        public static bool KeySlot(string key, out bool topRow, out int index)
+        {
+            topRow = false; index = -1;
+            var k = (key ?? "").Trim().ToUpperInvariant().Replace(" ", "");
+            if (k.Length == 0) return false;
+            if (k.StartsWith("ALT+") && k.Length == 5 && k[4] >= '1' && k[4] <= '8') { topRow = true; index = 4 + (k[4] - '1'); return true; }
+            if (k.Length == 2 && k[0] == 'F' && k[1] >= '1' && k[1] <= '4') { topRow = true; index = k[1] - '1'; return true; }
+            if (k.Length != 1) return false;
+            char c = k[0];
+            if (c >= '1' && c <= '9') index = c - '1';
+            else if (c == '0') index = 9;
+            else if (c == '-') index = 10;
+            else if (c == '=') index = 11;
+            return index >= 0;
+        }
+
+        // 1.94: o número/rótulo da tecla no canto de cima à direita do botão fica VERMELHO quando a magia não alcança o alvo
+        // (print de 07/12: "6" e "a-2" vermelhos, o resto branco). Conta os pixels desse vermelho (204,26,26 — G≈B, bem
+        // diferente do vermelho/laranja dos desenhos dos ícones) no canto do rótulo. O bot desconta o que o ícone já tem
+        // parado (medido sem alvo), por causa de ícones vermelhos como o a-5.
+        public static int LabelRedCount(Frame f, bool topRow, int index)
+        {
+            var c = SlotCenter(f, topRow, index);
+            double k = Ref.SlotPitch / 42.0;  // botões a cada 42 px no print de 07/12 (o botão em si tem 37)
+            int x0 = c.X - f.L(Ref.LabelX0 * k), x1 = c.X + f.L(Ref.LabelX1 * k);
+            int y0 = c.Y - f.L(Ref.LabelY0 * k), y1 = c.Y - f.L(Ref.LabelY1 * k);
+            int red = 0;
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++)
+                {
+                    int p = f.Get(x, y), r = Frame.R(p), g = Frame.G(p), b = Frame.B(p);
+                    if (r > 150 && g < 70 && Math.Abs(g - b) <= 10 && r > 3 * g + 60) red++;
+                }
+            return red;
         }
 
         public static Point SlotCenter(Frame f, bool topRow, int index)

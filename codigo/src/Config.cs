@@ -39,6 +39,10 @@ namespace NvsHunting
         public string KeyStone = "";         // Pedra de Vida / poção na luta
         public int StoneHp = 35;             // usa com a vida abaixo disso (%)
         public string KeyFunnel = "";        // Funil de Vida (Health Funnel) no pet na luta
+        public bool OpenBag = false;           // 1.94: abrir itens da bolsa (mariscos, bolsinhas) fora de luta
+        public string KeyOpenBag = "CTRL+F12";  // tecla que o addon liga no WoW para abrir o próximo item (troque se já usa)
+        public int OpenBagEveryMin = 15;
+        public int RangeMarginMs = 250;      // 1.94: depois que o rótulo da tecla fica branco, anda mais isso (ms)
         public int FunnelPetHp = 30;         // pet abaixo disso (%)
         public int FunnelMinHp = 55;         // e a minha vida acima disso (%)
         public string KeyDrainSoul = "";     // Drenar Alma no fim da luta (fragmento de alma para invocar o pet)
@@ -117,6 +121,10 @@ namespace NvsHunting
                 sb.AppendLine("StoneHp=" + StoneHp);
                 sb.AppendLine("KeyFunnel=" + KeyFunnel);
                 sb.AppendLine("FunnelPetHp=" + FunnelPetHp);
+                sb.AppendLine("RangeMarginMs=" + RangeMarginMs);
+                sb.AppendLine("OpenBag=" + OpenBag);
+                sb.AppendLine("KeyOpenBag=" + KeyOpenBag);
+                sb.AppendLine("OpenBagEveryMin=" + OpenBagEveryMin);
                 sb.AppendLine("FunnelMinHp=" + FunnelMinHp);
                 sb.AppendLine("KeyDrainSoul=" + KeyDrainSoul);
                 sb.AppendLine("DrainSoulEvery=" + DrainSoulEvery);
@@ -197,6 +205,10 @@ namespace NvsHunting
                 if (kv.TryGetValue("LifeTapMinHp", out v) && int.TryParse(v, out n)) c.LifeTapMinHp = Math.Max(40, Math.Min(100, n));
                 if (kv.TryGetValue("LifeTapMaxMana", out v) && int.TryParse(v, out n)) c.LifeTapMaxMana = Math.Max(5, Math.Min(95, n));
                 if (kv.TryGetValue("StoneHp", out v) && int.TryParse(v, out n)) c.StoneHp = Math.Max(10, Math.Min(70, n));
+                if (kv.TryGetValue("OpenBag", out v) && bool.TryParse(v, out b)) c.OpenBag = b;
+                if (kv.TryGetValue("KeyOpenBag", out v)) c.KeyOpenBag = v.Trim();
+                if (kv.TryGetValue("OpenBagEveryMin", out v) && int.TryParse(v, out n)) c.OpenBagEveryMin = Math.Max(1, Math.Min(120, n));
+                if (kv.TryGetValue("RangeMarginMs", out v) && int.TryParse(v, out n)) c.RangeMarginMs = Math.Max(0, Math.Min(1000, n));
                 if (kv.TryGetValue("FunnelPetHp", out v) && int.TryParse(v, out n)) c.FunnelPetHp = Math.Max(10, Math.Min(80, n));
                 if (kv.TryGetValue("FunnelMinHp", out v) && int.TryParse(v, out n)) c.FunnelMinHp = Math.Max(20, Math.Min(95, n));
                 if (kv.TryGetValue("ClassSel", out v)) c.ClassSel = v.Trim();

@@ -365,10 +365,10 @@ namespace NvsHunting
             foreach (var bb in new[] { btnStart, btnPause, btnStop }) bb.Font = Theme.F(8.5f, FontStyle.Bold);
 
             y = 208;
-            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 78, 24), (s, e) => { tab = 0; UpdateTabs(); });
-            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(97, y, 78, 24), (s, e) => { tab = 1; UpdateTabs(); });
-            Btn(tabHist, "Histórico", "", Theme.Purple, new Rectangle(182, y, 78, 24), (s, e) => { tab = 3; UpdateTabs(); });
-            foreach (var tb in new[] { tabLive, tabSet, tabHist }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
+            // 1.94: aba Histórico tirada a pedido (07/12: "ele não precisa mais"); o arquivo continua só para a média de EXP/h do cartão
+            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 120, 24), (s, e) => { tab = 0; UpdateTabs(); });
+            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(140, y, 120, 24), (s, e) => { tab = 1; UpdateTabs(); });
+            foreach (var tb in new[] { tabLive, tabSet }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
             log.BorderStyle = BorderStyle.None;
@@ -628,6 +628,23 @@ namespace NvsHunting
             y += 24;
             Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 240);
             y += 24;
+            // 1.94: abrir mariscos/bolsinhas fora de luta (o addon liga a tecla no WoW; vale depois de /reload)
+            Check("Abrir itens da bolsa (mariscos…)", cfg.OpenBag, 6, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }, 240);
+            y += 24;
+            Lbl("Tecla p/ abrir", 6, y + 3, 90, Theme.Muted);
+            KBox(cfg.KeyOpenBag, 98, y, v => { cfg.KeyOpenBag = v.Trim(); if (cfg.OpenBag) Beacon.SetOpenKey(cfg.KeyOpenBag); });
+            var ob = Lbl("", 170, y + 3, 80, Theme.Purple);
+            ob.Cursor = Cursors.Hand;
+            Action showOb = () => ob.Text = "◀ " + cfg.OpenBagEveryMin + " min ▶";
+            showOb();
+            ob.MouseDown += (s2, e2) =>
+            {
+                int[] opts = { 5, 10, 15, 20, 30, 60 };
+                int i = Array.IndexOf(opts, cfg.OpenBagEveryMin); if (i < 0) i = 2;
+                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                cfg.OpenBagEveryMin = opts[i]; cfg.Save(); showOb();
+            };
+            y += 26;
             Lbl("Tecla do buff", 6, y + 4, 80, Theme.Muted);
             boxBuff = KBox(cfg.BuffKey, 88, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
             lblBuffMark = Lbl("", 116, y + 4, 130, Theme.Muted);
@@ -1263,7 +1280,7 @@ namespace NvsHunting
             else
             {
                 Bounds = normalBounds;
-                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet, tabHist }) c.Visible = true;
+                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet }) c.Visible = true;
                 UpdateTabs();
             }
             SetLayered(on);
@@ -1465,7 +1482,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.93";
+        public const string Version = "1.94";
         [STAThread]
         static void Main(string[] args)
         {

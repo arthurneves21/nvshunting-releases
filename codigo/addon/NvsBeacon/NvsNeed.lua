@@ -1,1 +1,2 @@
 NvsNeedIcons = true
+NvsOpenKey = ""
