@@ -21,6 +21,7 @@ namespace NvsHunting
         public double HomeDist = -1;   // distância até o ponto inicial no mapa (-1 = sem leitura)
         public string Pos = "—", Home = "—";
         public bool WowFocused;
+        public int Shards = -1;        // 1.92: fragmentos de alma (número em cima do botão de invocar o pet); -1 = sem leitura
     }
 
     sealed class StopSignal : Exception { }
@@ -96,8 +97,9 @@ namespace NvsHunting
                     Snap = new Sensors
                     {
                         Buff = buff, PetHp = Vision.PetHp(f), Combat = old.Combat, TargetHp = Vision.TargetHp(f), Mana = Vision.PlayerMana(f),
-                        Hp = Vision.PlayerHp(f), Pos = old.Pos, Home = old.Home, HomeDist = old.HomeDist, WowFocused = true
+                        Hp = Vision.PlayerHp(f), Pos = old.Pos, Home = old.Home, HomeDist = old.HomeDist, WowFocused = true, Shards = Shards
                     };
+                    if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(4); ReadShards(f); }
                     FeedRadar(f);
                 }
                 catch { }
@@ -173,7 +175,7 @@ namespace NvsHunting
             if (old != null && old.IsAlive && old != Thread.CurrentThread) old.Join(3000);
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN;
-            home = null; lifeTaps = 0; StonesUsed = 0; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
+            home = null; lifeTaps = 0; StonesUsed = 0; StonesMade = 0; stoneHave = true; makeStoneNext = DateTime.MinValue; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
             clock.Reset(); clock.Start();
             state = RunState.Running;
             worker = new Thread(Run) { IsBackground = true, Name = "NvsHuntingBot" };
@@ -448,7 +450,7 @@ namespace NvsHunting
             var s = new Sensors
             {
                 Buff = Snap.Buff, PetHp = pet, Combat = InCombat || PetAttacked, TargetHp = Vision.TargetHp(f), Mana = mana, Hp = hp,
-                Pos = Snap.Pos, HomeDist = Snap.HomeDist, Home = home.HasValue ? home.Value.ToString() : "—", WowFocused = true
+                Pos = Snap.Pos, HomeDist = Snap.HomeDist, Home = home.HasValue ? home.Value.ToString() : "—", WowFocused = true, Shards = Shards
             };
             Snap = s;
         }
@@ -675,6 +677,7 @@ namespace NvsHunting
                 else Log("Não achei a pasta do WoW para instalar o addon NvsBeacon. Copie a pasta " + r.Substring(7) + " para \"Interface\\AddOns\" do WoW e dê /reload.", LogKind.Warn);
             }
             LoadSpellSetup();
+            if (cfg.HasPetSlot) { ReadShards(Cap()); Log(Shards >= 0 ? "Fragmentos de alma: " + Shards + "/14 (número em cima do botão do pet)" : "Não consegui ler o número de almas em cima do botão do pet (marcado com F8)", Shards >= 0 ? LogKind.Good : LogKind.Info); }
             if (WinOcr.Available || Beacon.Active)
             {
                 home = ReadPos(5);
@@ -741,6 +744,7 @@ namespace NvsHunting
 
         bool Idle(Frame f)
         {
+            if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(15); ReadShards(f); }
             if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available) { LootSweep(); return true; }
             lootPending = WinOcr.Available ? lootPending : 0;
             if (cfg.ReturnHome && GoHome()) return true;
@@ -792,6 +796,7 @@ namespace NvsHunting
                 if (!buffOn && DateTime.Now > buffRetryAfter) { Rebuff(); return true; }
             }
             if (LifeTap(f)) return true;
+            if (MakeStone(f)) return true;
 
             return false;
         }
@@ -2266,6 +2271,7 @@ namespace NvsHunting
             if (LootMissed > 0) parts.Add(LootMissed + " corpo(s) sem loot");
             if (lifeTaps > 0) parts.Add(lifeTaps + " Conversão de Vida(s)");
             if (StonesUsed > 0) parts.Add(StonesUsed + " pedra(s)");
+            if (StonesMade > 0) parts.Add(StonesMade + " pedra(s) criada(s)");
             if (FunnelsUsed > 0) parts.Add(FunnelsUsed + " Funil de Vida");
             if (SoulsDrained > 0) parts.Add(SoulsDrained + " fragmento(s) de alma");
             if (Deaths > 0) parts.Add(Deaths + " morte(s)");
@@ -2326,6 +2332,57 @@ namespace NvsHunting
 
         int CastMs(string key) { int c; return keyCast.TryGetValue(key ?? "", out c) ? c : -1; }
 
+        // ---------------- fragmentos de alma e Pedra de Vida (1.92) ----------------
+        public volatile int Shards = -1;          // número em cima do botão de invocar o pet (marcado com F8)
+        DateTime nextShardRead = DateTime.MinValue;
+        bool stoneHave = true;                    // começa achando que tem; usou ou não curou = não tem
+        DateTime makeStoneNext = DateTime.MinValue;
+
+        void ReadShards(Frame f)
+        {
+            if (!cfg.HasPetSlot) return;
+            int n = GameText.ReadButtonCount(f, cfg.PetSlotX, cfg.PetSlotY);
+            if (n >= 0)
+            {
+                if (n != Shards && Shards >= 0 && state == RunState.Running) Log("Fragmentos de alma: " + n + "/14", LogKind.Info);
+                Shards = n;
+            }
+        }
+
+        // Cria a Pedra de Vida: só FORA de luta, sem pedra, com fragmento de alma (ou sem saber quantos tem).
+        bool MakeStone(Frame f)
+        {
+            if (string.IsNullOrEmpty(cfg.KeyMakeStone) || stoneHave || DateTime.Now < makeStoneNext || InCombat || UnderAttack) return false;
+            if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(10); ReadShards(f); }
+            if (Shards == 0) { WarnOnce("noshard", "Sem fragmento de alma para criar a Pedra de Vida — use Drenar Alma no fim dos mobs (papel \"Fim do mob\").", 300); return false; }
+            Step = "Criando a Pedra de Vida";
+            Log("Sem Pedra de Vida — criando outra (tecla " + cfg.KeyMakeStone + (Shards > 0 ? ", " + Shards + " almas" : "") + ")", LogKind.Action);
+            WaitGcd();
+            int s0 = Shards;
+            Key(cfg.KeyMakeStone); lastSpellAt = DateTime.Now;
+            int cast = CastMs(cfg.KeyMakeStone);
+            var end = DateTime.Now.AddMilliseconds(Math.Max(3500, cast + 800));
+            while (DateTime.Now < end)
+            {
+                Wait(250);
+                var g = Cap();
+                if (UnderAttack) { Log("Atacado criando a pedra — luto primeiro", LogKind.Warn); makeStoneNext = DateTime.Now.AddSeconds(5); return true; }
+                if (Vision.ErrorText(g))
+                {
+                    string m = WinOcr.Available ? GameText.ReadErrorText(g).ToLowerInvariant() : "";
+                    // "você já tem" / "não pode carregar mais" = já tem pedra; sem reagente = sem alma
+                    if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg")) { stoneHave = true; Log("O WoW diz que já tenho a Pedra de Vida", LogKind.Info); return true; }
+                    if (m.Contains("fragment") || m.Contains("reagente") || m.Contains("alma")) { Shards = 0; Log("Sem fragmento de alma para a Pedra de Vida", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(2); return true; }
+                    if ((DateTime.Now - lastSpellAt).TotalSeconds > 1) { Log("O WoW não deixou criar a pedra" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " — tento de novo em 1 min", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(1); return true; }
+                }
+            }
+            stoneHave = true; StonesMade++;
+            ReadShards(Cap());
+            Log("Pedra de Vida criada" + (Shards >= 0 ? " (" + Shards + " almas)" : ""), LogKind.Good);
+            return true;
+        }
+        public int StonesMade;
+
         // ---------------- bruxo (1.87) ----------------
         // Tudo só com a tecla preenchida em Ajustes → Bruxo (vazio = desligado). Nada disso puxa mob nem anda.
         DateTime emergNext = DateTime.MinValue;
@@ -2369,14 +2426,16 @@ namespace NvsHunting
         bool WarlockFight(Frame f, double targetHp)
         {
             double me = Vision.PlayerHp(f), pet = Vision.PetHp(f);
-            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= stoneNext)
+            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)))
             {
                 Key(cfg.KeyStone);
                 Log(string.Format("Vida em {0:0}% — Pedra de Vida/poção ({1})", me * 100, cfg.KeyStone), LogKind.Action);
                 Wait(900);
                 double after = Vision.PlayerHp(Cap());
-                if (after >= 0 && after - me >= 0.06) { stoneNext = DateTime.Now.AddMinutes(2); StonesUsed++; Log(string.Format("Curou: vida {0:0}%", after * 100), LogKind.Good); }
-                else { stoneNext = DateTime.Now.AddMinutes(1); WarnOnce("stone", "A Pedra de Vida/poção (" + cfg.KeyStone + ") não curou — acabou? Faça outra (o bot tenta de novo em 1 min).", 180); }
+                // 1.92: a pedra é de UM uso — usou (ou não curou = não tinha) → sem pedra até criar outra fora de luta
+                stoneHave = false;
+                if (after >= 0 && after - me >= 0.06) { stoneNext = DateTime.Now.AddMinutes(2); StonesUsed++; Log(string.Format("Curou: vida {0:0}%" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? "" : " — crio outra pedra quando a luta acabar"), after * 100), LogKind.Good); }
+                else { stoneNext = DateTime.Now.AddMinutes(1); WarnOnce("stone", "A Pedra de Vida/poção (" + cfg.KeyStone + ") não curou — não tinha?" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? " Ponha a magia Criar Pedra de Vida como \"Criar pedra\" em Classe e magias." : " Crio outra fora de luta."), 180); }
                 return true;
             }
             if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= emergNext)

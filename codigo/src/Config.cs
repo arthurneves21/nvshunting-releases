@@ -50,7 +50,8 @@ namespace NvsHunting
         public string WowDir = "";           // pasta do WoW (para achar o WTF com a lista)
         public string KeyAttacks = "";       // magias "Ataque" (uma vez na abertura, depois dos debuffs)
         public string KeyPet = "";           // 1.91: magia de invocar o pet (Classe e magias → Invocar pet); vazio = clique no ícone marcado (F8)
-        public string KeyEmerg = "";         // magia de "Emergência" (cura) com a vida baixa
+        public string KeyEmerg = "";
+        public string KeyMakeStone = "";     // 1.92: Criar Pedra de Vida (fora de luta, sem pedra e com alma)         // magia de "Emergência" (cura) com a vida baixa
         public int HuntRange = 2;            // caçando: 1 perto, 2 média, 3 longe (distância na tela até a plaquinha)
         public bool ClickMoveLoot = true;    // "Mover por clique" ligado no WoW: o F anda sozinho até o corpo (testado pelo usuário em 05/12)
         public int MobLevels = 1;            // caçando: 1 = só verde e amarelo, 2 = até laranja, 3 = todos (cor do nível na plaquinha)
@@ -126,6 +127,7 @@ namespace NvsHunting
                 sb.AppendLine("KeyAttacks=" + KeyAttacks);
                 sb.AppendLine("KeyEmerg=" + KeyEmerg);
                 sb.AppendLine("KeyPet=" + KeyPet);
+                sb.AppendLine("KeyMakeStone=" + KeyMakeStone);
                 sb.AppendLine("HuntRange=" + HuntRange);
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
                 sb.AppendLine("MobLevels=" + MobLevels);
@@ -204,6 +206,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("KeyAttacks", out v)) c.KeyAttacks = v.Trim();
                 if (kv.TryGetValue("KeyEmerg", out v)) c.KeyEmerg = v.Trim();
                 if (kv.TryGetValue("KeyPet", out v)) c.KeyPet = v.Trim();
+                if (kv.TryGetValue("KeyMakeStone", out v)) c.KeyMakeStone = v.Trim();
                 if (kv.TryGetValue("DrainSoulEvery", out v) && int.TryParse(v, out n)) c.DrainSoulEvery = Math.Max(1, Math.Min(50, n));
                 if (kv.TryGetValue("ClickMoveLoot", out v) && bool.TryParse(v, out b)) c.ClickMoveLoot = b;
                 int hr; if (kv.TryGetValue("HuntRange", out v) && int.TryParse(v, out hr) && hr >= 1 && hr <= 3) c.HuntRange = hr;

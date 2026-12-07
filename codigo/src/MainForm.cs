@@ -1149,6 +1149,7 @@ namespace NvsHunting
             vital("Vida", sn.Hp, lifeColor(sn.Hp));
             vital("Mana", sn.Mana, Theme.Blue);
             vital("Pet", sn.PetHp, lifeColor(sn.PetHp));
+            if (sn.Shards >= 0) { txt("Almas", Theme.Muted, false); txt(sn.Shards + "", sn.Shards == 0 ? Theme.Red : Theme.Purple, true); x += 3; }
             txt("Buff", Theme.Muted, false); txt(sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted, true);
             sep();
             vital("Alvo", sn.TargetHp, Theme.Red);
@@ -1464,7 +1465,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.91";
+        public const string Version = "1.92";
         [STAThread]
         static void Main(string[] args)
         {

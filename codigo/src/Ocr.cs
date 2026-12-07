@@ -149,6 +149,29 @@ namespace NvsHunting
         }
         static MapPos? Check(double x, double y) { return x > 100 || y > 100 ? (MapPos?)null : new MapPos(x, y); }
 
+        // 1.92: número branco no canto de baixo à direita de um botão da barra (ex.: fragmentos de alma em cima do
+        // "Evocar Súcubo"). -1 = não deu para ler (sem número ou sem OCR).
+        public static int ReadButtonCount(Frame f, double refX, double refY)
+        {
+            if (f == null || !WinOcr.Available || double.IsNaN(refX) || double.IsNaN(refY)) return -1;
+            int cx = f.X(refX, Anchor.Center), cy = f.Y(refY), h = Math.Max(6, f.L(Ref.IconSize) / 2);
+            var r = Rectangle.FromLTRB(cx - h / 3, cy - 1, cx + h + 3, cy + h + 4);
+            r.Intersect(new Rectangle(0, 0, f.W, f.H));
+            if (r.Width < 6 || r.Height < 6) return -1;
+            foreach (int thr in new[] { 175, 135, 205 })
+            {
+                using (var bmp = WinOcr.Prepare(f, r, c => (Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c))) - thr) / 50.0, 6))
+                    foreach (var line in WinOcr.Lines(bmp))
+                    {
+                        string t = line.Replace('O', '0').Replace('o', '0').Replace('l', '1').Replace('I', '1').Replace('|', '1').Replace('S', '5');
+                        t = Regex.Replace(t, "[^0-9]", "");
+                        int n;
+                        if (t.Length >= 1 && t.Length <= 2 && int.TryParse(t, out n) && n <= 40) return n;
+                    }
+            }
+            return -1;
+        }
+
         // Coordinates text under the minimap (light text).
         public static MapPos? ReadCoords(Frame f)
         {
