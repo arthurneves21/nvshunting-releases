@@ -364,7 +364,7 @@ namespace NvsHunting
             Background("Atualização", CheckUpdate);
             tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); };
             tick.Start();
-            anim.Tick += (s, e) => { KeepOverWow(); Animate(); };
+            anim.Tick += (s, e) => { try { KeepOverWow(); } catch { } Animate(); };
             anim.Start();
             avgXpH = AverageXpHour();
             AddLog("Abra o WoW, posicione o personagem e clique Iniciar (F9).", LogKind.Info);
@@ -664,13 +664,26 @@ namespace NvsHunting
 
         // ---------------- painting ----------------
 
+        // 1.71: a janela em si tem os cantos cortados (Region), não só o desenho — antes sobravam os cantos quadrados.
+        const float WinRadius = 10;
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (Width <= 0 || Height <= 0) return;
+            float rad = compact ? Height / 2f : WinRadius;
+            using (var p = Theme.Round(new RectangleF(0, 0, Width, Height), rad))
+            {
+                var old = Region; Region = new Region(p); if (old != null) old.Dispose();
+            }
+            Invalidate();
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            using (var pen = new Pen(Theme.Line)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-
             if (compact) { PaintCompact(g); return; }
+            using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), WinRadius - 0.5f)) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
             // header
             using (var hb = new LinearGradientBrush(new Rectangle(0, 0, W, HeaderH), Color.FromArgb(44, 32, 74), Theme.Bg, 0f)) g.FillRectangle(hb, 1, 1, W - 2, HeaderH);
             DrawLogo(g, 11, 6, 20);
@@ -861,7 +874,7 @@ namespace NvsHunting
         {
             g.Clear(Theme.Bg);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            float rad = Height / 2f - 1;
+            float rad = Height / 2f - 0.5f;
             using (var p = Theme.Round(r, rad)) using (var b = new SolidBrush(Color.FromArgb(22, 20, 32))) g.FillPath(b, p);
             using (var p = Theme.Round(r, rad)) using (var pen = new Pen(Color.FromArgb(70, 62, 110))) g.DrawPath(pen, p);
             var st = bot.State; var sn = bot.Snap;
@@ -1193,7 +1206,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.70";
+        public const string Version = "1.71";
         [STAThread]
         static void Main(string[] args)
         {
