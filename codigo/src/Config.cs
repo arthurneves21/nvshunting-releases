@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace NvsHunting
@@ -42,7 +43,53 @@ namespace NvsHunting
         public int FinisherHp = 15;          // 1.95: "Fim do mob" (Drenar Vida/Alma) com o mob abaixo disso (%) — pedido de 07/12
         public bool RouteOn = false, RouteBackForth = false;   // 1.98: rota (waypoints)
         public string Route = "";                // "x,y;x,y" (coordenadas do mapa, marcadas com F12)
-        public int RouteLooks = 1;                // voltas olhando em volta sem mob antes de ir para o próximo ponto
+        public int RouteLooks = 1;
+        public string Routes = "";                // 1.99: rotas com nome: "nome|x,y;x,y¦nome|…"
+        public string RouteName = "";             // rota escolhida ("" = sem nome)
+
+        public List<KeyValuePair<string, string>> RouteList()
+        {
+            var l = new List<KeyValuePair<string, string>>();
+            foreach (var part in (Routes ?? "").Split(new[] { '¦' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int bar = part.IndexOf('|');
+                if (bar > 0) l.Add(new KeyValuePair<string, string>(part.Substring(0, bar), part.Substring(bar + 1)));
+            }
+            return l;
+        }
+        void SetRouteList(List<KeyValuePair<string, string>> l)
+        {
+            Routes = string.Join("¦", l.Select(kv => kv.Key + "|" + kv.Value).ToArray());
+        }
+        public static string CleanName(string n) { return (n ?? "").Replace("|", "").Replace("¦", "").Replace("=", "").Replace("\r", "").Replace("\n", "").Trim(); }
+        public void SaveRouteAs(string name)
+        {
+            name = CleanName(name);
+            var l = RouteList();
+            int i = l.FindIndex(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase));
+            var e = new KeyValuePair<string, string>(name, Route ?? "");
+            if (i >= 0) l[i] = e; else l.Add(e);
+            SetRouteList(l); RouteName = name; Save();
+        }
+        public void SelectRoute(string name)
+        {
+            var kv = RouteList().FirstOrDefault(r => r.Key == name);
+            if (kv.Key == null) { RouteName = ""; Route = ""; }
+            else { RouteName = kv.Key; Route = kv.Value; }
+            Save();
+        }
+        public void DeleteRoute(string name)
+        {
+            var l = RouteList(); l.RemoveAll(r => r.Key == name); SetRouteList(l);
+            if (RouteName == name) { RouteName = ""; Route = ""; }
+            Save();
+        }
+        // os pontos mudaram (F12, Apagar último, Limpar): a rota com nome escolhida é atualizada junto
+        public void SyncNamedRoute()
+        {
+            if (string.IsNullOrEmpty(RouteName)) { Save(); return; }
+            SaveRouteAs(RouteName);
+        }                // voltas olhando em volta sem mob antes de ir para o próximo ponto
         public bool OpenBag = false;           // 1.94: abrir itens da bolsa (mariscos, bolsinhas) fora de luta
         public string KeyOpenBag = "CTRL+F12";  // tecla que o addon liga no WoW para abrir o próximo item (troque se já usa)
         public int OpenBagEveryMin = 15;
@@ -131,6 +178,8 @@ namespace NvsHunting
                 sb.AppendLine("RouteBackForth=" + RouteBackForth);
                 sb.AppendLine("Route=" + Route);
                 sb.AppendLine("RouteLooks=" + RouteLooks);
+                sb.AppendLine("Routes=" + Routes);
+                sb.AppendLine("RouteName=" + RouteName);
                 sb.AppendLine("OpenBag=" + OpenBag);
                 sb.AppendLine("KeyOpenBag=" + KeyOpenBag);
                 sb.AppendLine("OpenBagEveryMin=" + OpenBagEveryMin);
@@ -218,6 +267,8 @@ namespace NvsHunting
                 if (kv.TryGetValue("RouteOn", out v) && bool.TryParse(v, out b)) c.RouteOn = b;
                 if (kv.TryGetValue("RouteBackForth", out v) && bool.TryParse(v, out b)) c.RouteBackForth = b;
                 if (kv.TryGetValue("Route", out v)) c.Route = v.Trim();
+                if (kv.TryGetValue("Routes", out v)) c.Routes = v.Trim();
+                if (kv.TryGetValue("RouteName", out v)) c.RouteName = v.Trim();
                 if (kv.TryGetValue("RouteLooks", out v) && int.TryParse(v, out n)) c.RouteLooks = Math.Max(1, Math.Min(5, n));
                 if (kv.TryGetValue("OpenBag", out v) && bool.TryParse(v, out b)) c.OpenBag = b;
                 if (kv.TryGetValue("KeyOpenBag", out v)) c.KeyOpenBag = v.Trim();

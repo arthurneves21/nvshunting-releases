@@ -660,6 +660,49 @@ namespace NvsHunting
             };
             y += 26;
             // 1.98: rota (waypoints) — F12 dentro do WoW marca o ponto onde o personagem está
+            // 1.99: rotas com nome (ficam no config.ini; escolhe com ◀ ▶, salva com nome, exclui)
+            Lbl("Rota", 6, y + 3, 40, Theme.Muted);
+            var rsel = Lbl("", 46, y + 3, 140, Theme.Purple);
+            rsel.Cursor = Cursors.Hand;
+            var rDel = new FlatButton { Text = "Excluir", Accent = Theme.Red, Bounds = new Rectangle(188, y, 56, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            settings.Controls.Add(rDel);
+            y += 26;
+            var rName = new TextBox { Left = 6, Top = y, Width = 140, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), Text = cfg.RouteName };
+            settings.Controls.Add(rName);
+            var rSave = new FlatButton { Text = "Salvar com nome", Accent = Theme.Fel, Bounds = new Rectangle(150, y, 94, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            settings.Controls.Add(rSave);
+            Action showSel = () =>
+            {
+                string nm = string.IsNullOrEmpty(cfg.RouteName) ? "(sem nome)" : cfg.RouteName;
+                if (nm.Length > 16) nm = nm.Substring(0, 15) + "…";
+                rsel.Text = "◀ " + nm + " ▶";
+                rName.Text = cfg.RouteName;
+                ShowRoute();
+            };
+            showSel();
+            rsel.MouseDown += (s2, e2) =>
+            {
+                var names = new List<string> { "" };
+                names.AddRange(cfg.RouteList().Select(kv => kv.Key));
+                int i = names.IndexOf(cfg.RouteName); if (i < 0) i = 0;
+                i = (i + (e2.Button == MouseButtons.Right || e2.X < 20 ? names.Count - 1 : 1)) % names.Count;
+                cfg.SelectRoute(names[i]); showSel();
+                AddLog(names[i].Length == 0 ? "Rota nova (sem nome): marque os pontos com F12 e salve com um nome" : "Rota \"" + names[i] + "\" escolhida (" + Bot.ParseRoute(cfg.Route).Count + " pontos)", LogKind.Info);
+            };
+            rSave.Click += (s2, e2) =>
+            {
+                string nm = Config.CleanName(rName.Text);
+                if (nm.Length == 0) { AddLog("Escreva um nome para a rota na caixa ao lado de \"Salvar com nome\"", LogKind.Warn); return; }
+                cfg.SaveRouteAs(nm); showSel();
+                AddLog("Rota \"" + nm + "\" salva (" + Bot.ParseRoute(cfg.Route).Count + " pontos) — fica guardada, não precisa marcar de novo", LogKind.Good);
+            };
+            rDel.Click += (s2, e2) =>
+            {
+                if (string.IsNullOrEmpty(cfg.RouteName)) { AddLog("Escolha uma rota com nome (◀ ▶) para excluir", LogKind.Warn); return; }
+                string nm = cfg.RouteName; cfg.DeleteRoute(nm); showSel();
+                AddLog("Rota \"" + nm + "\" excluída", LogKind.Info);
+            };
+            y += 28;
             Check("Andar pela rota (pontos com F12)", cfg.RouteOn, 6, y, v => cfg.RouteOn = v, 240);
             y += 24;
             Check("Bate e volta (volta ao contrário)", cfg.RouteBackForth, 6, y, v => cfg.RouteBackForth = v, 240);
@@ -672,10 +715,10 @@ namespace NvsHunting
                 var l = Bot.ParseRoute(cfg.Route);
                 if (l.Count == 0) return;
                 l.RemoveAt(l.Count - 1);
-                cfg.Route = string.Join(";", l.Select(q => q.X.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "," + q.Y.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).ToArray());
-                cfg.Save(); ShowRoute(); AddLog("Rota: último ponto apagado (" + l.Count + " ponto(s))", LogKind.Info);
+                cfg.Route = Bot.RouteText(l);
+                cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: último ponto apagado (" + l.Count + " ponto(s))", LogKind.Info);
             };
-            rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.Save(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
+            rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
             settings.Controls.Add(rUndo); settings.Controls.Add(rClear);
             ShowRoute();
             y += 26;
@@ -1543,7 +1586,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.98";
+        public const string Version = "1.99";
         [STAThread]
         static void Main(string[] args)
         {

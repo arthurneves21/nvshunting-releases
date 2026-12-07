@@ -1502,6 +1502,11 @@ namespace NvsHunting
         int wpIdx, wpDir = 1;
         bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 2 && !cfg.OnlyDefend && HasPos; } }
 
+        public static string RouteText(List<MapPos> l)
+        {
+            return string.Join(";", l.Select(q => q.X.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "," + q.Y.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+        }
+
         public static List<MapPos> ParseRoute(string s)
         {
             var l = new List<MapPos>();
@@ -1530,10 +1535,10 @@ namespace NvsHunting
             var l = ParseRoute(cfg.Route);
             if (l.Count > 0 && l[l.Count - 1].Dist(pos.Value) < 0.3) return "!Esse ponto é quase igual ao último marcado — ande mais um pouco.";
             l.Add(pos.Value);
-            cfg.Route = string.Join(";", l.Select(q => q.X.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "," + q.Y.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).ToArray());
-            cfg.Save();
+            cfg.Route = RouteText(l);
+            cfg.SyncNamedRoute();
             if (state == RunState.Running) Log("Rota: ponto novo vale a partir do próximo Iniciar", LogKind.Info);
-            return "Ponto " + l.Count + " da rota marcado: " + pos.Value;
+            return "Ponto " + l.Count + (string.IsNullOrEmpty(cfg.RouteName) ? "" : " da rota \"" + cfg.RouteName + "\"") + " marcado: " + pos.Value + " (salvo)";
         }
 
         void StartRoute()
@@ -1546,7 +1551,7 @@ namespace NvsHunting
             if (cfg.OnlyDefend) { Log("Rota: no modo \"Só se defender\" eu não ando pela rota", LogKind.Info); return; }
             routePts.Add(home.Value);
             routePts.AddRange(pts);
-            Log(string.Format("Rota: início + {0} ponto(s), {1} — caço em cada ponto e sigo depois de {2} volta(s) sem mob", pts.Count,
+            Log(string.Format((string.IsNullOrEmpty(cfg.RouteName) ? "Rota" : "Rota \"" + cfg.RouteName + "\"") + ": início + {0} ponto(s), {1} — caço em cada ponto e sigo depois de {2} volta(s) sem mob", pts.Count,
                 cfg.RouteBackForth ? "bate e volta (volta pelos mesmos pontos ao contrário)" : "no fim volta direto para o início", Math.Max(1, cfg.RouteLooks)), LogKind.Good);
         }
 
