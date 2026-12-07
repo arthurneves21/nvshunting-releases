@@ -423,7 +423,7 @@ namespace NvsHunting
             anim.Start();
             avgXpH = AverageXpHour();
             AddLog("Abra o WoW, posicione o personagem e clique Iniciar (F9).", LogKind.Info);
-            if (!cfg.HasPetSlot) AddLog("Marque o pet: no WoW, ponha o mouse em cima do ícone de invocar o pet e aperte F8.", LogKind.Warn);
+            if (!cfg.HasPetSlot && string.IsNullOrEmpty(cfg.KeyPet)) AddLog("Marque o pet: no WoW, ponha o mouse em cima do ícone de invocar o pet e aperte F8.", LogKind.Warn);
         }
 
         void Btn(FlatButton b, string text, string glyph, Color accent, Rectangle r, EventHandler click)
@@ -676,7 +676,7 @@ namespace NvsHunting
             spellsForm.IconsSaved = () => bot.IconsSaved;
             spellsForm.Changed += () =>
             {
-                refresh(); ShowSpellSummary();
+                refresh(); ShowSpellSummary(); UpdateMarks();
                 // os campos que o bot usa mudaram pela lista: mostra aqui (sem disparar de novo o salvar)
                 if (boxOpener != null && boxOpener.Text != cfg.KeyOpener) boxOpener.Text = cfg.KeyOpener;
                 if (boxLoop != null && boxLoop.Text != cfg.KeyLoop) boxLoop.Text = cfg.KeyLoop;
@@ -721,8 +721,9 @@ namespace NvsHunting
             bool byKey = !string.IsNullOrEmpty(cfg.BuffKey);
             lblBuffMark.Text = byKey ? "✔ aperta a tecla" : (cfg.HasBuffSlot ? "vazio: clica (F7 ✔)" : "vazio: clica (F7)");
             lblBuffMark.ForeColor = byKey || cfg.HasBuffSlot ? Theme.Fel : Theme.Muted;
-            lblPetMark.Text = cfg.HasPetSlot ? "✔ marcado" : "✖ falta";
-            lblPetMark.ForeColor = cfg.HasPetSlot ? Theme.Fel : Theme.Amber;
+            bool petKey = !string.IsNullOrEmpty(cfg.KeyPet);
+            lblPetMark.Text = petKey ? "✔ tecla " + cfg.KeyPet : cfg.HasPetSlot ? "✔ marcado" : "✖ falta";
+            lblPetMark.ForeColor = petKey || cfg.HasPetSlot ? Theme.Fel : Theme.Amber;
             if (lblLearn != null) { string ls = bot.LearnSummary; if (lblLearn.Text != ls) lblLearn.Text = ls; }
         }
 
@@ -1463,7 +1464,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.90";
+        public const string Version = "1.91";
         [STAThread]
         static void Main(string[] args)
         {

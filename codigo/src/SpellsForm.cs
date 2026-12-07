@@ -393,7 +393,7 @@ namespace NvsHunting
         SpellRole role; readonly KeyBox key = new KeyBox { MinW = 40, MaxW = 66 };
         bool hover, hoverIcon, hoverChip;
         public event Action<SpellEntry, SpellRole, string> BindChanged;
-        static readonly Color[] RoleColors = { Theme.Muted, Theme.Red, Theme.Amber, Theme.Blue, Theme.Fel, Color.FromArgb(90, 160, 255), Color.FromArgb(240, 120, 200), Theme.Purple, Color.FromArgb(255, 140, 70) };
+        static readonly Color[] RoleColors = { Theme.Muted, Theme.Red, Theme.Amber, Theme.Blue, Theme.Fel, Color.FromArgb(90, 160, 255), Color.FromArgb(240, 120, 200), Theme.Purple, Color.FromArgb(255, 140, 70), Color.FromArgb(190, 120, 255) };
 
         bool guessed;   // papel ainda é só a sugestão (acompanha a descrição que chega do site depois)
         public SpellRow(SpellEntry sp, SpellRole role, string k, TipForm tip, bool guessed = false)

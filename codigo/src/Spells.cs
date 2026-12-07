@@ -12,7 +12,7 @@ namespace NvsHunting
     // 1.88: "Classe e magias". A lista vem do PRÓPRIO jogo (addon NvsBeacon grava nome, grau, descrição, nível e ícone de
     // cada magia em SavedVariables ao dar /reload) — nada de nome/descrição inventado. Os ícones vêm da tela: "/nvs icones"
     // no WoW mostra a grade com o número de cada magia e o app recorta e guarda (%AppData%\NvsHunting\icones).
-    public enum SpellRole { None, Debuff, Attack, Loop, Buff, Mana, PetHeal, Finisher, Emergency }
+    public enum SpellRole { None, Debuff, Attack, Loop, Buff, Mana, PetHeal, Finisher, Emergency, Pet }
 
     public sealed class SpellRank
     {
@@ -69,6 +69,8 @@ namespace NvsHunting
                 if (!Harm && !Help && d.Length > 0) { if (Regex.IsMatch(d, "inimigo|dano|o alvo")) Harm = true; else Help = true; }
                 if (n == "disparar" || n == "atirar" || d.Contains("varinha")) return SpellRole.Loop;
                 if (n.StartsWith("drenar alma")) return SpellRole.Finisher;
+                if (Regex.IsMatch(n, "^(evocar|invocar) (súcubo|íncubo|diabrete|emissário|caçador vil|abissal|guarda vil)") || (Regex.IsMatch(n, "^(evocar|invocar)") && Regex.IsMatch(d, "sob o comando|controlad")))
+                    return SpellRole.Pet;
                 if (Regex.IsMatch(n, "^(invocar|evocar|criar|ritual)") || Regex.IsMatch(d, "^(invoca|evoca|cria)|amedronta|medo|aterroriz|fugir|foge|banir")) return SpellRole.None;
                 if (Regex.IsMatch(d, @"(converte|transforma).{0,60}vida.{0,60}mana")) return SpellRole.Mana;
                 if (Regex.IsMatch(d, "(demônio|ajudante|bicho|mascote)") && d.Contains("vida") && !Harm) return SpellRole.PetHeal;
@@ -103,7 +105,7 @@ namespace NvsHunting
         public static string NameOf(string token) { int i = Array.IndexOf(Tokens, token); return i < 0 ? token : Names[i]; }
         public static Color ColorOf(string token) { int i = Array.IndexOf(Tokens, token); return i < 0 ? Color.Gray : Colors[i]; }
 
-        public static readonly string[] RoleNames = { "—", "Debuff no mob", "Ataque", "Loop", "Buff", "Mana", "Cura o pet", "Fim do mob", "Emergência" };
+        public static readonly string[] RoleNames = { "—", "Debuff no mob", "Ataque", "Loop", "Buff", "Mana", "Cura o pet", "Fim do mob", "Emergência", "Invocar pet" };
         public static readonly string[] RoleHelp =
         {
             "Não usar",
@@ -114,7 +116,8 @@ namespace NvsHunting
             "Parado com vida sobrando e mana baixa (Conversão de Vida)",
             "Na luta, pet com vida baixa e você com vida sobrando (Funil de Vida)",
             "Mob com menos de 25% (Drenar Alma: a cada N mobs)",
-            "Na luta, sua vida abaixo do limite (cura/pedra/poção)"
+            "Na luta, sua vida abaixo do limite (cura/pedra/poção)",
+            "Só quando o pet MORRE ou some: aperta e espera a invocação (fora de luta). Precisa de fragmento de alma no caso da Súcubo"
         };
 
         // ---- arquivos ----
@@ -339,6 +342,7 @@ namespace NvsHunting
             var mn = keys(SpellRole.Mana); cfg.KeyLifeTap = mn.Count > 0 ? mn[0] : ""; if (mn.Count > 0) msgs.Add("mana " + mn[0]);
             var ph = keys(SpellRole.PetHeal); cfg.KeyFunnel = ph.Count > 0 ? ph[0] : ""; if (ph.Count > 0) msgs.Add("cura pet " + ph[0]);
             var fn = keys(SpellRole.Finisher); cfg.KeyDrainSoul = fn.Count > 0 ? fn[0] : ""; if (fn.Count > 0) msgs.Add("fim do mob " + fn[0]);
+            var pt = keys(SpellRole.Pet); cfg.KeyPet = pt.Count > 0 ? pt[0] : ""; if (pt.Count > 0) msgs.Add("pet " + pt[0]);
             var em = keys(SpellRole.Emergency); cfg.KeyEmerg = em.Count > 0 ? em[0] : ""; if (em.Count > 0) msgs.Add("emergência " + em[0]);
             return msgs.Count == 0 ? "nenhuma tecla" : string.Join(" · ", msgs.ToArray());
         }

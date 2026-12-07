@@ -834,6 +834,33 @@ namespace NvsHunting
 
         void SummonPet()
         {
+            // 1.91: com a magia de invocar marcada em Classe e magias, aperta a tecla dela (só quando o pet morreu/sumiu)
+            if (!string.IsNullOrEmpty(cfg.KeyPet))
+            {
+                Step = "Invocando o pet";
+                Log("Pet morreu/sumiu — invocando (tecla " + cfg.KeyPet + ")", LogKind.Action);
+                WaitGcd();
+                Key(cfg.KeyPet); lastSpellAt = DateTime.Now;
+                int cast = CastMs(cfg.KeyPet);
+                var until = DateTime.Now.AddMilliseconds(Math.Max(cfg.PetWaitMs, cast > 0 ? cast + 3000 : 0));
+                var started = DateTime.Now;
+                while (DateTime.Now < until)
+                {
+                    Wait(300);
+                    var g = Cap();
+                    if (Vision.PetHp(g) > 0) { Log("Pet de volta", LogKind.Good); return; }
+                    if (UnderAttack) { Log("Atacado no meio da invocação — luto primeiro", LogKind.Warn); petRetryAfter = DateTime.Now.AddSeconds(5); return; }
+                    if ((DateTime.Now - started).TotalSeconds > 1.5 && Vision.ErrorText(g))
+                    {
+                        string m = WinOcr.Available ? GameText.ReadErrorText(g) : "";
+                        Log("O WoW não deixou invocar" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " (sem fragmento de alma? em movimento?) — tento de novo em 30 s", LogKind.Warn);
+                        petRetryAfter = DateTime.Now.AddSeconds(30); return;
+                    }
+                }
+                Log("O pet não apareceu após a tecla " + cfg.KeyPet + ". Tento de novo em 20 s.", LogKind.Warn);
+                petRetryAfter = DateTime.Now.AddSeconds(20);
+                return;
+            }
             if (!cfg.HasPetSlot)
             {
                 WarnOnce("petslot", "Pet morto, mas o ícone de invocar o pet não foi marcado. Ajustes → Marcar pet (F8).");
