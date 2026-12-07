@@ -67,7 +67,8 @@ namespace NvsHunting
 
         // 1.66: parado ou pausado o bot também LÊ a tela (sem apertar nada): vida, mana, pet, alvo, buff, nível e radar,
         // para o painel e a régua nunca ficarem vazios. Só com o WoW em primeiro plano; roda fora da tela do app.
-        int peeking; DateTime nextPeek = DateTime.MinValue, nextIdleBuff = DateTime.MinValue;
+        int peeking; DateTime nextPeek = DateTime.MinValue, nextIdleBuff = DateTime.MinValue, nextGridRead = DateTime.MinValue;
+        public volatile int IconsSaved; public DateTime IconsSavedAt = DateTime.MinValue;
         public void PeekIdle()
         {
             if (state == RunState.Running || DateTime.Now < nextPeek) return;
@@ -85,10 +86,12 @@ namespace NvsHunting
                     if (lv >= 0) LevelFill = lv;
                     var old = Snap;
                     int buff = old.Buff;
-                    if (buffIcon != null && DateTime.Now >= nextIdleBuff)
+                    // 1.88: "/nvs icones" no WoW → grade de ícones no canto: recorta e guarda
+                    ReadIconGrid(f);
+                    if (DateTime.Now >= nextIdleBuff && (buffIcon != null || buffList.Count > 0))
                     {
                         nextIdleBuff = DateTime.Now.AddSeconds(2);
-                        buff = Vision.BuffScore(f, buffIcon, 25) >= 0.6 ? 1 : 0;
+                        buff = buffList.Count > 0 ? (buffList.All(b => Vision.BuffScore(f, b.Icon, 25) >= 0.6) ? 1 : 0) : Vision.BuffScore(f, buffIcon, 25) >= 0.6 ? 1 : 0;
                     }
                     Snap = new Sensors
                     {
@@ -384,7 +387,7 @@ namespace NvsHunting
         DateTime lastMeHit = DateTime.MinValue;
         bool MeAttacked { get { return (DateTime.Now - lastMeHit).TotalSeconds < 4; } }
         DateTime lastMeHitStrong = DateTime.MinValue;
-        DateTime selfDmgUntil = DateTime.MinValue;   // até quando a queda da minha vida é feitiço meu (Sangria, Canal de Vida)
+        DateTime selfDmgUntil = DateTime.MinValue;   // até quando a queda da minha vida é feitiço meu (Conversão de Vida, Funil de Vida)
         // "Só se defender": só vale como ataque uma queda grande (≥ 4%) — bug de 06/12: puxava mob nesse modo.
         bool MeHitForSure { get { return cfg.OnlyDefend ? (DateTime.Now - lastMeHitStrong).TotalSeconds < 4 : MeAttacked; } }   // minha vida caindo de verdade
 
@@ -431,7 +434,7 @@ namespace NvsHunting
                 meHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
                 int n = meHist.Count;
                 double drop = n >= 2 ? meHist.Max(kv => kv.Value) - Math.Max(meHist[n - 1].Value, meHist[n - 2].Value) : 0;
-                if (now < selfDmgUntil) meHist.Clear();          // 1.87: Sangria/Canal de Vida tiram a MINHA vida — não é mob batendo
+                if (now < selfDmgUntil) meHist.Clear();          // 1.87: Conversão de Vida/Funil de Vida tiram a MINHA vida — não é mob batendo
                 else
                 {
                     if (drop >= 0.02) lastMeHit = now;
@@ -534,6 +537,7 @@ namespace NvsHunting
                     if (DateTime.Now >= nextHistorySave) { nextHistorySave = DateTime.Now.AddMinutes(2); History.Save(CurrentHunt()); learn.Save(); }
                     if ((DateTime.Now - lastPeriodicShot).TotalSeconds >= 60) { lastPeriodicShot = DateTime.Now; Shot("a_cada_minuto"); }
                     CatchMissedKill(f);
+                    ReadIconGrid(f);
                     if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 3)
                     {
                         // sem barra de vida E sem as barras de ação = não é morte, é a tela de login/carregando (desconectou)
@@ -652,7 +656,7 @@ namespace NvsHunting
                 if (Vision.TargetHp(f) > 0) Log("Já existe um alvo: a referência de alcance foi medida com ele.", LogKind.Warn);
             }
             else Log("Primeira tecla de ataque não é 1–0: checagem de alcance desligada.", LogKind.Warn);
-            Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys) + " → " + cfg.KeyLoop + " (loop)", LogKind.Info);
+            Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys) + " → " + cfg.KeyLoop + " (loop) · debuff que já está no mob é pulado", LogKind.Info);
             Log("Aprendizado: " + learn.Summary(), LogKind.Info);
 
             journal.Clear(); lootPending = 0; lootSeen = null; tooFar.Clear();
@@ -670,6 +674,7 @@ namespace NvsHunting
                 else if (r.StartsWith("ok:")) Log("Addon NvsBeacon instalado mas não estou vendo os quadradinhos no canto de cima à esquerda — ele está ligado na lista de AddOns? (dê /reload)", LogKind.Warn);
                 else Log("Não achei a pasta do WoW para instalar o addon NvsBeacon. Copie a pasta " + r.Substring(7) + " para \"Interface\\AddOns\" do WoW e dê /reload.", LogKind.Warn);
             }
+            LoadSpellSetup();
             if (WinOcr.Available || Beacon.Active)
             {
                 home = ReadPos(5);
@@ -756,7 +761,29 @@ namespace NvsHunting
                 reloadBuffIcon = false;
                 buffRetryAfter = DateTime.MinValue;
             }
-            if (cfg.AutoBuff && DateTime.Now >= nextBuffCheck)
+            if (cfg.AutoBuff && buffList.Count > 0 && DateTime.Now >= nextBuffCheck)
+            {
+                // 1.88: vários buffs, cada um com o ícone recortado do jogo e a sua tecla (Classe e magias)
+                nextBuffCheck = DateTime.Now.AddSeconds(3);
+                bool all = true;
+                foreach (var b in buffList)
+                {
+                    if (Vision.BuffScore(f, b.Icon, 25) >= 0.6) continue;
+                    all = false;
+                    DateTime ra; if (buffRetry.TryGetValue(b.Name, out ra) && DateTime.Now < ra) continue;
+                    Step = "Renovando " + b.Name;
+                    Log(b.Name + " acabou — renovando (tecla " + b.Key + ")", LogKind.Action);
+                    WaitGcd(); lastSpellAt = DateTime.Now;
+                    Key(b.Key);
+                    var end = DateTime.Now.AddMilliseconds(Math.Max(2500, b.Cast + 2000)); bool ok = false;
+                    while (DateTime.Now < end) { Wait(300); if (Vision.BuffScore(Cap(), b.Icon, 25) >= 0.6) { ok = true; break; } }
+                    if (ok) Log(b.Name + " ativo", LogKind.Good);
+                    else { buffRetry[b.Name] = DateTime.Now.AddSeconds(20); Log("Não vi o ícone de " + b.Name + " perto do minimapa depois da tecla " + b.Key + " — tento de novo em 20 s", LogKind.Warn); }
+                    return true;
+                }
+                buffOn = all; Snap.Buff = all ? 1 : 0;
+            }
+            else if (cfg.AutoBuff && DateTime.Now >= nextBuffCheck)
             {
                 nextBuffCheck = DateTime.Now.AddSeconds(3);
                 double sc = Vision.BuffScore(f, buffIcon, 25);
@@ -1598,13 +1625,48 @@ namespace NvsHunting
         // Abertura: aplica cada tecla (3, depois 2) e CONFERE que o ícone dela apareceu embaixo do quadro do alvo.
         // Bug de 05/12 (print do usuário): só o 2 estava no mob, o 3 tinha sumido e o bot não reaplicava —
         // ele contava ícones e só reaplicava o 2. Agora cada tecla tem o seu ícone aprendido (Learning.DebuffSig).
+        // 1.88: a sequência é a ordem que o usuário arrastou em "Classe e magias" (campo Ataques). Debuff que JÁ está no
+        // mob não é tacado de novo (pedido: "quando o mob já tiver com o debuff, não precisa tacar, daí é só o 1").
+        // Ataque (sem debuff) vai uma vez, esperando o tempo de conjurar. Depois, o loop (1).
+        HashSet<string> AttackSet { get { return new HashSet<string>(SpellBook.SplitKeys(cfg.KeyAttacks), StringComparer.OrdinalIgnoreCase); } }
+        string[] DebuffSeq { get { var a = AttackSet; return OpenerKeys.Where(k => !a.Contains(k)).ToArray(); } }
+
         bool Opener()
         {
-            var keys = OpenerKeys;
+            var keys = OpenerKeys; var attacks = AttackSet;
+            bool firstDone = false;
             for (int i = 0; i < keys.Length; i++)
-                if (!NextSpell(keys[i], i == 0)) return false;
+            {
+                string k = keys[i];
+                var f0 = Cap();
+                if (!HostileAlive(f0)) return false;
+                if (attacks.Contains(k)) { if (!CastOnce(k)) return false; firstDone = true; continue; }
+                if (KeyOnTarget(k, Vision.TargetDebuffSigs(f0)) == true) { Log("O " + k + " já está no mob — pulando", LogKind.Info); continue; }
+                if (!NextSpell(k, !firstDone)) return false;
+                firstDone = true;
+            }
             WaitGcd();
             return HostileAlive(Cap());
+        }
+
+        // Ataque sem debuff para conferir: aperta uma vez e espera o tempo de conjurar (lido do jogo) ou ~1,7 s.
+        bool CastOnce(string k)
+        {
+            WaitGcd();
+            if (!HostileAlive(Cap())) return false;
+            Key(k); lastSpellAt = DateTime.Now;
+            int cast = CastMs(k);
+            Log("Ataque " + k, LogKind.Action);
+            var end = DateTime.Now.AddMilliseconds(cast > 0 ? cast + 350 : 1700);
+            while (DateTime.Now < end)
+            {
+                Wait(120); var g = Cap();
+                if (!HostileAlive(g)) return false;
+                string ek = ErrorKind(g);
+                if (ek == "frente") { Point? p = null; FixFacing(ref p, k); break; }
+                if (ek == "alcance") { if (DropIfOutOfRange(g, ek, null)) return false; break; }
+            }
+            return true;
         }
 
         const double SigSame = 0.06, SigMatch = 0.085;
@@ -1627,14 +1689,14 @@ namespace NvsHunting
         List<string> MissingKeys(List<double[]> icons)
         {
             var miss = new List<string>(); var unknown = new List<string>();
-            foreach (var k in OpenerKeys)
+            foreach (var k in DebuffSeq)
             {
                 var on = KeyOnTarget(k, icons);
                 if (on == false) miss.Add(k); else if (on == null) unknown.Add(k);
             }
             // sem o ícone aprendido: confere pela quantidade (precisa de um ícone por tecla)
-            if (unknown.Count > 0 && icons.Count < OpenerKeys.Length) miss.AddRange(unknown);
-            return OpenerKeys.Where(miss.Contains).ToList();
+            if (unknown.Count > 0 && icons.Count < DebuffSeq.Length) miss.AddRange(unknown);
+            return DebuffSeq.Where(miss.Contains).ToList();
         }
 
         // Depois de apertar a tecla: o ícone dela apareceu? Um ícone novo sozinho = é o dela (aprende/atualiza o desenho).
@@ -2095,7 +2157,7 @@ namespace NvsHunting
                     if (WarlockFight(f, hp)) { lastChange = DateTime.Now; continue; }
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
                     var missing = MissingKeys(Vision.TargetDebuffSigs(f));
-                    DebuffKeys = OpenerKeys; DebuffsOn = OpenerKeys.Where(k => !missing.Contains(k)).ToArray();
+                    DebuffKeys = DebuffSeq; DebuffsOn = DebuffSeq.Where(k => !missing.Contains(k)).ToArray();
                     if (missing.Count > 0) { if (debuffLowSince == DateTime.MaxValue) debuffLowSince = DateTime.Now; }
                     else debuffLowSince = DateTime.MaxValue;
                     if (debuffLowSince != DateTime.MaxValue && (DateTime.Now - debuffLowSince).TotalSeconds > 1.0
@@ -2175,23 +2237,78 @@ namespace NvsHunting
             if (Kills > 0) parts.Add(string.Format("{0:0} s por mob (com descanso)", clock.Elapsed.TotalSeconds / Kills));
             if (Copper > 0 || Items > 0) parts.Add(History.Money(Copper) + " · " + Items + " itens");
             if (LootMissed > 0) parts.Add(LootMissed + " corpo(s) sem loot");
-            if (lifeTaps > 0) parts.Add(lifeTaps + " Sangria(s)");
+            if (lifeTaps > 0) parts.Add(lifeTaps + " Conversão de Vida(s)");
             if (StonesUsed > 0) parts.Add(StonesUsed + " pedra(s)");
-            if (FunnelsUsed > 0) parts.Add(FunnelsUsed + " Canal de Vida");
+            if (FunnelsUsed > 0) parts.Add(FunnelsUsed + " Funil de Vida");
             if (SoulsDrained > 0) parts.Add(SoulsDrained + " fragmento(s) de alma");
             if (Deaths > 0) parts.Add(Deaths + " morte(s)");
             return "Resumo: " + string.Join(" · ", parts.ToArray());
         }
 
+        // ---------------- Classe e magias (1.88) ----------------
+        sealed class BuffSpell { public string Name, Key; public Bitmap Icon; public int Cast; }
+        readonly List<BuffSpell> buffList = new List<BuffSpell>();
+        readonly Dictionary<string, DateTime> buffRetry = new Dictionary<string, DateTime>();
+        readonly Dictionary<string, int> keyCast = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // tecla → tempo de conjurar (ms)
+        int finisherEvery = 3;
+
+        // grade de ícones na tela (/nvs icones ou automática ao dar /reload): recorta e guarda
+        void ReadIconGrid(Frame f)
+        {
+            if (DateTime.Now < nextGridRead || !SpellBook.GridVisible(f)) return;
+            nextGridRead = DateTime.Now.AddSeconds(3);
+            int n = SpellBook.ReadGrid(f);
+            if (n <= 0) return;
+            IconsSaved += n; IconsSavedAt = DateTime.Now;
+            Log("Guardei " + n + " ícones de magias do WoW (Classe e magias)", LogKind.Good);
+            SpellBook.ForgetMissing();
+            SpellBook.UpdateNeedIcons(cfg);
+        }
+
+        void LoadSpellSetup()
+        {
+            buffList.Clear(); buffRetry.Clear(); keyCast.Clear(); finisherEvery = cfg.DrainSoulEvery;
+            if (!string.IsNullOrEmpty(Beacon.LastWowDir) && cfg.WowDir != Beacon.LastWowDir) { cfg.WowDir = Beacon.LastWowDir; cfg.Save(); }
+            var game = SpellBook.Load(SpellBook.WowDirs(cfg));
+            SpellBook.UpdateNeedIcons(cfg, game);
+            var all = Catalog.Merge(game);
+            if (string.IsNullOrEmpty(cfg.ClassSel)) return;
+            ClassData cd;
+            all.TryGetValue(cfg.ClassSel, out cd);
+            if (cd == null) { Log("Classe e magias: ainda não li a lista do " + SpellBook.NameOf(cfg.ClassSel) + " (dê /reload no WoW com o addon NvsBeacon)", LogKind.Info); return; }
+            var used = new List<string>();
+            foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
+            {
+                var e = SpellBook.Find(cd, kv.Key);
+                string key = kv.Value.Value;
+                if (e == null || key.Length == 0 || kv.Value.Key == SpellRole.None) continue;
+                keyCast[key] = e.Top.Cast;
+                used.Add(key + " " + e.Name + " (" + SpellBook.RoleNames[(int)kv.Value.Key] + ")");
+                if (kv.Value.Key == SpellRole.Buff)
+                {
+                    var ic = SpellBook.Icon(e);
+                    Bitmap mine = null;
+                    if (ic != null) try { lock (ic) mine = new Bitmap(ic); } catch { }   // cópia só do bot (a tela desenha a original)
+                    if (mine != null) buffList.Add(new BuffSpell { Name = e.Name, Key = key, Icon = mine, Cast = e.Top.Cast });
+                    else Log("Buff " + e.Name + ": ainda não tenho o ícone — digite /nvs icones no WoW com o bot parado", LogKind.Warn);
+                }
+                if (kv.Value.Key == SpellRole.Finisher && e.Name.IndexOf("alma", StringComparison.OrdinalIgnoreCase) < 0) finisherEvery = 1;
+            }
+            if (used.Count > 0) Log("Magias (" + SpellBook.NameOf(cfg.ClassSel) + "): " + string.Join(" · ", used.ToArray()), LogKind.Info);
+        }
+
+        int CastMs(string key) { int c; return keyCast.TryGetValue(key ?? "", out c) ? c : -1; }
+
         // ---------------- bruxo (1.87) ----------------
         // Tudo só com a tecla preenchida em Ajustes → Bruxo (vazio = desligado). Nada disso puxa mob nem anda.
+        DateTime emergNext = DateTime.MinValue;
         DateTime lifeTapNext = DateTime.MinValue, stoneNext = DateTime.MinValue, funnelNext = DateTime.MinValue;
         int killsSinceSoul, lifeTaps;
         bool soulThisFight;
         public int LifeTapsUsed { get { return lifeTaps; } }
         public int StonesUsed, FunnelsUsed, SoulsDrained;
 
-        // Sangria (Life Tap): parado e fora de luta, vida sobrando e mana baixa → troca vida por mana (bruxo descansa menos).
+        // Conversão de Vida (Life Tap): parado e fora de luta, vida sobrando e mana baixa → troca vida por mana (bruxo descansa menos).
         // Nunca deixa a vida cair abaixo de "Caça com vida" + 5%, senão ele ia descansar a vida que acabou de gastar.
         bool LifeTap(Frame f)
         {
@@ -2204,7 +2321,7 @@ namespace NvsHunting
             selfDmgUntil = DateTime.Now.AddSeconds(2.2);
             Key(cfg.KeyLifeTap);
             lastSpellAt = DateTime.Now; lifeTapNext = DateTime.Now.AddMilliseconds(1600); lifeTaps++;
-            Step = "Sangria (vida → mana)";
+            Step = "Conversão de Vida (vida → mana)";
             Wait(400);
             var g = Cap();
             double hp2 = Vision.PlayerHp(g), mana2 = Vision.PlayerMana(g);
@@ -2213,14 +2330,14 @@ namespace NvsHunting
             {
                 // não mexeu em nada: tecla errada, sem mana/vida, ou fora do alcance da barra — tenta de novo só daqui a 1 min
                 lifeTapNext = DateTime.Now.AddMinutes(1);
-                WarnOnce("lifetap", "Apertei a Sangria (" + cfg.KeyLifeTap + ") e nem a vida nem a mana mudaram — confira a tecla em Ajustes → Bruxo.", 300);
+                WarnOnce("lifetap", "Apertei a Conversão de Vida (" + cfg.KeyLifeTap + ") e nem a vida nem a mana mudaram — confira a tecla em Ajustes → Bruxo.", 300);
                 return false;
             }
-            Log(string.Format("Sangria: vida {0:0}% → mana {1:0}%", hp2 * 100, mana2 * 100), LogKind.Action);
+            Log(string.Format("Conversão de Vida: vida {0:0}% → mana {1:0}%", hp2 * 100, mana2 * 100), LogKind.Action);
             return true;
         }
 
-        // Na luta: Pedra de Vida com a vida baixa, Canal de Vida no pet apanhando, Drenar Alma no fim do mob.
+        // Na luta: Pedra de Vida com a vida baixa, Funil de Vida no pet apanhando, Drenar Alma no fim do mob.
         // true = fez alguma coisa (o laço da luta volta a olhar a tela do zero).
         bool WarlockFight(Frame f, double targetHp)
         {
@@ -2235,6 +2352,20 @@ namespace NvsHunting
                 else { stoneNext = DateTime.Now.AddMinutes(1); WarnOnce("stone", "A Pedra de Vida/poção (" + cfg.KeyStone + ") não curou — acabou? Faça outra (o bot tenta de novo em 1 min).", 180); }
                 return true;
             }
+            if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= emergNext)
+            {
+                // 1.88: cura da classe (Classe e magias → Emergência): conjura e espera o tempo dela
+                WaitGcd();
+                Key(cfg.KeyEmerg); lastSpellAt = DateTime.Now;
+                Log(string.Format("Vida em {0:0}% — cura de emergência ({1})", me * 100, cfg.KeyEmerg), LogKind.Action);
+                int cast = CastMs(cfg.KeyEmerg);
+                Wait(Math.Max(900, cast + 400));
+                double after = Vision.PlayerHp(Cap());
+                emergNext = DateTime.Now.AddSeconds(after >= 0 && after - me >= 0.05 ? 6 : 20);
+                loopActiveAt = DateTime.MinValue;
+                if (HostileAlive(Cap())) EnsureLoopOn();
+                return true;
+            }
             if (!string.IsNullOrEmpty(cfg.KeyFunnel) && pet >= 0 && pet < cfg.FunnelPetHp / 100.0 && me >= cfg.FunnelMinHp / 100.0
                 && targetHp > 0.15 && DateTime.Now >= funnelNext)
             {
@@ -2242,7 +2373,7 @@ namespace NvsHunting
                 return true;
             }
             if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < 0.25
-                && killsSinceSoul >= cfg.DrainSoulEvery - 1 && (me < 0 || me > 0.30))
+                && killsSinceSoul >= finisherEvery - 1 && (me < 0 || me > 0.30))
             {
                 soulThisFight = true;
                 DrainSoul();
@@ -2251,11 +2382,11 @@ namespace NvsHunting
             return false;
         }
 
-        // Canal de Vida: canaliza (o 1 desligaria) até o pet passar de 75%, a minha vida cair 10% abaixo do limite ou 9 s.
+        // Funil de Vida: canaliza (o 1 desligaria) até o pet passar de 75%, a minha vida cair 10% abaixo do limite ou 9 s.
         void HealPet(double pet0)
         {
-            Step = "Canal de Vida no pet";
-            Log(string.Format("Pet em {0:0}% — Canal de Vida ({1})", pet0 * 100, cfg.KeyFunnel), LogKind.Action);
+            Step = "Funil de Vida no pet";
+            Log(string.Format("Pet em {0:0}% — Funil de Vida ({1})", pet0 * 100, cfg.KeyFunnel), LogKind.Action);
             WaitGcd();
             selfDmgUntil = DateTime.Now.AddSeconds(10);
             Key(cfg.KeyFunnel); lastSpellAt = DateTime.Now; FunnelsUsed++;
@@ -2270,7 +2401,7 @@ namespace NvsHunting
             }
             selfDmgUntil = DateTime.Now.AddSeconds(1.2);
             funnelNext = DateTime.Now.AddSeconds(pet > pet0 + 0.05 ? 8 : 30);
-            if (pet >= 0 && pet <= pet0 + 0.02) WarnOnce("funnel", "O Canal de Vida (" + cfg.KeyFunnel + ") não curou o pet — tecla certa? pet longe?", 300);
+            if (pet >= 0 && pet <= pet0 + 0.02) WarnOnce("funnel", "O Funil de Vida (" + cfg.KeyFunnel + ") não curou o pet — tecla certa? pet longe?", 300);
             else if (pet >= 0) Log(string.Format("Pet curado: {0:0}%", pet * 100), LogKind.Good);
             loopActiveAt = DateTime.MinValue;
             if (HostileAlive(Cap())) EnsureLoopOn();

@@ -332,8 +332,8 @@ namespace NvsHunting
 
         const int W = 272, HeaderH = 32;   // 1.64: janela mais fina e mais baixa
         // F7 marca buff, F8 marca pet, F9 iniciar/pausar, F10 parar
-        static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75 };   // F7 F8 F9 F10 F6
-        readonly bool[] hotRegistered = new bool[5], hotWasDown = new bool[5];
+        static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75, 0x7A };   // F7 F8 F9 F10 F6 F11 (1.88: radar)
+        readonly bool[] hotRegistered = new bool[6], hotWasDown = new bool[6];
 
         public MainForm(Config c)
         {
@@ -396,6 +396,7 @@ namespace NvsHunting
             };
             Controls.Add(log);
 
+            cfg.RadarOpen = false;   // 1.88: o radar sempre abre minimizado (F11 ou clique em "Radar" abre)
             settings.Bounds = log.Bounds; settings.BackColor = Theme.Panel; settings.AutoScroll = false; settings.Visible = false;
             BuildSettings();
             Controls.Add(settings);
@@ -535,9 +536,9 @@ namespace NvsHunting
         {
             int y = 6;
             Lbl("Ataques", 6, y + 3, 58, Theme.Muted);
-            Box(cfg.KeyOpener, 66, y, 40, v => cfg.KeyOpener = v);
+            boxOpener = Box(cfg.KeyOpener, 66, y, 40, v => cfg.KeyOpener = v);
             Lbl("Loop", 124, y + 3, 40, Theme.Muted);
-            Box(cfg.KeyLoop, 166, y, 22, v => cfg.KeyLoop = v);
+            boxLoop = Box(cfg.KeyLoop, 166, y, 22, v => cfg.KeyLoop = v);
             y += 26;
             Lbl("Interagir", 6, y + 3, 58, Theme.Muted);
             Box(cfg.InteractKey, 66, y, 22, v => cfg.InteractKey = v);
@@ -582,21 +583,21 @@ namespace NvsHunting
             Box(cfg.RestKey, 98, y, 22, v => cfg.RestKey = v.Trim());
             Lbl("(opcional: beber)", 126, y + 3, 120, Theme.Muted, 7.5f);
             y += 26;
-            // 1.87: bruxo — teclas opcionais (vazio = desligado)
-            Lbl("BRUXO  ·  vazio = desligado", 6, y + 3, 240, Theme.Purple, 7.5f);
-            y += 18;
-            Lbl("Sangria", 6, y + 3, 58, Theme.Muted);
-            Box(cfg.KeyLifeTap, 66, y, 22, v => cfg.KeyLifeTap = v.Trim());
-            Lbl("Pedra/poção", 124, y + 3, 76, Theme.Muted);
-            Box(cfg.KeyStone, 202, y, 22, v => cfg.KeyStone = v.Trim());
-            y += 24;
-            Lbl("Canal pet", 6, y + 3, 58, Theme.Muted);
-            Box(cfg.KeyFunnel, 66, y, 22, v => cfg.KeyFunnel = v.Trim());
-            Lbl("Drenar alma", 124, y + 3, 76, Theme.Muted);
-            Box(cfg.KeyDrainSoul, 202, y, 22, v => cfg.KeyDrainSoul = v.Trim());
-            y += 22;
-            Lbl(string.Format("Sangria parado com vida >{0}% e mana <{1}% · Pedra com vida <{2}% · Canal com pet <{3}% · Drenar a cada {4} mobs", Math.Max(cfg.LifeTapMinHp, cfg.RestHpPct + 5), cfg.LifeTapMaxMana, cfg.StoneHp, cfg.FunnelPetHp, cfg.DrainSoulEvery), 6, y + 2, 240, Theme.Muted, 7f).Height = 28;
-            y += 32;
+            // 1.88: Classe e magias — a lista de magias vem do próprio WoW; cada uma com papel e tecla
+            Lbl("Classe", 6, y + 4, 58, Theme.Muted);
+            var cls = new FlatButton { Accent = Theme.Purple, Bounds = new Rectangle(66, y, 176, 24), Font = Theme.F(8.25f, FontStyle.Bold) };
+            Action showCls = () => cls.Text = (string.IsNullOrEmpty(cfg.ClassSel) ? "Escolher classe" : SpellBook.NameOf(cfg.ClassSel)) + "  ·  magias ▸";
+            showCls();
+            cls.Click += (s2, e2) => OpenSpells(showCls);
+            settings.Controls.Add(cls);
+            y += 28;
+            lblSpells = Lbl("", 8, y, 236, Theme.Muted, 7.5f); lblSpells.Height = 28;
+            ShowSpellSummary();
+            y += 30;
+            Lbl("Pedra/poção", 6, y + 3, 76, Theme.Muted);
+            Box(cfg.KeyStone, 98, y, 22, v => cfg.KeyStone = v.Trim());
+            Lbl("vida < " + cfg.StoneHp + "% na luta", 126, y + 3, 120, Theme.Muted, 7.5f);
+            y += 28;
             Lbl("Distância máx.", 6, y + 3, 90, Theme.Muted);
             var dist = Lbl("", 98, y + 3, 150, Theme.Purple);
             dist.Cursor = Cursors.Hand;
@@ -619,8 +620,8 @@ namespace NvsHunting
             y += 24;
             Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 240);
             y += 24;
-            Lbl("Tecla do buff", 6, y + 4, 80, Theme.Text);
-            Box(cfg.BuffKey, 88, y, 20, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
+            Lbl("Tecla do buff", 6, y + 4, 80, Theme.Muted);
+            boxBuff = Box(cfg.BuffKey, 88, y, 20, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
             lblBuffMark = Lbl("", 116, y + 4, 130, Theme.Muted);
             y += 22;
             Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
@@ -635,18 +636,46 @@ namespace NvsHunting
             settings.Controls.Add(zr);
             y += 24;
             lblLearn = Lbl("", 8, y, 234, Theme.Muted, 7.5f);
-            lblLearn.Height = 30;
+            lblLearn.Height = 44;
             zr.Click += (s2, e2) =>
             {
                 if (bot.State != RunState.Stopped) { AddLog("Pare o bot antes de zerar o aprendizado", LogKind.Warn); return; }
                 bot.ResetLearning(); lblLearn.Text = bot.LearnSummary; AddLog("Aprendizado zerado — ele recomeça a aprender na próxima caçada", LogKind.Good);
             };
-            y += 34;
+            y += 48;
             var up = new FlatButton { Text = "Procurar atualização", Accent = Theme.Fel, Bounds = new Rectangle(6, y, 136, 22), Font = Theme.F(8f, FontStyle.Bold) };
             up.Click += (s2, e2) => Background("Atualização", CheckUpdate);
             settings.Controls.Add(up);
             Lbl("v" + Program.Version + " instalada", 148, y + 3, 96, Theme.Muted);
             UpdateMarks();
+        }
+
+        TextBox boxOpener, boxLoop, boxBuff; Label lblSpells; SpellsForm spellsForm;
+
+        void ShowSpellSummary()
+        {
+            if (lblSpells == null) return;
+            if (string.IsNullOrEmpty(cfg.ClassSel)) { lblSpells.Text = "Escolha a classe para ver as magias (lidas do WoW) e pôr as teclas."; return; }
+            var b = SpellBook.Binds(cfg, cfg.ClassSel).Where(kv => kv.Value.Value.Length > 0 && kv.Value.Key != SpellRole.None).ToList();
+            lblSpells.Text = b.Count == 0 ? "Nenhuma magia com tecla ainda — o bot usa Ataques/Loop/Buff acima."
+                : string.Join(" · ", b.Select(kv => kv.Value.Value + " " + kv.Key).ToArray());
+        }
+
+        void OpenSpells(Action refresh)
+        {
+            if (spellsForm != null && !spellsForm.IsDisposed) { spellsForm.Activate(); return; }
+            spellsForm = new SpellsForm(cfg);
+            spellsForm.IconsSaved = () => bot.IconsSaved;
+            spellsForm.Changed += () =>
+            {
+                refresh(); ShowSpellSummary();
+                // os campos que o bot usa mudaram pela lista: mostra aqui (sem disparar de novo o salvar)
+                if (boxOpener != null && boxOpener.Text != cfg.KeyOpener) boxOpener.Text = cfg.KeyOpener;
+                if (boxLoop != null && boxLoop.Text != cfg.KeyLoop) boxLoop.Text = cfg.KeyLoop;
+                if (boxBuff != null && boxBuff.Text != cfg.BuffKey) boxBuff.Text = cfg.BuffKey;
+                if (bot.State != RunState.Stopped) AddLog("Magias mudaram — valem a partir do próximo Iniciar (Parar → Iniciar)", LogKind.Info);
+            };
+            spellsForm.Show();
         }
 
         void Background(string what, Action work)
@@ -982,7 +1011,7 @@ namespace NvsHunting
             }
             else radarHdr = Rectangle.Empty;
             using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString("F6 print · F7 buff · F8 pet · F9 inicia/pausa · F10 para", f, b, new RectangleF(0, Height - 16, W, 14), new StringFormat { Alignment = StringAlignment.Center });
+                g.DrawString("F6 print · F7 buff · F8 pet · F9 inicia · F10 para · F11 radar", f, b, new RectangleF(0, Height - 16, W, 14), new StringFormat { Alignment = StringAlignment.Center });
         }
 
         static void DrawLogo(Graphics g, int x, int y, int s)
@@ -1088,7 +1117,7 @@ namespace NvsHunting
             txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, true);
             sep();
             double lv = bot.LevelFill;
-            txt("Nv", Theme.Muted, false); mini(30, Anim.Ease("clv", lv, 4), Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", Theme.Purple, true);
+            txt("Nv", Theme.Muted, false); mini(30, Anim.Ease("clv", lv, 4), Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", lv >= 0 ? Theme.Purple : Theme.Muted, true);
             if (lv >= 0 && !double.IsNaN(bot.LevelEtaHours) && bot.LevelEtaHours < 99)
                 txt("~" + (int)bot.LevelEtaHours + "h" + ((int)((bot.LevelEtaHours % 1) * 60)).ToString("00"), Theme.Muted, false);
             sep();
@@ -1098,10 +1127,14 @@ namespace NvsHunting
                 txt(label, Theme.Muted, false);
                 float x0 = x;
                 txt(v >= 0 ? (int)Math.Round(v * 100) + "%" : "—", v >= 0 ? c : Theme.Muted, true);
-                var ub = new RectangleF(x0, cy + 8, x - x0 - 3, 2);
-                using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, ub);
-                double ev = Anim.Ease("v" + label, v, 7);
-                if (ev > 0) using (var b = new SolidBrush(c)) g.FillRectangle(b, ub.X, ub.Y, ub.Width * (float)Math.Min(1, ev), ub.Height);
+                // 1.88: sem leitura = só o "—" (antes o tracinho vazio embaixo do "—" parecia um "=" quebrado)
+                if (v >= 0)
+                {
+                    var ub = new RectangleF(x0, cy + 8, x - x0 - 3, 2);
+                    using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, ub);
+                    double ev = Anim.Ease("v" + label, v, 7);
+                    if (ev > 0) using (var b = new SolidBrush(c)) g.FillRectangle(b, ub.X, ub.Y, ub.Width * (float)Math.Min(1, ev), ub.Height);
+                }
                 x += 3;
             };
             vital("Vida", sn.Hp, lifeColor(sn.Hp));
@@ -1224,6 +1257,16 @@ namespace NvsHunting
                 UpdateTabs();
             }
             SetLayered(on);
+            // 1.88: na régua o Windows 11 desenhava o PRÓPRIO canto arredondado + borda em volta do retângulo da janela,
+            // por fora da nossa pílula (o "canto duplo" do print). Na régua: sem canto e sem borda do Windows.
+            try
+            {
+                int corner = on ? 1 : 2;                                    // DWMWCP_DONOTROUND / DWMWCP_ROUND
+                int border = on ? unchecked((int)0xFFFFFFFE) : (Theme.Line.R | (Theme.Line.G << 8) | (Theme.Line.B << 16));   // DWMWA_COLOR_NONE
+                Native.DwmSetWindowAttribute(Handle, 33, ref corner, 4);
+                Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);
+            }
+            catch { }
             bot.Avoid = Bounds;
             Invalidate();
         }
@@ -1293,7 +1336,7 @@ namespace NvsHunting
                 Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); bot.Avoid = Bounds; return;
             }
             if (compactRect.Contains(e.Location)) { SetCompact(true); return; }
-            if (radarHdr.Contains(e.Location)) { cfg.RadarOpen = !cfg.RadarOpen; cfg.Save(); UpdateTabs(); Invalidate(); return; }
+            if (radarHdr.Contains(e.Location)) { ToggleRadar(); return; }
             if (pinRect.Contains(e.Location)) { cfg.TopMost = !cfg.TopMost; cfg.Save(); overWow = null; KeepOverWow(); Invalidate(); return; }
             if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
             if (closeRect.Contains(e.Location)) { Close(); return; }
@@ -1304,9 +1347,9 @@ namespace NvsHunting
         {
             base.OnHandleCreated(e);
             SetupDwm();
-            var names = new[] { "F7", "F8", "F9", "F10", "F6" };
+            var names = new[] { "F7", "F8", "F9", "F10", "F6", "F11" };
             var failed = new List<string>();
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < HotVk.Length; i++)
             {
                 try { hotRegistered[i] = Native.RegisterHotKey(Handle, i + 1, 0, (uint)HotVk[i]); } catch { hotRegistered[i] = false; }
                 if (!hotRegistered[i]) failed.Add(names[i]);
@@ -1315,7 +1358,7 @@ namespace NvsHunting
             var poll = new System.Windows.Forms.Timer { Interval = 40 };
             poll.Tick += (s2, e2) =>
             {
-                for (int i = 0; i < 5; i++)
+                for (int i = 0; i < HotVk.Length; i++)
                 {
                     if (hotRegistered[i]) continue;
                     bool down;
@@ -1339,6 +1382,7 @@ namespace NvsHunting
                     else { bot.Avoid = Bounds; bot.Start(); }
                     break;
                 case 3: bot.Stop(); break;
+                case 5: ToggleRadar(); break;
                 case 4:
                     ThreadPool.QueueUserWorkItem(_ =>
                     {
@@ -1348,6 +1392,13 @@ namespace NvsHunting
                     });
                     break;
             }
+        }
+
+        // 1.88: F11 (ou clique no "Radar") abre/minimiza o radar. Abre sempre minimizado.
+        void ToggleRadar()
+        {
+            cfg.RadarOpen = !cfg.RadarOpen; cfg.Save();
+            if (!compact) { if (tab != 0) { tab = 0; } UpdateTabs(); Invalidate(); }
         }
 
         void Mark(bool buff)
@@ -1364,7 +1415,7 @@ namespace NvsHunting
             if (m.Msg == 0x0312)
             {
                 int id = m.WParam.ToInt32();
-                if (id >= 1 && id <= 5) HotKey(id - 1);
+                if (id >= 1 && id <= HotVk.Length) HotKey(id - 1);
                 return;
             }
             // 1.78: clicar no app NÃO tira o foco do WoW (antes o bot ficava "Aguardando o WoW em primeiro plano" a cada clique).
@@ -1394,7 +1445,7 @@ namespace NvsHunting
         {
             bot.Stop();
             Input.ReleaseAll();
-            try { for (int i = 0; i < 5; i++) if (hotRegistered[i]) Native.UnregisterHotKey(Handle, i + 1); } catch { }
+            try { for (int i = 0; i < HotVk.Length; i++) if (hotRegistered[i]) Native.UnregisterHotKey(Handle, i + 1); } catch { }
             if (compact) { cfg.WindowX = normalBounds.Left; cfg.WindowY = normalBounds.Top; }
             else if (WindowState == FormWindowState.Normal) { cfg.WindowX = Left; cfg.WindowY = Top; }
             cfg.Save();
@@ -1404,7 +1455,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.87";
+        public const string Version = "1.88";
         [STAThread]
         static void Main(string[] args)
         {

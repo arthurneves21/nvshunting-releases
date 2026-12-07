@@ -33,16 +33,23 @@ namespace NvsHunting
         public bool RestBeforePull = true;   // caçando sozinho: só puxa se vida/mana/pet aguentam mais um mob
         public string RestKey = "";          // tecla opcional para recuperar mana no descanso (beber etc.)
         // 1.87: bruxo — tudo DESLIGADO até o usuário pôr a tecla (não inventar teclas do WoW dele)
-        public string KeyLifeTap = "";       // Sangria (Life Tap): vida → mana, parado e fora de luta
+        public string KeyLifeTap = "";       // Conversão de Vida (Life Tap): vida → mana, parado e fora de luta
         public int LifeTapMinHp = 80;        // só usa com a vida acima disso (%)
         public int LifeTapMaxMana = 50;      // ...e a mana abaixo disso (%)
         public string KeyStone = "";         // Pedra de Vida / poção na luta
         public int StoneHp = 35;             // usa com a vida abaixo disso (%)
-        public string KeyFunnel = "";        // Canal de Vida (Health Funnel) no pet na luta
+        public string KeyFunnel = "";        // Funil de Vida (Health Funnel) no pet na luta
         public int FunnelPetHp = 30;         // pet abaixo disso (%)
         public int FunnelMinHp = 55;         // e a minha vida acima disso (%)
         public string KeyDrainSoul = "";     // Drenar Alma no fim da luta (fragmento de alma para invocar o pet)
         public int DrainSoulEvery = 3;       // a cada N mobs
+        // 1.88: Classe e magias (lista lida do jogo pelo addon)
+        public string ClassSel = "";         // classe aberta na janela (WARLOCK...)
+        public string FavClasses = "";       // favoritas, na ordem (vão para o topo)
+        public string SpellBinds = "";       // WARLOCK|Corrupção=debuff:3¦...
+        public string WowDir = "";           // pasta do WoW (para achar o WTF com a lista)
+        public string KeyAttacks = "";       // magias "Ataque" (uma vez na abertura, depois dos debuffs)
+        public string KeyEmerg = "";         // magia de "Emergência" (cura) com a vida baixa
         public int HuntRange = 2;            // caçando: 1 perto, 2 média, 3 longe (distância na tela até a plaquinha)
         public bool ClickMoveLoot = true;    // "Mover por clique" ligado no WoW: o F anda sozinho até o corpo (testado pelo usuário em 05/12)
         public int MobLevels = 1;            // caçando: 1 = só verde e amarelo, 2 = até laranja, 3 = todos (cor do nível na plaquinha)
@@ -69,8 +76,12 @@ namespace NvsHunting
         static string D(double v) { return double.IsNaN(v) ? "" : v.ToString("0.0", CultureInfo.InvariantCulture); }
         static double PD(string s) { double v; return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : double.NaN; }
 
+        static readonly object saveLock = new object();
+        // 1.88: o bot (thread dele) e a tela salvam ao mesmo tempo às vezes — trava e grava num .tmp antes de trocar,
+        // para nunca sobrar um config.ini pela metade (perdia as teclas).
         public void Save()
         {
+            lock (saveLock)
             try
             {
                 Directory.CreateDirectory(Dir);
@@ -107,6 +118,12 @@ namespace NvsHunting
                 sb.AppendLine("FunnelMinHp=" + FunnelMinHp);
                 sb.AppendLine("KeyDrainSoul=" + KeyDrainSoul);
                 sb.AppendLine("DrainSoulEvery=" + DrainSoulEvery);
+                sb.AppendLine("ClassSel=" + ClassSel);
+                sb.AppendLine("FavClasses=" + FavClasses);
+                sb.AppendLine("SpellBinds=" + SpellBinds);
+                sb.AppendLine("WowDir=" + WowDir);
+                sb.AppendLine("KeyAttacks=" + KeyAttacks);
+                sb.AppendLine("KeyEmerg=" + KeyEmerg);
                 sb.AppendLine("HuntRange=" + HuntRange);
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
                 sb.AppendLine("MobLevels=" + MobLevels);
@@ -125,7 +142,10 @@ namespace NvsHunting
                 sb.AppendLine("WindowY=" + WindowY);
                 sb.AppendLine("FacingWins=" + FacingWins);
                 sb.AppendLine("TurnCalibrated=" + TurnCalibrated);
-                File.WriteAllText(FilePath, sb.ToString(), Encoding.UTF8);
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);
+                try { if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath); }
+                catch { File.Copy(tmp, FilePath, true); try { File.Delete(tmp); } catch { } }
             }
             catch { }
         }
@@ -175,6 +195,12 @@ namespace NvsHunting
                 if (kv.TryGetValue("StoneHp", out v) && int.TryParse(v, out n)) c.StoneHp = Math.Max(10, Math.Min(70, n));
                 if (kv.TryGetValue("FunnelPetHp", out v) && int.TryParse(v, out n)) c.FunnelPetHp = Math.Max(10, Math.Min(80, n));
                 if (kv.TryGetValue("FunnelMinHp", out v) && int.TryParse(v, out n)) c.FunnelMinHp = Math.Max(20, Math.Min(95, n));
+                if (kv.TryGetValue("ClassSel", out v)) c.ClassSel = v.Trim();
+                if (kv.TryGetValue("FavClasses", out v)) c.FavClasses = v.Trim();
+                if (kv.TryGetValue("SpellBinds", out v)) c.SpellBinds = v;
+                if (kv.TryGetValue("WowDir", out v)) c.WowDir = v.Trim();
+                if (kv.TryGetValue("KeyAttacks", out v)) c.KeyAttacks = v.Trim();
+                if (kv.TryGetValue("KeyEmerg", out v)) c.KeyEmerg = v.Trim();
                 if (kv.TryGetValue("DrainSoulEvery", out v) && int.TryParse(v, out n)) c.DrainSoulEvery = Math.Max(1, Math.Min(50, n));
                 if (kv.TryGetValue("ClickMoveLoot", out v) && bool.TryParse(v, out b)) c.ClickMoveLoot = b;
                 int hr; if (kv.TryGetValue("HuntRange", out v) && int.TryParse(v, out hr) && hr >= 1 && hr <= 3) c.HuntRange = hr;

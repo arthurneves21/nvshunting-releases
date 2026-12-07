@@ -47,6 +47,7 @@ namespace NvsHunting
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendMessageStr(IntPtr h, int msg, IntPtr w, string l);
         [DllImport("gdi32.dll")] public static extern int GetObject(IntPtr h, int size, out BITMAP bm);
         [DllImport("gdi32.dll")] public static extern int GetBitmapBits(IntPtr h, int count, byte[] bits);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
