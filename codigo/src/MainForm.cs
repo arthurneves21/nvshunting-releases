@@ -332,8 +332,8 @@ namespace NvsHunting
 
         const int W = 272, HeaderH = 32;   // 1.64: janela mais fina e mais baixa
         // F7 marca buff, F8 marca pet, F9 iniciar/pausar, F10 parar
-        static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75, 0x7A };   // F7 F8 F9 F10 F6 F11 (1.88: radar)
-        readonly bool[] hotRegistered = new bool[6], hotWasDown = new bool[6];
+        static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75, 0x7A, 0x7B };   // F7 F8 F9 F10 F6 F11 (1.88: radar) F12 (1.98: ponto da rota)
+        readonly bool[] hotRegistered = new bool[7], hotWasDown = new bool[7];
 
         public MainForm(Config c)
         {
@@ -659,6 +659,37 @@ namespace NvsHunting
                 cfg.OpenBagEveryMin = opts[i]; cfg.Save(); showOb();
             };
             y += 26;
+            // 1.98: rota (waypoints) — F12 dentro do WoW marca o ponto onde o personagem está
+            Check("Andar pela rota (pontos com F12)", cfg.RouteOn, 6, y, v => cfg.RouteOn = v, 240);
+            y += 24;
+            Check("Bate e volta (volta ao contrário)", cfg.RouteBackForth, 6, y, v => cfg.RouteBackForth = v, 240);
+            y += 24;
+            lblRoute = Lbl("", 8, y + 4, 92, Theme.Muted, 7.5f);
+            var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(102, y, 88, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(194, y, 52, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            rUndo.Click += (s2, e2) =>
+            {
+                var l = Bot.ParseRoute(cfg.Route);
+                if (l.Count == 0) return;
+                l.RemoveAt(l.Count - 1);
+                cfg.Route = string.Join(";", l.Select(q => q.X.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "," + q.Y.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+                cfg.Save(); ShowRoute(); AddLog("Rota: último ponto apagado (" + l.Count + " ponto(s))", LogKind.Info);
+            };
+            rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.Save(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
+            settings.Controls.Add(rUndo); settings.Controls.Add(rClear);
+            ShowRoute();
+            y += 26;
+            Lbl("Muda de ponto", 6, y + 3, 90, Theme.Muted);
+            var rl = Lbl("", 98, y + 3, 150, Theme.Purple);
+            rl.Cursor = Cursors.Hand;
+            Action showRl = () => rl.Text = "◀ " + cfg.RouteLooks + " volta(s) sem mob ▶";
+            showRl();
+            rl.MouseDown += (s2, e2) =>
+            {
+                int v0 = cfg.RouteLooks + (e2.Button == MouseButtons.Right || e2.X < 20 ? -1 : 1);
+                cfg.RouteLooks = Math.Max(1, Math.Min(5, v0)); cfg.Save(); showRl();
+            };
+            y += 26;
             Lbl("Tecla do buff", 6, y + 4, 80, Theme.Muted);
             boxBuff = KBox(cfg.BuffKey, 88, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
             lblBuffMark = Lbl("", 116, y + 4, 130, Theme.Muted);
@@ -689,7 +720,14 @@ namespace NvsHunting
             UpdateMarks();
         }
 
-        TextBox boxOpener, boxLoop, boxBuff; Label lblSpells; SpellsForm spellsForm;
+        TextBox boxOpener, boxLoop, boxBuff; Label lblSpells, lblRoute; SpellsForm spellsForm;
+
+        void ShowRoute()
+        {
+            if (lblRoute == null) return;
+            int n = Bot.ParseRoute(cfg.Route).Count;
+            lblRoute.Text = n == 0 ? "Sem pontos (F12)" : n + (n == 1 ? " ponto" : " pontos") + " (F12 +1)";
+        }
 
         void ShowSpellSummary()
         {
@@ -1051,7 +1089,7 @@ namespace NvsHunting
             }
             else radarHdr = Rectangle.Empty;
             using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString("F6 print · F7 buff · F8 pet · F9 inicia · F10 para · F11 radar", f, b, new RectangleF(0, Height - 16, W, 14), new StringFormat { Alignment = StringAlignment.Center });
+                g.DrawString("F6 print · F7/F8 buff/pet · F9/F10 · F11 radar · F12 ponto", f, b, new RectangleF(0, Height - 16, W, 14), new StringFormat { Alignment = StringAlignment.Center });
         }
 
         static void DrawLogo(Graphics g, int x, int y, int s)
@@ -1388,7 +1426,7 @@ namespace NvsHunting
         {
             base.OnHandleCreated(e);
             SetupDwm();
-            var names = new[] { "F7", "F8", "F9", "F10", "F6", "F11" };
+            var names = new[] { "F7", "F8", "F9", "F10", "F6", "F11", "F12" };
             var failed = new List<string>();
             for (int i = 0; i < HotVk.Length; i++)
             {
@@ -1424,6 +1462,15 @@ namespace NvsHunting
                     break;
                 case 3: bot.Stop(); break;
                 case 5: ToggleRadar(); break;
+                case 6:
+                    {
+                        string m = bot.MarkWaypoint();
+                        bool fail = m.StartsWith("!");
+                        AddLog(fail ? m.Substring(1) : m, fail ? LogKind.Error : LogKind.Good);
+                        ShowRoute();
+                        try { (fail ? System.Media.SystemSounds.Hand : System.Media.SystemSounds.Asterisk).Play(); } catch { }
+                    }
+                    break;
                 case 4:
                     ThreadPool.QueueUserWorkItem(_ =>
                     {
@@ -1496,7 +1543,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.97";
+        public const string Version = "1.98";
         [STAThread]
         static void Main(string[] args)
         {

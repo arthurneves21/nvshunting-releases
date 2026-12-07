@@ -741,6 +741,7 @@ namespace NvsHunting
                 homeFacing = Beacon.Read(Cap(), out hp0, out hf0) ? hf0 : double.NaN;
                 if (home.HasValue) Log("Ponto inicial: " + home.Value + (double.IsNaN(homeFacing) ? "" : string.Format(", olhando para {0:0}°", homeFacing)) + " (o bot volta pelo mesmo caminho que andar)", LogKind.Good);
             }
+            StartRoute();
             Log("Loot pela Tecla de interação (" + cfg.InteractKey + "). No WoW: Opções → Controles → Ativar tecla de interação.", LogKind.Info);
             Checkup(Cap());
             nextBuffCheck = DateTime.MinValue;
@@ -806,7 +807,7 @@ namespace NvsHunting
             lootPending = WinOcr.Available ? lootPending : 0;
             if (cfg.ReturnHome && GoHome()) return true;
             // coleira: se as lutas/perseguições me levaram longe do ponto inicial, volta pelo mapa antes de puxar outro
-            if (cfg.ReturnHome && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
+            if ((cfg.ReturnHome || RouteActive) && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
             {
                 nextLeashCheck = DateTime.Now.AddSeconds(10);
                 var p = GameText.ReadCoords(f);
@@ -1485,10 +1486,89 @@ namespace NvsHunting
             emptyLooks++;
             nextLook = DateTime.Now.AddSeconds(25);     // sempre de 25 em 25 s (pedido de 04/12)
             noMobSince = DateTime.MinValue;
-            Log("Nada em volta — olho de novo em 25 s", LogKind.Info);
             // a volta completa não precisa ser desfeita ao voltar para o ponto
             if (journal.Count >= 4) journal.RemoveRange(journal.Count - 4, 4);
+            if (RouteActive && emptyLooks >= Math.Max(1, cfg.RouteLooks)) { NextWaypoint(); return true; }
+            Log("Nada em volta — olho de novo em 25 s", LogKind.Info);
             return true;
+        }
+
+        // ---------------- rota (waypoints) — 1.98 ----------------
+        // Pedido de 07/12: "ande até o local X que marquei e volte; se eu marcar bate e volta, faz os waypoints na ida e volta
+        // ao contrário; se não marcar nada, termina o último waypoint e vai para o início". O início é onde o bot começou
+        // (ponto 0); os pontos marcados com F12 vêm depois. Em cada ponto ele caça em volta (o ponto vira o "ponto inicial":
+        // raio, coleira e volta depois da luta valem para ele); depois de N voltas olhando em volta sem achar mob, vai para o próximo.
+        readonly List<MapPos> routePts = new List<MapPos>();
+        int wpIdx, wpDir = 1;
+        bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 2 && !cfg.OnlyDefend && HasPos; } }
+
+        public static List<MapPos> ParseRoute(string s)
+        {
+            var l = new List<MapPos>();
+            foreach (var part in (s ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var xy = part.Split(','); double x, y;
+                if (xy.Length == 2 && double.TryParse(xy[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)
+                    && double.TryParse(xy[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out y))
+                    l.Add(new MapPos(x, y));
+            }
+            return l;
+        }
+
+        // F12 dentro do WoW: marca onde o personagem está como o próximo ponto da rota.
+        public string MarkWaypoint()
+        {
+            var h = Wow.ForegroundWow();
+            if (h == IntPtr.Zero) return "!Aperte F12 com o WoW na frente (dentro do jogo) para marcar o ponto.";
+            var f = Wow.Capture(h);
+            if (f == null) return "!Não consegui ver a tela do WoW.";
+            MapPos p; double fa;
+            MapPos? pos = null;
+            if (Beacon.Read(f, out p, out fa)) pos = p;
+            else if (WinOcr.Available) pos = GameText.ReadCoords(f);
+            if (!pos.HasValue) return "!Não consegui ler onde você está (addon NvsBeacon ou as coordenadas do minimapa).";
+            var l = ParseRoute(cfg.Route);
+            if (l.Count > 0 && l[l.Count - 1].Dist(pos.Value) < 0.3) return "!Esse ponto é quase igual ao último marcado — ande mais um pouco.";
+            l.Add(pos.Value);
+            cfg.Route = string.Join(";", l.Select(q => q.X.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "," + q.Y.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+            cfg.Save();
+            if (state == RunState.Running) Log("Rota: ponto novo vale a partir do próximo Iniciar", LogKind.Info);
+            return "Ponto " + l.Count + " da rota marcado: " + pos.Value;
+        }
+
+        void StartRoute()
+        {
+            routePts.Clear(); wpIdx = 0; wpDir = 1;
+            if (!cfg.RouteOn) return;
+            var pts = ParseRoute(cfg.Route);
+            if (pts.Count == 0) { Log("Rota ligada mas sem pontos — marque com F12 dentro do WoW (fico caçando aqui)", LogKind.Warn); return; }
+            if (!home.HasValue) { Log("Rota: não sei onde estou (sem farol nem coordenadas) — rota desligada nesta caçada", LogKind.Warn); return; }
+            if (cfg.OnlyDefend) { Log("Rota: no modo \"Só se defender\" eu não ando pela rota", LogKind.Info); return; }
+            routePts.Add(home.Value);
+            routePts.AddRange(pts);
+            Log(string.Format("Rota: início + {0} ponto(s), {1} — caço em cada ponto e sigo depois de {2} volta(s) sem mob", pts.Count,
+                cfg.RouteBackForth ? "bate e volta (volta pelos mesmos pontos ao contrário)" : "no fim volta direto para o início", Math.Max(1, cfg.RouteLooks)), LogKind.Good);
+        }
+
+        string WpName(int i) { return i == 0 ? "o início" : "o ponto " + i; }
+
+        void NextWaypoint()
+        {
+            int n = routePts.Count;
+            int next;
+            if (cfg.RouteBackForth)
+            {
+                next = wpIdx + wpDir;
+                if (next >= n) { wpDir = -1; next = n - 2; }
+                else if (next < 0) { wpDir = 1; next = 1; }
+            }
+            else next = (wpIdx + 1) % n;
+            wpIdx = next; emptyLooks = 0;
+            home = routePts[next]; homeFacing = double.NaN; journal.Clear();
+            var s = Snap; s.Home = home.Value.ToString();
+            Step = "Indo para " + WpName(next);
+            Log(string.Format("Nada por aqui — indo para {0} ({1})", WpName(next), home.Value), LogKind.Action);
+            HomeByCoords(true);   // atacado no caminho: luta e a coleira continua o caminho até o ponto
         }
 
         void Engage(Frame f, Nameplate np, bool far = false)

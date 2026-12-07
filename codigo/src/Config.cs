@@ -40,6 +40,9 @@ namespace NvsHunting
         public int StoneHp = 35;             // usa com a vida abaixo disso (%)
         public string KeyFunnel = "";        // Funil de Vida (Health Funnel) no pet na luta
         public int FinisherHp = 15;          // 1.95: "Fim do mob" (Drenar Vida/Alma) com o mob abaixo disso (%) — pedido de 07/12
+        public bool RouteOn = false, RouteBackForth = false;   // 1.98: rota (waypoints)
+        public string Route = "";                // "x,y;x,y" (coordenadas do mapa, marcadas com F12)
+        public int RouteLooks = 1;                // voltas olhando em volta sem mob antes de ir para o próximo ponto
         public bool OpenBag = false;           // 1.94: abrir itens da bolsa (mariscos, bolsinhas) fora de luta
         public string KeyOpenBag = "CTRL+F12";  // tecla que o addon liga no WoW para abrir o próximo item (troque se já usa)
         public int OpenBagEveryMin = 15;
@@ -124,6 +127,10 @@ namespace NvsHunting
                 sb.AppendLine("FunnelPetHp=" + FunnelPetHp);
                 sb.AppendLine("RangeMarginMs=" + RangeMarginMs);
                 sb.AppendLine("FinisherHp=" + FinisherHp);
+                sb.AppendLine("RouteOn=" + RouteOn);
+                sb.AppendLine("RouteBackForth=" + RouteBackForth);
+                sb.AppendLine("Route=" + Route);
+                sb.AppendLine("RouteLooks=" + RouteLooks);
                 sb.AppendLine("OpenBag=" + OpenBag);
                 sb.AppendLine("KeyOpenBag=" + KeyOpenBag);
                 sb.AppendLine("OpenBagEveryMin=" + OpenBagEveryMin);
@@ -208,6 +215,10 @@ namespace NvsHunting
                 if (kv.TryGetValue("LifeTapMaxMana", out v) && int.TryParse(v, out n)) c.LifeTapMaxMana = Math.Max(5, Math.Min(95, n));
                 if (kv.TryGetValue("StoneHp", out v) && int.TryParse(v, out n)) c.StoneHp = Math.Max(10, Math.Min(70, n));
                 if (kv.TryGetValue("FinisherHp", out v) && int.TryParse(v, out n)) c.FinisherHp = Math.Max(5, Math.Min(50, n));
+                if (kv.TryGetValue("RouteOn", out v) && bool.TryParse(v, out b)) c.RouteOn = b;
+                if (kv.TryGetValue("RouteBackForth", out v) && bool.TryParse(v, out b)) c.RouteBackForth = b;
+                if (kv.TryGetValue("Route", out v)) c.Route = v.Trim();
+                if (kv.TryGetValue("RouteLooks", out v) && int.TryParse(v, out n)) c.RouteLooks = Math.Max(1, Math.Min(5, n));
                 if (kv.TryGetValue("OpenBag", out v) && bool.TryParse(v, out b)) c.OpenBag = b;
                 if (kv.TryGetValue("KeyOpenBag", out v)) c.KeyOpenBag = v.Trim();
                 if (kv.TryGetValue("OpenBagEveryMin", out v) && int.TryParse(v, out n)) c.OpenBagEveryMin = Math.Max(1, Math.Min(120, n));
