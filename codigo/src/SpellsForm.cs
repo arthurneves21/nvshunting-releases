@@ -16,7 +16,7 @@ namespace NvsHunting
         readonly Config cfg;
         Dictionary<string, ClassData> data = new Dictionary<string, ClassData>();
         string sel;
-        readonly Panel list = new DarkScrollPanel();
+        readonly DarkScrollPanel list = new DarkScrollPanel();
         readonly SequenceBar seq = new SequenceBar();
         readonly TextBox search = new TextBox();
         readonly FlatButton btnIcons = new FlatButton(), btnReload = new FlatButton(), btnClose = new FlatButton();
@@ -30,11 +30,16 @@ namespace NvsHunting
         string[] classOrder = new string[0];
         int hoverClass = -1;
 
-        const int Wd = 600, Ht = 640, LeftW = 178, Hdr = 40;
+        // 1.89: janela maior (cabe mais) e sem barras de rolagem do Windows: a lista rola com a roda do mouse e tem só um
+        // trilho fininho dentro dela (pedido: "não quero essas barras, tem que caber dentro, nem que aumente")
+        readonly int Wd = 660, Ht = 760;
+        const int LeftW = 178, Hdr = 40;
+        readonly WheelFilter wheel;
 
         public SpellsForm(Config cfg)
         {
             this.cfg = cfg;
+            try { Ht = Math.Max(640, Math.Min(900, Screen.PrimaryScreen.WorkingArea.Height - 60)); } catch { }
             FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen; ShowInTaskbar = true;
             Text = "Nvs Hunting — Classe e magias"; BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.F(9f);
             ClientSize = new Size(Wd, Ht); DoubleBuffered = true; KeyPreview = true;
@@ -69,7 +74,7 @@ namespace NvsHunting
             };
             Controls.Add(seq);
             list.Bounds = new Rectangle(rx, Hdr + 156, Wd - rx - 12, Ht - Hdr - 156 - 54);
-            list.BackColor = Theme.Panel; list.AutoScroll = true;
+            list.BackColor = Theme.Panel; list.AutoScroll = false;
             Controls.Add(list);
 
             sel = string.IsNullOrEmpty(cfg.ClassSel) ? "WARLOCK" : cfg.ClassSel;
@@ -82,7 +87,9 @@ namespace NvsHunting
             };
             poll.Start();
             iconsSeen = IconsSaved != null ? IconsSaved() : 0;
-            FormClosed += (s, e) => { poll.Stop(); tip.Close(); };
+            wheel = new WheelFilter(list);
+            Application.AddMessageFilter(wheel);
+            FormClosed += (s, e) => { poll.Stop(); tip.Close(); Application.RemoveMessageFilter(wheel); };
         }
 
         // a faixa "Ordem do ataque" (debuffs e ataques com tecla, na ordem do campo Ataques) e a lista logo abaixo
@@ -99,6 +106,7 @@ namespace NvsHunting
             seq.SetItems(items, new SequenceBar.Item { Key = cfg.KeyLoop, Spell = lr == SpellRole.Loop ? loop : null, Role = SpellRole.Loop });
             int top = Hdr + 90 + seq.Height + 6;
             list.Bounds = new Rectangle(list.Left, top, list.Width, Ht - top - 54);
+            list.Arrange();
         }
 
         // carrega/atualiza com dados prontos (teste e prévia)
@@ -129,7 +137,7 @@ namespace NvsHunting
             {
                 var binds = SpellBook.Binds(cfg, sel);
                 string q = search.Text.Trim();
-                int y = 0, w = list.ClientSize.Width;
+                int y = 0, w = list.RowWidth;
                 // com tecla primeiro, depois na ordem do livro
                 var items = cd.Spells.Where(s => q.Length == 0 || s.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
                 KeyValuePair<SpellRole, string> tmp;
@@ -138,8 +146,9 @@ namespace NvsHunting
                 foreach (var sp in items.Where(keyed).Concat(items.Where(e => !keyed(e) && e.Learned)).Concat(items.Where(e => !keyed(e) && !e.Learned)))
                 {
                     KeyValuePair<SpellRole, string> b;
-                    if (!SpellBook.BindOf(binds, sp, out b)) b = new KeyValuePair<SpellRole, string>(sp.Guess, "");
-                    var row = new SpellRow(sp, b.Key, b.Value, tip) { Bounds = new Rectangle(0, y, w, SpellRow.H) };
+                    bool guessed = !SpellBook.BindOf(binds, sp, out b);
+                    if (guessed) b = new KeyValuePair<SpellRole, string>(sp.Guess, "");
+                    var row = new SpellRow(sp, b.Key, b.Value, tip, guessed) { Bounds = new Rectangle(0, y, w, SpellRow.H) };
                     row.BindChanged += (spell, role, key) =>
                     {
                         SpellBook.SetBind(cfg, sel, spell, role, key);
@@ -155,6 +164,7 @@ namespace NvsHunting
                 }
                 if (items.Count == 0) status = "Nenhuma magia com \"" + q + "\".";
             }
+            list.Offset = 0; list.Arrange();
             list.Visible = has; seq.Visible = has;
             if (has) UpdateSeq(cd);
             search.Visible = btnIcons.Visible = has;
@@ -296,12 +306,80 @@ namespace NvsHunting
         }
     }
 
-    // painel com rolagem escura e sem piscar
+    // 1.89: lista que rola sem barra do Windows: roda do mouse (WheelFilter) ou arrastando o trilho fininho à direita
     sealed class DarkScrollPanel : Panel
     {
-        public DarkScrollPanel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true); }
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); try { Native.SetWindowTheme(Handle, "DarkMode_Explorer", null); } catch { } }
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); }
+        public int Offset, ContentH;
+        const int Bar = 10;
+        bool dragging; int dragY0, dragOff0;
+        public int RowWidth { get { return Width - Bar; } }
+        public DarkScrollPanel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); }
+
+        public void Arrange()
+        {
+            int total = 0; foreach (Control c in Controls) total += c.Height;
+            ContentH = total;
+            Offset = Math.Max(0, Math.Min(Offset, Math.Max(0, ContentH - Height)));
+            SuspendLayout();
+            int y = 0;
+            foreach (Control c in Controls) { c.SetBounds(0, y - Offset, RowWidth, c.Height); y += c.Height; }
+            ResumeLayout(false);
+            Invalidate();
+        }
+        public void ScrollBy(int d) { int o = Offset; Offset += d; Arrange(); if (o != Offset) Update(); }
+
+        Rectangle Thumb
+        {
+            get
+            {
+                if (ContentH <= Height) return Rectangle.Empty;
+                int th = Math.Max(30, Height * Height / ContentH);
+                int ty = (int)((long)Offset * (Height - th) / Math.Max(1, ContentH - Height));
+                return new Rectangle(Width - 7, ty + 2, 4, th - 4);
+            }
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            var t = Thumb; if (t.IsEmpty) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var p = Theme.Round(new RectangleF(Width - 7, 2, 4, Height - 4), 2)) using (var b = new SolidBrush(Theme.Panel2)) e.Graphics.FillPath(b, p);
+            using (var p = Theme.Round(t, 2)) using (var b = new SolidBrush(dragging ? Theme.Purple : Color.FromArgb(170, Theme.Purple))) e.Graphics.FillPath(b, p);
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.X < Width - Bar || ContentH <= Height) return;
+            var t = Thumb;
+            if (!t.Contains(new Point(t.X + 1, e.Y))) { Offset = (int)((long)(e.Y - t.Height / 2) * (ContentH - Height) / Math.Max(1, Height - t.Height)); Arrange(); }
+            dragging = true; dragY0 = e.Y; dragOff0 = Offset; Capture = true; Invalidate();
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Cursor = e.X >= Width - Bar && ContentH > Height ? Cursors.Hand : Cursors.Default;
+            if (!dragging) return;
+            var t = Thumb;
+            Offset = dragOff0 + (int)((long)(e.Y - dragY0) * (ContentH - Height) / Math.Max(1, Height - t.Height));
+            Arrange(); Update();
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Capture = false; Invalidate(); }
+    }
+
+    // roda do mouse em cima da lista (mesmo com o foco numa caixinha de tecla) rola a lista
+    sealed class WheelFilter : IMessageFilter
+    {
+        readonly DarkScrollPanel list;
+        public WheelFilter(DarkScrollPanel l) { list = l; }
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x020A || list.IsDisposed || !list.Visible) return false;
+            var pos = Control.MousePosition;
+            if (!list.RectangleToScreen(list.ClientRectangle).Contains(pos)) return false;
+            int delta = (short)((long)m.WParam >> 16 & 0xFFFF);
+            list.ScrollBy(-delta * SpellRow.H * 2 / 120);
+            return true;
+        }
     }
 
     // uma linha: ícone · nome e graus · papel · tecla
@@ -314,9 +392,10 @@ namespace NvsHunting
         public event Action<SpellEntry, SpellRole, string> BindChanged;
         static readonly Color[] RoleColors = { Theme.Muted, Theme.Red, Theme.Amber, Theme.Blue, Theme.Fel, Color.FromArgb(90, 160, 255), Color.FromArgb(240, 120, 200), Theme.Purple, Color.FromArgb(255, 140, 70) };
 
-        public SpellRow(SpellEntry sp, SpellRole role, string k, TipForm tip)
+        bool guessed;   // papel ainda é só a sugestão (acompanha a descrição que chega do site depois)
+        public SpellRow(SpellEntry sp, SpellRole role, string k, TipForm tip, bool guessed = false)
         {
-            this.sp = sp; this.role = role; this.tip = tip;
+            this.sp = sp; this.role = role; this.tip = tip; this.guessed = guessed;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Panel;
             key.Text = k; key.BorderStyle = BorderStyle.FixedSingle; key.BackColor = Theme.Panel2; key.ForeColor = Theme.Text;
@@ -325,7 +404,7 @@ namespace NvsHunting
             Controls.Add(key);
         }
 
-        void Fire() { var h = BindChanged; if (h != null) h(sp, role, key.Text.Trim()); Invalidate(); }
+        void Fire() { guessed = false; var h = BindChanged; if (h != null) h(sp, role, key.Text.Trim()); Invalidate(); }
 
         Rectangle IconRect { get { return new Rectangle(8, (H - 38) / 2, 38, 38); } }
         Rectangle ChipRect { get { return new Rectangle(Width - 54 - 106, (H - 22) / 2, 100, 22); } }
@@ -337,6 +416,7 @@ namespace NvsHunting
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.Clear(Theme.Panel);
+            if (guessed && key.Text.Trim().Length == 0) role = sp.Guess;
             bool bound = key.Text.Trim().Length > 0 && role != SpellRole.None;
             if (hover || bound)
                 using (var p = Theme.Round(new RectangleF(2, 2, Width - 4, H - 4), 8)) using (var b = new SolidBrush(bound ? Color.FromArgb(hover ? 70 : 45, RoleColors[(int)role]) : Color.FromArgb(60, Theme.Panel2))) g.FillPath(b, p);
@@ -531,7 +611,8 @@ namespace NvsHunting
         Rectangle[] rects = new Rectangle[0]; Rectangle loopRect;
         int drag = -1, dropAt = -1; Point dragPt, grab;
         public event Action<List<string>> Reordered;
-        const int CW = 122, CH = 32, Gap = 6, Top = 20;
+        const int MinW = 118, CH = 32, Gap = 6, Top = 20;
+        int CW = 122;
 
         public SequenceBar()
         {
@@ -543,7 +624,8 @@ namespace NvsHunting
 
         void Relayout()
         {
-            int per = Math.Max(1, (Width + Gap) / (CW + Gap)), n = items.Count + 1;
+            int per = Math.Max(1, (Width + Gap) / (MinW + Gap)), n = items.Count + 1;
+            CW = (Width - Gap * (per - 1)) / per;                       // fichas esticam para ocupar a largura toda
             rects = new Rectangle[items.Count];
             for (int i = 0; i < n; i++)
             {
