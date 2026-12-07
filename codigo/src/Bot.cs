@@ -356,6 +356,11 @@ namespace NvsHunting
             }
         }
 
+        // 1.82: atacado agora (eu ou o pet perdendo vida nos últimos 4 s) — qualquer caminhada para na hora
+        bool UnderAttack { get { return MeAttacked || PetAttacked; } }
+        int turnSign = 1, lostCount;
+        MapPos? lastPos;
+
         bool HitAfterKill
         {
             get
@@ -501,6 +506,7 @@ namespace NvsHunting
                         {
                             Deaths++;
                             Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error);
+                            if (lastPos.HasValue) { learn.AddDanger(lastPos.Value); learn.Save(); Log("Guardei este lugar como perigoso (" + lastPos.Value + ") — não volto a caçar perto dele", LogKind.Warn); }
                             RaiseAlarm("Seu personagem morreu. O bot parou.");
                         }
                         Shot("personagem_morto");
@@ -558,6 +564,7 @@ namespace NvsHunting
         void Init()
         {
             Step = "Preparando";
+            turnSign = learn.TurnSign; lostCount = 0;
             var f = Cap();
             Log(string.Format("WoW encontrado ({0}x{1}).", f.W, f.H));
             if (Math.Abs(f.W / (double)f.H - 16.0 / 9.0) > 0.05)
@@ -663,7 +670,7 @@ namespace NvsHunting
             for (int i = 0; i < tries; i++)
             {
                 var p = GameText.ReadCoords(Cap());
-                if (p.HasValue) { var s = Snap; s.Pos = p.Value.ToString(); s.HomeDist = home.HasValue ? p.Value.Dist(home.Value) : -1; return p; }
+                if (p.HasValue) { lastPos = p; var s = Snap; s.Pos = p.Value.ToString(); s.HomeDist = home.HasValue ? p.Value.Dist(home.Value) : -1; return p; }
                 Wait(150);
             }
             return null;
@@ -980,10 +987,13 @@ namespace NvsHunting
             if (start.Value.Dist(home.Value) <= tol + (force ? 0 : 0.1)) return false;
             Step = "Voltando ao ponto inicial (pelo mapa)";
             if (!force) Log(string.Format("Estou a {0:0.0} do ponto inicial — voltando pelas coordenadas do mapa", start.Value.Dist(home.Value)), LogKind.Action);
-            int walked = 0, still = 0, misses = 0, stepMs = 800;
-            while (walked < 40000)
+            int walked = 0, still = 0, misses = 0, stepMs = 800, worse = 0, steps = 0;
+            double startDist = start.Value.Dist(home.Value), best = startDist;
+            // 1.82: limite de tempo proporcional à distância (antes: até 40 s andando, mesmo indo para o lado errado)
+            int maxWalk = Math.Min(40000, 6000 + (int)(startDist * 9000));
+            while (walked < maxWalk)
             {
-                if (HitAfterKill) { Log("Fui atacado no caminho — volto depois da luta", LogKind.Warn); return true; }
+                if (UnderAttack) { Log("Fui atacado no caminho — paro de andar e luto", LogKind.Warn); return true; }
                 var a = GameText.ReadCoords(Cap());
                 if (!a.HasValue) { if (++misses > 4) break; Wait(300); continue; }
                 if (a.Value.Dist(home.Value) <= tol) break;
@@ -994,6 +1004,30 @@ namespace NvsHunting
                 if (moved > 3) { if (++misses > 4) break; continue; }   // leitura errada das coordenadas (ninguém anda isso em 1,5 s)
                 double tx = home.Value.X - b.Value.X, ty = home.Value.Y - b.Value.Y, dist = Math.Sqrt(tx * tx + ty * ty);
                 if (dist <= tol) break;
+                steps++;
+                // 1.82: está se AFASTANDO? 2 passos seguidos piorando = o giro está ao contrário → inverte e aprende;
+                // se mesmo assim ficar mais longe que no começo, para (não sai andando sem rumo até os guardas)
+                if (dist > best + 0.05 && moved >= 0.02)
+                {
+                    if (++worse >= 2)
+                    {
+                        worse = 0; turnSign = -turnSign; learn.TurnSign = turnSign; learn.Save();
+                        Log("Voltando pelo mapa eu estava me afastando — inverti o sentido do giro", LogKind.Warn);
+                    }
+                }
+                else worse = 0;
+                best = Math.Min(best, dist);
+                if (steps >= 6 && dist > startDist + 0.3)
+                {
+                    Log(string.Format("Estou ficando mais longe do ponto inicial ({0:0.0}) — parei para não me perder", dist), LogKind.Error);
+                    if (++lostCount >= 2)
+                    {
+                        Log("Me perdi voltando ao ponto inicial duas vezes — parei o bot para não ir parar nos guardas", LogKind.Error);
+                        RaiseAlarm("O bot se perdeu voltando ao ponto inicial e parou.");
+                        Stop(); Gate();
+                    }
+                    break;
+                }
                 if (moved < 0.02)
                 {
                     if (++still >= 3) { Log("Preso voltando pelo mapa — parei aqui", LogKind.Warn); break; }
@@ -1004,7 +1038,7 @@ namespace NvsHunting
                 still = 0;
                 double ang = Math.Atan2(mx * ty - my * tx, mx * tx + my * ty) * 180 / Math.PI;
                 int ms = (int)Math.Round(Math.Abs(ang) / cfg.TurnDegPerSec * 1000);
-                if (ms > 25) Hold(ang > 0 ? cfg.TurnRightKey : cfg.TurnLeftKey, ms);
+                if (ms > 25) Hold(ang * turnSign > 0 ? cfg.TurnRightKey : cfg.TurnLeftKey, ms);
                 // passo do tamanho do que falta (velocidade medida neste passo), entre 0,3 e 1,5 s
                 stepMs = Math.Max(300, Math.Min(1500, (int)(dist / (moved / stepMs))));
             }
@@ -1033,9 +1067,24 @@ namespace NvsHunting
         // no máximo FarWalkMaxMs até ele) — pedido de 05/12: "não tem mob em volta, mas tem outros com a barra de vida".
         bool farPull;
         DateTime lastLevelSkipLog = DateTime.MinValue;
+        DateTime leashCheckAt = DateTime.MinValue, leashLogAt = DateTime.MinValue;
         Nameplate PickNameplate(Frame f, bool far = false)
         {
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
+            // 1.82: coleira — longe demais do ponto inicial não puxa nada (volta primeiro)
+            if (home.HasValue && WinOcr.Available)
+            {
+                if (DateTime.Now >= leashCheckAt) { leashCheckAt = DateTime.Now.AddSeconds(3); ReadPos(1); }
+                double hd = Snap.HomeDist;
+                if (hd > cfg.MaxRoam) { if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.0} do ponto inicial (limite {1:0.0}) — não puxo nada até voltar", hd, cfg.MaxRoam), LogKind.Warn); } return null; }
+                if (far && hd > cfg.MaxRoam * 0.6) far = false;   // perto do limite: nada de ir buscar mob longe
+                // perto de onde já morreu (guardas/elites): não puxa nem anda para lá
+                if (lastPos.HasValue && learn.Danger.Any(d => d.Dist(lastPos.Value) < 1.2))
+                {
+                    if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log("Perto de onde já morri antes — não puxo nada aqui, volto ao ponto inicial", LogKind.Warn); }
+                    return null;
+                }
+            }
             Nameplate best = null; double bestScore = double.MinValue;
             var plates = Vision.FindNameplates(f);
             foreach (var np in plates)
@@ -1060,13 +1109,14 @@ namespace NvsHunting
                 if (cfg.MobLevels < 3)
                 {
                     var lv = Vision.PlateLevel(f, np);
-                    bool strong = lv == Vision.Difficulty.Red || (lv == Vision.Difficulty.Orange && cfg.MobLevels < 2);
+                    // 1.82: nível que não deu para ler (caveira "??" de guarda/elite) também é forte demais
+                    bool strong = lv == Vision.Difficulty.Red || lv == Vision.Difficulty.Unknown || (lv == Vision.Difficulty.Orange && cfg.MobLevels < 2);
                     if (strong || lv == Vision.Difficulty.Grey)
                     {
                         if ((DateTime.Now - lastLevelSkipLog).TotalSeconds > 30)
                         {
                             lastLevelSkipLog = DateTime.Now;
-                            Log(strong ? "Pulei um mob forte (nível " + (lv == Vision.Difficulty.Red ? "vermelho" : "laranja") + ")"
+                            Log(strong ? "Pulei um mob forte (nível " + (lv == Vision.Difficulty.Red ? "vermelho" : lv == Vision.Difficulty.Unknown ? "?? / caveira" : "laranja") + ")"
                                        : "Pulei um mob cinza (fraco demais, não dá EXP)", LogKind.Info);
                         }
                         continue;

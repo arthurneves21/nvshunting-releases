@@ -565,6 +565,19 @@ namespace NvsHunting
                 cfg.RestHpPct = opts[i]; cfg.Save(); showRh();
             };
             y += 24;
+            Lbl("Raio do ponto", 6, y + 3, 90, Theme.Muted);
+            var rr = Lbl("", 98, y + 3, 148, Theme.Purple);
+            rr.Cursor = Cursors.Hand;
+            Action showRr = () => rr.Text = "◀ " + cfg.MaxRoam.ToString("0.0") + " no mapa ▶";
+            showRr();
+            rr.MouseDown += (s2, e2) =>
+            {
+                double[] opts = { 0.8, 1.0, 1.5, 2.0, 3.0 };
+                int i = Array.IndexOf(opts, cfg.MaxRoam); if (i < 0) i = 2;
+                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                cfg.MaxRoam = opts[i]; cfg.Save(); showRr();
+            };
+            y += 24;
             Lbl("Tecla da mana", 6, y + 3, 90, Theme.Muted);
             Box(cfg.RestKey, 98, y, 22, v => cfg.RestKey = v.Trim());
             Lbl("(opcional: beber)", 126, y + 3, 120, Theme.Muted, 7.5f);
@@ -1376,7 +1389,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.81";
+        public const string Version = "1.82";
         [STAThread]
         static void Main(string[] args)
         {

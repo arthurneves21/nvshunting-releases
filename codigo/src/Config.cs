@@ -43,7 +43,9 @@ namespace NvsHunting
         public double PetSlotX = double.NaN, PetSlotY = double.NaN;
 
         public int PetWaitMs = 15000;        // max wait for the summon cast
-        public double HomeTolerance = 0.15;  // map units (the x.y numbers under the minimap)
+        public double HomeTolerance = 0.15;
+        public double MaxRoam = 1.5;         // 1.82: raio máximo (unidades do mapa) longe do ponto inicial; passou disso não puxa nada e volta
+  // map units (the x.y numbers under the minimap)
         public double TurnDegPerSec = 180;   // WoW keyboard turn speed (assumed default, closed loop corrects)
         public double RangeTintDrop = 0.5;   // icon (G+B)/2R below baseline*this => out of range (uncalibrated)
         public int WindowX = -1, WindowY = -1;
@@ -95,6 +97,7 @@ namespace NvsHunting
                 sb.AppendLine("PetSlotY=" + D(PetSlotY));
                 sb.AppendLine("PetWaitMs=" + PetWaitMs);
                 sb.AppendLine("HomeTolerance=" + HomeTolerance.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("MaxRoam=" + MaxRoam.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("TurnDegPerSec=" + TurnDegPerSec.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("RangeTintDrop=" + RangeTintDrop.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("WindowX=" + WindowX);
@@ -154,6 +157,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("PetSlotY", out v)) c.PetSlotY = PD(v);
                 if (kv.TryGetValue("PetWaitMs", out v) && int.TryParse(v, out n)) c.PetWaitMs = Math.Max(2000, Math.Min(60000, n));
                 if (kv.TryGetValue("HomeTolerance", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 0) c.HomeTolerance = d; }
+                if (kv.TryGetValue("MaxRoam", out v)) { d = PD(v); if (!double.IsNaN(d) && d >= 0.3 && d <= 10) c.MaxRoam = d; }
                 if (kv.TryGetValue("TurnDegPerSec", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 30) c.TurnDegPerSec = d; }
                 if (kv.TryGetValue("RangeTintDrop", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 0 && d < 1) c.RangeTintDrop = d; }
                 if (kv.TryGetValue("WindowX", out v) && int.TryParse(v, out n)) c.WindowX = n;

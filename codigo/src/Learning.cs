@@ -22,6 +22,9 @@ namespace NvsHunting
         public readonly List<double> WalkRate = new List<double>();   // distância de tela por segundo andando
         public readonly List<double> XpLevel = new List<double>();    // EXP de um nível inteiro (EXP lida no chat ÷ quanto a barra andou)
         public readonly Dictionary<string, double[]> DebuffSig = new Dictionary<string, double[]>();
+        public int TurnSign = 1;                                            // 1.82: sentido do giro ao voltar pelo mapa (aprendido)
+        public readonly List<MapPos> Danger = new List<MapPos>();          // 1.82: onde o personagem já morreu (guardas, elites…)
+        public void AddDanger(MapPos p) { if (!Danger.Any(d => d.Dist(p) < 0.5)) { Danger.Add(p); while (Danger.Count > 20) Danger.RemoveAt(0); } }
 
         void Push2(double v) { AddXpPerLevel(v); }
         static void Push(List<double> l, double v) { l.Add(v); while (l.Count > Keep) l.RemoveAt(0); }
@@ -105,6 +108,8 @@ namespace NvsHunting
                 sb.AppendLine("WalkRate=" + Join(WalkRate));
                 sb.AppendLine("XpLevel=" + Join(XpLevel));
                 foreach (var kv in DebuffSig) sb.AppendLine("Debuff_" + kv.Key + "=" + Join(kv.Value));
+                sb.AppendLine("TurnSign=" + TurnSign);
+                sb.AppendLine("Danger=" + string.Join(";", Danger.Select(d => d.X.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + " " + d.Y.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture))));
                 File.WriteAllText(FilePath, sb.ToString());
             }
             catch { }
@@ -126,6 +131,14 @@ namespace NvsHunting
                     else if (k == "OutRange") foreach (var d in Split(v)) l.AddOut(d);
                     else if (k == "WalkRate") foreach (var d in Split(v)) l.AddWalk(d);
                     else if (k == "XpLevel") foreach (var d in Split(v)) l.Push2(d);
+                    else if (k == "TurnSign") { int t; if (int.TryParse(v, out t) && (t == 1 || t == -1)) l.TurnSign = t; }
+                    else if (k == "Danger")
+                        foreach (var part in v.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var xy = part.Trim().Split(' '); double dx, dy;
+                            if (xy.Length == 2 && double.TryParse(xy[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dx)
+                                && double.TryParse(xy[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dy)) l.Danger.Add(new MapPos(dx, dy));
+                        }
                     else if (k.StartsWith("Debuff_"))
                     {
                         var sig = Split(v);
