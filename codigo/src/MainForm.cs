@@ -43,6 +43,37 @@ namespace NvsHunting
         }
     }
 
+    // 1.73: lista sem piscar. A ListBox comum apaga o fundo e redesenha item por item direto na tela — com o Ao vivo
+    // mudando várias vezes por segundo (e o mouse em cima) ficava "chuviscando". Aqui tudo é desenhado num buffer e vai pronto.
+    sealed class SmoothList : ListBox
+    {
+        public SmoothList()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        }
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using (var b = new SolidBrush(BackColor)) e.Graphics.FillRectangle(b, ClientRectangle);
+            if (Items.Count == 0) return;
+            for (int i = Math.Max(0, TopIndex); i < Items.Count; i++)
+            {
+                var r = GetItemRectangle(i);
+                if (r.Top >= ClientSize.Height) break;
+                if (!r.IntersectsWith(e.ClipRectangle)) continue;
+                var st = SelectedIndices.Contains(i) ? DrawItemState.Selected : DrawItemState.None;
+                OnDrawItem(new DrawItemEventArgs(e.Graphics, Font, r, i, st, ForeColor, BackColor));
+            }
+        }
+        protected override void OnSelectedIndexChanged(EventArgs e) { base.OnSelectedIndexChanged(e); Invalidate(); }
+        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(); }
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x115) Invalidate();   // WM_VSCROLL: arrastou a barra de rolagem
+        }
+    }
+
     sealed class FontRef : IDisposable
     {
         public readonly Font Font;
@@ -278,7 +309,7 @@ namespace NvsHunting
         readonly Config cfg;
         readonly Bot bot;
         readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 250 };
-        readonly ListBox log = new ListBox();
+        readonly ListBox log = new SmoothList();
         readonly Panel settings = new Panel();
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
         readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
@@ -286,7 +317,7 @@ namespace NvsHunting
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 15 };   // animações (~60 quadros/s; 1.69)
         bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
         double avgXpH = -1; DateTime lastLogAdded = DateTime.MinValue;
-        readonly ListBox hist = new ListBox();
+        readonly ListBox hist = new SmoothList();
         int tab;   // 0 ao vivo (com o radar embaixo), 1 ajustes, 3 histórico
         Rectangle radarHdr;   // faixa "Radar" embaixo do Ao vivo: clique abre/minimiza
         readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
@@ -619,7 +650,11 @@ namespace NvsHunting
                 lastLogAdded = DateTime.Now;
                 while (log.Items.Count > 300) log.Items.RemoveAt(0);
                 log.EndUpdate();
-                log.TopIndex = Math.Max(0, log.Items.Count - 1);
+                // rola até a última linha ficar INTEIRA à vista (as linhas têm alturas diferentes)
+                int top = log.Items.Count - 1, used = 0;
+                while (top >= 0 && used + log.GetItemHeight(top) <= log.ClientSize.Height) { used += log.GetItemHeight(top); top--; }
+                log.TopIndex = Math.Max(0, Math.Min(log.Items.Count - 1, top + 1));
+                log.Invalidate();
             }
             bot.Avoid = WindowState == FormWindowState.Minimized ? Rectangle.Empty : Bounds;
             var st = bot.State;
@@ -1273,7 +1308,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.72";
+        public const string Version = "1.73";
         [STAThread]
         static void Main(string[] args)
         {
