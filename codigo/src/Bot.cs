@@ -2607,6 +2607,19 @@ namespace NvsHunting
         DateTime emergNext = DateTime.MinValue;
         DateTime lifeTapNext = DateTime.MinValue, stoneNext = DateTime.MinValue, funnelNext = DateTime.MinValue;
         int killsSinceSoul, lifeTaps;
+        public const int MaxShards = 14;   // máximo de almas (pedido de 07/12; número em cima do botão de invocar o pet)
+
+        // 1.97: Drenar Alma só enquanto tiver MENOS de 14 almas — lendo o número em cima do botão do pet, drena em todo mob
+        // até encher; com 14 não drena. Sem saber quantas tem (pet não marcado com F8), volta ao "a cada N mobs".
+        // Outra magia no "Fim do mob" (ex. Drenar Vida) não tem a ver com almas: todo mob.
+        bool SoulWanted()
+        {
+            bool soul = finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!soul) return true;
+            if (Shards >= MaxShards) { WarnOnce("shardsfull", "14 almas — não preciso de Drenar Alma agora", 600); return false; }
+            if (Shards >= 0) return true;
+            return killsSinceSoul >= finisherEvery - 1;
+        }
         bool soulThisFight;
         public int LifeTapsUsed { get { return lifeTaps; } }
         public int StonesUsed, FunnelsUsed, SoulsDrained;
@@ -2691,7 +2704,7 @@ namespace NvsHunting
                 return true;
             }
             if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < cfg.FinisherHp / 100.0
-                && killsSinceSoul >= finisherEvery - 1 && (me < 0 || me > 0.30))
+                && SoulWanted() && (me < 0 || me > 0.30))
             {
                 soulThisFight = true;
                 DrainSoul();
