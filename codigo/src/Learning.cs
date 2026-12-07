@@ -22,6 +22,33 @@ namespace NvsHunting
         public readonly List<double> WalkRate = new List<double>();   // distância de tela por segundo andando
         public readonly List<double> XpLevel = new List<double>();    // EXP de um nível inteiro (EXP lida no chat ÷ quanto a barra andou)
         public readonly Dictionary<string, double[]> DebuffSig = new Dictionary<string, double[]>();
+        // 1.83: o que ele aprende de cada TIPO de mob (nome lido no quadro do alvo)
+        public sealed class MobStat
+        {
+            public int Fights, Kills, Lost, Deaths;
+            public double Secs, Hp, Mana, Xp, MaxHp;   // somas (Secs/Xp só das mortes) e o pior gasto de vida
+            public double AvgSecs { get { return Kills > 0 ? Secs / Kills : 0; } }
+            public double AvgHp { get { return Fights > 0 ? Hp / Fights : 0; } }
+            public double AvgXp { get { return Kills > 0 ? Xp / Kills : 0; } }
+            public double XpPerMin { get { return Secs > 1 ? Xp / (Secs / 60.0) : 0; } }
+            // ruim de puxar? (null = ok). Só decide com experiência suficiente.
+            public string Bad()
+            {
+                if (Deaths > 0 && Fights < 15) return "já me matou " + Deaths + "×";
+                if (Fights >= 3 && AvgHp > 0.65) return string.Format("custa ~{0:0}% da vida por luta", AvgHp * 100);
+                if (Fights >= 4 && Lost > Fights * 0.6) return "quase sempre escapa (" + Lost + " de " + Fights + ")";
+                return null;
+            }
+        }
+        public readonly Dictionary<string, MobStat> Mobs = new Dictionary<string, MobStat>(StringComparer.OrdinalIgnoreCase);
+        public MobStat Mob(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            MobStat m; lock (Mobs) if (!Mobs.TryGetValue(name, out m)) Mobs[name] = m = new MobStat();
+            return m;
+        }
+
+        public double TurnGain = 1.5;   // 1.83: quanto girar a mais que a conta (aprendido; começa 50% a mais)
         public int TurnSign = 1;                                            // 1.82: sentido do giro ao voltar pelo mapa (aprendido)
         public readonly List<MapPos> Danger = new List<MapPos>();          // 1.82: onde o personagem já morreu (guardas, elites…)
         public void AddDanger(MapPos p) { if (!Danger.Any(d => d.Dist(p) < 0.5)) { Danger.Add(p); while (Danger.Count > 20) Danger.RemoveAt(0); } }
@@ -79,6 +106,12 @@ namespace NvsHunting
             double r = Reach, v = Speed;
             parts.Add(r > 0 ? string.Format("alcance {0:0.00} da tela", r) : "alcance ainda aprendendo");
             parts.Add(v > 0 ? string.Format("anda {0:0.00}/s", v) : "velocidade ainda aprendendo");
+            lock (Mobs)
+                if (Mobs.Count > 0)
+                {
+                    var best = Mobs.Where(kv => kv.Value.Kills >= 2).OrderByDescending(kv => kv.Value.XpPerMin).FirstOrDefault();
+                    parts.Add(Mobs.Count + " tipo(s) de mob" + (best.Key != null ? string.Format(" (melhor: {0}, {1:0} EXP/min)", best.Key, best.Value.XpPerMin) : ""));
+                }
             if (DebuffSig.Count > 0) parts.Add("ícone do " + string.Join(" e ", DebuffSig.Keys.ToArray().OrderByDescending(k => k).ToArray()) + " no mob");
             return string.Join(" · ", parts.ToArray());
         }
@@ -109,6 +142,14 @@ namespace NvsHunting
                 sb.AppendLine("XpLevel=" + Join(XpLevel));
                 foreach (var kv in DebuffSig) sb.AppendLine("Debuff_" + kv.Key + "=" + Join(kv.Value));
                 sb.AppendLine("TurnSign=" + TurnSign);
+                sb.AppendLine("TurnGain=" + TurnGain.ToString("0.###", CultureInfo.InvariantCulture));
+                lock (Mobs)
+                    foreach (var kv in Mobs)
+                    {
+                        var m = kv.Value;
+                        sb.AppendLine("Mob_" + kv.Key.Replace("=", "") + "=" + string.Join(" ", new[] { m.Fights, m.Kills, m.Lost, m.Deaths }.Select(i => i.ToString()).ToArray())
+                            + " " + Join(new[] { m.Secs, m.Hp, m.Mana, m.Xp, m.MaxHp }).Replace(";", " "));
+                    }
                 sb.AppendLine("Danger=" + string.Join(";", Danger.Select(d => d.X.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + " " + d.Y.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture))));
                 File.WriteAllText(FilePath, sb.ToString());
             }
@@ -131,6 +172,19 @@ namespace NvsHunting
                     else if (k == "OutRange") foreach (var d in Split(v)) l.AddOut(d);
                     else if (k == "WalkRate") foreach (var d in Split(v)) l.AddWalk(d);
                     else if (k == "XpLevel") foreach (var d in Split(v)) l.Push2(d);
+                    else if (k.StartsWith("Mob_"))
+                    {
+                        var a = v.Split(' ');
+                        if (a.Length == 9)
+                        {
+                            var m = new MobStat(); var ic = CultureInfo.InvariantCulture; var st = NumberStyles.Float;
+                            int.TryParse(a[0], out m.Fights); int.TryParse(a[1], out m.Kills); int.TryParse(a[2], out m.Lost); int.TryParse(a[3], out m.Deaths);
+                            double.TryParse(a[4], st, ic, out m.Secs); double.TryParse(a[5], st, ic, out m.Hp); double.TryParse(a[6], st, ic, out m.Mana);
+                            double.TryParse(a[7], st, ic, out m.Xp); double.TryParse(a[8], st, ic, out m.MaxHp);
+                            l.Mobs[k.Substring(4)] = m;
+                        }
+                    }
+                    else if (k == "TurnGain") { double tg; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out tg) && tg >= 0.6 && tg <= 4) l.TurnGain = tg; }
                     else if (k == "TurnSign") { int t; if (int.TryParse(v, out t) && (t == 1 || t == -1)) l.TurnSign = t; }
                     else if (k == "Danger")
                         foreach (var part in v.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))

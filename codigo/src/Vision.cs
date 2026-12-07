@@ -95,6 +95,7 @@ namespace NvsHunting
         // Número do nível do mob, relativo ao centro da plaquinha (FullCx, Cy) — medido em 05/12.
         public const int PlateLevelDx0 = 71, PlateLevelDx1 = 87, PlateLevelDy = 5;
         public const int TargetBarLeft = 1187, TargetBarRight = 1304, TargetBarY = 703;
+        public const int TargetNameX0 = 1186, TargetNameX1 = 1312, TargetNameY0 = 679, TargetNameY1 = 696;   // 1.83: nome dourado no quadro do alvo (print 06/12 22:13)
         public const int TargetBannerX0 = 1191, TargetBannerX1 = 1299, TargetBannerY0 = 683, TargetBannerY1 = 692;
         // Fileira de debuffs embaixo do quadro do alvo (células de 23 px), mesma posição relativa da 1ª gravação.
         public const int TargetDebuffX0 = TargetBarLeft - 3, TargetDebuffY0 = TargetBarY + 24, TargetDebuffY1 = TargetBarY + 45;

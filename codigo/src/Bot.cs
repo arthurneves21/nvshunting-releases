@@ -505,6 +505,8 @@ namespace NvsHunting
                         else
                         {
                             Deaths++;
+                            string kn = fightName ?? ((DateTime.Now - lastFightAt).TotalSeconds < 60 ? lastFightName : null);
+                            var killer = learn.Mob(kn); if (killer != null) { killer.Deaths++; killer.Fights++; learn.Save(); Log("Quem me matou: " + kn + " — não puxo mais esse tipo", LogKind.Warn); }
                             Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error);
                             if (lastPos.HasValue) { learn.AddDanger(lastPos.Value); learn.Save(); Log("Guardei este lugar como perigoso (" + lastPos.Value + ") — não volto a caçar perto dele", LogKind.Warn); }
                             RaiseAlarm("Seu personagem morreu. O bot parou.");
@@ -1328,12 +1330,40 @@ namespace NvsHunting
             bool near = Approach(ref plate, aggro);
             pullDist = -1;
             if (!near) return;
+            // 1.83: que mob é esse? (nome no quadro do alvo) — se o que ele aprendeu diz que é ruim, nem puxa
+            fightName = GameText.ReadTargetName(Cap());
+            var ms = learn.Mob(fightName);
+            if (!aggro && ms != null)
+            {
+                string bad = ms.Bad();
+                if (bad != null)
+                {
+                    Log("Pulei " + fightName + ": " + bad, LogKind.Warn);
+                    if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddMinutes(2)));
+                    ClearTarget(); fightName = null; return;
+                }
+            }
             Step = "Atacando";
-            if (!Opener()) return;
+            long xp0 = Xp; int k0 = Kills; var t0 = DateTime.Now; double mana0 = fightStart[1];
+            if (!Opener()) { fightName = null; return; }
             loopActiveAt = DateTime.MinValue;
             EnsureLoopOn();
             Fight(plate);
+            if (ms != null)
+            {
+                var fe = Cap();
+                double hpNow = Vision.PlayerHp(fe), mnNow = Vision.PlayerMana(fe);
+                bool won = Kills > k0;
+                ms.Fights++;
+                if (won) { ms.Kills++; ms.Secs += Math.Max(1, (killAt - t0).TotalSeconds); ms.Xp += Xp - xp0; } else ms.Lost++;
+                if (fightStart[0] >= 0 && hpNow >= 0) { double c = Math.Max(0, fightStart[0] - hpNow); ms.Hp += c; ms.MaxHp = Math.Max(ms.MaxHp, c); }
+                if (mana0 >= 0 && mnNow >= 0) ms.Mana += Math.Max(0, mana0 - mnNow);
+                learn.Save();
+                if (won) Log(string.Format("{0}: {1}ª luta · ~{2:0} s · ~{3:0}% de vida · {4:0} EXP em média", fightName, ms.Fights, ms.AvgSecs, ms.AvgHp * 100, ms.AvgXp), LogKind.Info);
+            }
+            lastFightName = fightName; lastFightAt = DateTime.Now; fightName = null;
         }
+        string fightName, lastFightName; DateTime lastFightAt = DateTime.MinValue;   // mob da luta atual (para o aprendizado e para lembrar se ele me matar)
 
         DateTime lastSpellAt = DateTime.MinValue;
 
@@ -1603,12 +1633,63 @@ namespace NvsHunting
             Log(string.Format("Giro medido: {0:0}°/s (250 ms = {1:0}°, 500 ms = {2:0}°)", rate, d1, d2), LogKind.Good);
         }
 
+        // Vira até a plaquinha do alvo ficar no centro (±4% da tela). O "ganho" (quanto girar para cada grau calculado)
+        // é aprendido: se depois de um giro o mob ainda está do mesmo lado e quase não andou na tela, o ganho sobe.
+        bool CenterOnTarget(string attackKey)
+        {
+            int lastDx = int.MaxValue, lastDir = 0, lostPlate = 0;
+            for (int i = 0; i < 14; i++)
+            {
+                if (!HostileAlive(Cap())) return true;
+                var f = Cap();
+                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp == null)
+                {
+                    if (lastDir == 0 || ++lostPlate > 3) return false;            // sumiu da tela: deixa para a lista de giros
+                    TurnMs(lastDir * (int)Math.Round(40 / cfg.TurnDegPerSec * 1000)); continue;   // passou do ponto/saiu de vista: mais um pouco
+                }
+                lostPlate = 0;
+                int dx = tp.FullCx - f.W / 2;
+                if (Math.Abs(dx) <= f.W * 0.04)
+                {
+                    Log("Mob no meio da tela — de frente", LogKind.Good);
+                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
+                    Wait(250);
+                    if (FacingOk()) return true;
+                    // centralizado mas o WoW ainda reclama: o mob está muito perto/encostado — chega um passinho para trás
+                    Hold("S", 250);
+                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
+                    return FacingOk();
+                }
+                int dir = dx > 0 ? 1 : -1;
+                if (lastDx != int.MaxValue && Math.Sign(lastDx) == dir && Math.Abs(dx) > Math.Abs(lastDx) * 0.6)
+                {
+                    learn.TurnGain = Math.Min(4.0, learn.TurnGain * 1.25);         // girou pouco: aprende a girar mais
+                    Log(string.Format("Girei pouco — aumentando o giro (×{0:0.00})", learn.TurnGain), LogKind.Info);
+                }
+                else if (lastDx != int.MaxValue && Math.Sign(lastDx) != dir && Math.Abs(dx) > f.W * 0.10)
+                    learn.TurnGain = Math.Max(0.6, learn.TurnGain * 0.85);        // passou muito do ponto: um pouco menos
+                int ms = (int)(TurnMsFor(f, dx, tp.Cy) * learn.TurnGain);
+                ms = Math.Sign(ms) * Math.Max(60, Math.Min(1500, Math.Abs(ms)));
+                if (i == 0) Log("Virando " + (dir > 0 ? "para a direita (E)" : "para a esquerda (Q)") + " até o mob ficar no meio", LogKind.Action);
+                TurnMs(ms);
+                lastDx = dx; lastDir = dir;
+                Wait(120);
+            }
+            learn.Save();
+            return false;
+        }
+
         void FixFacing(ref Point? plate, string attackKey)
         {
             lastFaceAt = DateTime.Now;
             var f = Cap();
             var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             int sideTurned = 0;   // graus já virados para o lado do mob
+            // 1.83: gira EM MALHA FECHADA pela plaquinha do alvo — vira, olha de novo, vira mais — até ela ficar no meio
+            // da tela (antes: um giro calculado só, que ficava curto: "ele gira pouco para bater o 1").
+            if (tp != null && CenterOnTarget(attackKey)) return;
+            f = Cap(); tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.03)
             {
                 // mob para um lado: vira o DOBRO do ângulo calculado (pedido de 06/12: "gira pouco, tem que ser o dobro")

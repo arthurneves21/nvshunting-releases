@@ -203,6 +203,26 @@ namespace NvsHunting
             return (Math.Min(r, b) - 2 * g - 50) / 40.0;
         }
 
+        // 1.83: nome do alvo (letras douradas na faixa vermelha do quadro do alvo)
+        static double NameInk(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            if (r <= 150 || g <= 110) return 0;
+            return (Math.Min(r, g * 1.15) - b - 60) / 60.0;
+        }
+        public static string ReadTargetName(Frame f)
+        {
+            if (f == null || !WinOcr.Available) return null;
+            var r = Rectangle.FromLTRB(f.X(Ref.TargetNameX0, Anchor.Center), f.Y(Ref.TargetNameY0), f.X(Ref.TargetNameX1, Anchor.Center), f.Y(Ref.TargetNameY1));
+            using (var bmp = WinOcr.Prepare(f, r, NameInk, 3))
+                foreach (var line in WinOcr.Lines(bmp))
+                {
+                    var t = System.Text.RegularExpressions.Regex.Replace(line, @"[^\p{L}\s'\-]", "").Trim();
+                    if (t.Length >= 3) return t;
+                }
+            return null;
+        }
+
         // Lê o "EXP: N" da tela (0 = não está lá). Só aceita linha com "XP"/"EX" (o roxo pode ser feitiço de sombra).
         public static int ReadFloatXp(Frame f)
         {
