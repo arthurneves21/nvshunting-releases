@@ -29,6 +29,7 @@ namespace NvsHunting
         public bool TopMost = true;
         public bool RadarOpen = true;        // radar aberto embaixo do Ao vivo (1.63)
         public bool OnlyDefend = true;
+        public int RestHpPct = 70;           // 1.77: com essa vida (%) já pode puxar o próximo (pedido: "pode voltar a caçar com 70%")
         public bool RestBeforePull = true;   // caçando sozinho: só puxa se vida/mana/pet aguentam mais um mob
         public string RestKey = "";          // tecla opcional para recuperar mana no descanso (beber etc.)
         public int HuntRange = 2;            // caçando: 1 perto, 2 média, 3 longe (distância na tela até a plaquinha)
@@ -81,6 +82,7 @@ namespace NvsHunting
                 sb.AppendLine("RadarOpen=" + RadarOpen);
                 sb.AppendLine("OnlyDefend=" + OnlyDefend);
                 sb.AppendLine("RestBeforePull=" + RestBeforePull);
+                sb.AppendLine("RestHpPct=" + RestHpPct);
                 sb.AppendLine("RestKey=" + RestKey);
                 sb.AppendLine("HuntRange=" + HuntRange);
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
@@ -143,6 +145,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("ClickMoveLoot", out v) && bool.TryParse(v, out b)) c.ClickMoveLoot = b;
                 int hr; if (kv.TryGetValue("HuntRange", out v) && int.TryParse(v, out hr) && hr >= 1 && hr <= 3) c.HuntRange = hr;
                 int ml; if (kv.TryGetValue("MobLevels", out v) && int.TryParse(v, out ml) && ml >= 1 && ml <= 3) c.MobLevels = ml;
+                int rh; if (kv.TryGetValue("RestHpPct", out v) && int.TryParse(v, out rh) && rh >= 30 && rh <= 100) c.RestHpPct = rh;
                 if (kv.TryGetValue("AlarmSound", out v) && bool.TryParse(v, out b)) c.AlarmSound = b;
                 if (kv.TryGetValue("UpdateRepo", out v) && v.Length > 0) c.UpdateRepo = v;
                 if (kv.TryGetValue("BuffSlotX", out v)) c.BuffSlotX = PD(v);

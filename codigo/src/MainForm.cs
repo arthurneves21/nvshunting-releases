@@ -534,6 +534,19 @@ namespace NvsHunting
             rb.CheckedChanged += (s2, e2) => { cfg.RestBeforePull = rb.Checked; cfg.Save(); };
             settings.Controls.Add(rb);
             y += 26;
+            Lbl("Caça com vida", 6, y + 3, 90, Theme.Muted);
+            var rh = Lbl("", 98, y + 3, 148, Theme.Purple);
+            rh.Cursor = Cursors.Hand;
+            Action showRh = () => rh.Text = "◀ " + cfg.RestHpPct + "% ▶";
+            showRh();
+            rh.MouseDown += (s2, e2) =>
+            {
+                int[] opts = { 50, 60, 70, 80, 90 };
+                int i = Array.IndexOf(opts, cfg.RestHpPct); if (i < 0) i = 2;
+                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                cfg.RestHpPct = opts[i]; cfg.Save(); showRh();
+            };
+            y += 24;
             Lbl("Tecla da mana", 6, y + 3, 90, Theme.Muted);
             Box(cfg.RestKey, 98, y, 22, v => cfg.RestKey = v.Trim());
             Lbl("(opcional: beber)", 126, y + 3, 120, Theme.Muted, 7.5f);
@@ -1325,7 +1338,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.76";
+        public const string Version = "1.77";
         [STAThread]
         static void Main(string[] args)
         {

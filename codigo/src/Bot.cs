@@ -1922,6 +1922,7 @@ namespace NvsHunting
                 if (cur[i] < 0) continue;                        // barra não achada: não trava a caçada por ela
                 // 1.75: descansando, enche o que estava baixo até dar para mais uma luta com folga (Need + 10%), não mais até 95% sempre
                 double goal = resting && restLow[i] ? Math.Min(0.95, Need(i) + 0.10) : Need(i);
+                if (i == 0) goal = cfg.RestHpPct / 100.0;           // vida: o número que o usuário escolheu (padrão 70%)
                 if (cur[i] < goal)
                 {
                     any = true;
@@ -1941,7 +1942,7 @@ namespace NvsHunting
             }
             if (!resting)
             {
-                for (int i = 0; i < 3; i++) restLow[i] = cur[i] >= 0 && cur[i] < Need(i);
+                for (int i = 0; i < 3; i++) restLow[i] = cur[i] >= 0 && cur[i] < (i == 0 ? cfg.RestHpPct / 100.0 : Need(i));
                 resting = true; restSince = DateTime.Now; restStart = cur; restChecked = false;
                 Log("Não dá para mais um mob agora (" + string.Join(", ", low) + ") — descansando até encher", LogKind.Info);
                 if (!string.IsNullOrEmpty(cfg.RestKey) && cur[1] >= 0 && cur[1] < 0.7 && DateTime.Now > restKeyAt)
