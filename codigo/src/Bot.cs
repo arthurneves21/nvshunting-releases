@@ -635,7 +635,11 @@ namespace NvsHunting
                         // 2.01: na rota, sem mob à vista no ponto → vai direto para o próximo (sem esperar nem olhar em volta)
                         if (RouteActive && routePts.Count >= 2)
                         {
-                            if ((DateTime.Now - wpArrivedAt).TotalSeconds >= 1.5) { Log("Nenhum mob à vista em " + WpName(wpIdx), LogKind.Info); NextWaypoint(); continue; }
+                            if ((DateTime.Now - wpArrivedAt).TotalSeconds >= 1.5)
+                            {
+                                if (AwayFromWaypoint()) { Step = "Indo para " + WpName(wpIdx); Log("Continuando até " + WpName(wpIdx), LogKind.Action); WalkToWaypoint(); continue; }
+                                Log("Nenhum mob à vista em " + WpName(wpIdx), LogKind.Info); NextWaypoint(); continue;
+                            }
                             Wait(300); continue;   // acabou de chegar: as plaquinhas aparecem em ~1 s
                         }
                         if (LookAround()) continue;
@@ -818,7 +822,13 @@ namespace NvsHunting
                 nextLeashCheck = DateTime.Now.AddSeconds(10);
                 var p = GameText.ReadCoords(f);
                 // 06/12: coleira apertada — parado fora do ponto (mais que a tolerância + 0,25) volta pelo mapa antes de seguir
-                if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25) && p.Value.Dist(home.Value) < 30 && HomeByCoords(true)) return true;
+                if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25) && p.Value.Dist(home.Value) < 30)
+                {
+                    routeWalking = RouteActive;   // 2.03: na rota, mob no caminho também interrompe a volta ao ponto
+                    bool walked;
+                    try { walked = HomeByCoords(true); } finally { routeWalking = false; }
+                    if (walked) return true;
+                }
             }
             if (!cfg.ReturnHome) journal.Clear();
             if (cfg.AutoPet && petMissingSince != DateTime.MaxValue && (DateTime.Now - petMissingSince).TotalSeconds > 2.5 && DateTime.Now > petRetryAfter)
@@ -1191,6 +1201,7 @@ namespace NvsHunting
             while (walked < maxWalk)
             {
                 if (HitSince(walkStart)) { Log("Fui atacado no caminho — paro de andar e luto primeiro", LogKind.Warn); return true; }
+                if (MobOnTheWay()) return true;
                 var a = GameText.ReadCoords(Cap());
                 if (!a.HasValue) { if (++misses > 4) break; Wait(300); continue; }
                 if (a.Value.Dist(home.Value) <= tol) break;
@@ -1268,6 +1279,7 @@ namespace NvsHunting
             while (walked < maxWalk)
             {
                 if (HitSince(walkStart)) { Log("Fui atacado no caminho — paro de andar e luto primeiro", LogKind.Warn); return true; }
+                if (MobOnTheWay()) return true;
                 if (!Beacon.Read(Cap(), out p, out fa) || double.IsNaN(fa)) return null;
                 double tx = home.Value.X - p.X, ty = home.Value.Y - p.Y, dist = Math.Sqrt(tx * tx + ty * ty);
                 if (dist <= tol) break;
@@ -1507,6 +1519,39 @@ namespace NvsHunting
         int wpIdx, wpDir = 1;
         bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 1 && !cfg.OnlyDefend && HasPos; } }
         DateTime wpArrivedAt = DateTime.MinValue;
+        bool routeWalking;   // andando de um ponto da rota para outro
+
+        // 2.03: pedido de 07/12 "na ida para o ponto ele também pode verificar se aparece algum mob": andando entre os pontos,
+        // um mob escolhível perto (mesmas regras de sempre: nível, ninguém batendo nele, raio) faz parar e caçar.
+        // Depois da luta ele continua até o ponto (o ponto de destino já é o "home").
+        DateTime nextWayCheck = DateTime.MinValue;
+        bool MobOnTheWay()
+        {
+            if (!routeWalking || !cfg.RouteHuntOnWay || DateTime.Now < nextWayCheck) return false;
+            nextWayCheck = DateTime.Now.AddMilliseconds(600);
+            var f = Cap();
+            var np = PickNameplate(f);
+            if (np == null) return false;
+            Log("Mob no caminho para " + WpName(wpIdx) + " — paro e caço ele", LogKind.Good);
+            return true;
+        }
+
+        // Longe do ponto atual da rota (a caminhada foi interrompida por mob ou ataque)?
+        bool AwayFromWaypoint()
+        {
+            if (!home.HasValue) return false;
+            MapPos p; double fa; MapPos? cur = null;
+            var f = Cap();
+            if (Beacon.Read(f, out p, out fa)) cur = p; else if (WinOcr.Available) cur = GameText.ReadCoords(f);
+            return cur.HasValue && cur.Value.Dist(home.Value) > cfg.HomeTolerance + 0.15;
+        }
+
+        void WalkToWaypoint()
+        {
+            routeWalking = true;
+            try { HomeByCoords(true); } finally { routeWalking = false; }
+            wpArrivedAt = DateTime.Now;
+        }
         public int RoutePoint { get { return state != RunState.Stopped && RouteActive ? wpIdx : -1; } }   // 2.02: ponto atual (aba Rota)
 
         public static string RouteText(List<MapPos> l)
@@ -1564,8 +1609,7 @@ namespace NvsHunting
             var s0 = Snap; s0.Home = home.Value.ToString();
             Step = "Indo para o ponto 1";
             Log("Indo para o ponto 1 da rota (" + home.Value + ")", LogKind.Action);
-            HomeByCoords(true);
-            wpArrivedAt = DateTime.Now;
+            WalkToWaypoint();
         }
 
         string WpName(int i) { return "o ponto " + (i + 1); }
@@ -1587,8 +1631,7 @@ namespace NvsHunting
             var s = Snap; s.Home = home.Value.ToString();
             Step = "Indo para " + WpName(next);
             Log(string.Format("Indo para {0} ({1})", WpName(next), home.Value), LogKind.Action);
-            HomeByCoords(true);   // atacado no caminho: luta e a coleira continua o caminho até o ponto
-            wpArrivedAt = DateTime.Now;
+            WalkToWaypoint();   // mob ou ataque no caminho: luta e depois continua até o ponto
         }
 
         void Engage(Frame f, Nameplate np, bool far = false)

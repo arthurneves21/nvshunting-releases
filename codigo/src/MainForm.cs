@@ -598,6 +598,8 @@ namespace NvsHunting
             y += 24;
             Check("Bate e volta (volta ao contrário)", cfg.RouteBackForth, 6, y, v => cfg.RouteBackForth = v, 240);
             y += 24;
+            Check("Caçar mob que aparecer no caminho", cfg.RouteHuntOnWay, 6, y, v => cfg.RouteHuntOnWay = v, 240);
+            y += 24;
             lblRoute = Lbl("", 8, y + 4, 92, Theme.Muted, 7.5f);
             var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(102, y, 88, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
             var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(194, y, 52, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
@@ -1640,7 +1642,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.02";
+        public const string Version = "2.03";
         [STAThread]
         static void Main(string[] args)
         {
