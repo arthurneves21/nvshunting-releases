@@ -2411,6 +2411,7 @@ namespace NvsHunting
         readonly Dictionary<string, DateTime> buffRetry = new Dictionary<string, DateTime>();
         readonly Dictionary<string, int> keyCast = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);   // tecla → tempo de conjurar (ms)
         int finisherEvery = 3;
+        string finisherName = "Drenar Alma";   // 1.95: o "Fim do mob" pode ser o Drenar Vida
 
         // grade de ícones na tela (/nvs icones ou automática ao dar /reload): recorta e guarda
         void ReadIconGrid(Frame f)
@@ -2427,7 +2428,7 @@ namespace NvsHunting
 
         void LoadSpellSetup()
         {
-            buffList.Clear(); buffRetry.Clear(); keyCast.Clear(); finisherEvery = cfg.DrainSoulEvery;
+            buffList.Clear(); buffRetry.Clear(); keyCast.Clear(); finisherEvery = cfg.DrainSoulEvery; finisherName = "Drenar Alma";
             if (!string.IsNullOrEmpty(Beacon.LastWowDir) && cfg.WowDir != Beacon.LastWowDir) { cfg.WowDir = Beacon.LastWowDir; cfg.Save(); }
             var game = SpellBook.Load(SpellBook.WowDirs(cfg));
             SpellBook.UpdateNeedIcons(cfg, game);
@@ -2452,6 +2453,7 @@ namespace NvsHunting
                     if (mine != null) buffList.Add(new BuffSpell { Name = e.Name, Key = key, Icon = mine, Cast = e.Top.Cast });
                     else Log("Buff " + e.Name + ": ainda não tenho o ícone — digite /nvs icones no WoW com o bot parado", LogKind.Warn);
                 }
+                if (kv.Value.Key == SpellRole.Finisher) finisherName = e.Name;
                 if (kv.Value.Key == SpellRole.Finisher && e.Name.IndexOf("alma", StringComparison.OrdinalIgnoreCase) < 0) finisherEvery = 1;
             }
             if (used.Count > 0) Log("Magias (" + SpellBook.NameOf(cfg.ClassSel) + "): " + string.Join(" · ", used.ToArray()), LogKind.Info);
@@ -2650,7 +2652,7 @@ namespace NvsHunting
                 HealPet(pet);
                 return true;
             }
-            if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < 0.25
+            if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < cfg.FinisherHp / 100.0
                 && killsSinceSoul >= finisherEvery - 1 && (me < 0 || me > 0.30))
             {
                 soulThisFight = true;
@@ -2689,8 +2691,9 @@ namespace NvsHunting
         // Drenar Alma no fim do mob (fragmento de alma para invocar o pet de novo). Canaliza até o mob morrer (máx. 12 s).
         void DrainSoul()
         {
-            Step = "Drenar Alma";
-            Log("Mob quase morto — Drenar Alma (" + cfg.KeyDrainSoul + ") para ganhar um fragmento", LogKind.Action);
+            Step = finisherName;
+            bool soul = finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
+            Log(string.Format("Mob com menos de {0}% — {1} ({2}){3}", cfg.FinisherHp, finisherName, cfg.KeyDrainSoul, soul ? " para ganhar um fragmento" : ""), LogKind.Action);
             if (!WaitCc(cfg.KeyDrainSoul)) return;
             WaitGcd();
             Key(cfg.KeyDrainSoul); lastSpellAt = DateTime.Now;
@@ -2706,7 +2709,7 @@ namespace NvsHunting
                 double me = Vision.PlayerHp(g);
                 if ((DateTime.Now - lastDrop).TotalSeconds > 4 || (me >= 0 && me < cfg.StoneHp / 100.0)) break;   // não está pegando / vida baixa
             }
-            Log("O Drenar Alma não terminou o mob — voltando ao " + cfg.KeyLoop, LogKind.Info);
+            Log("O " + finisherName + " não terminou o mob — voltando ao " + cfg.KeyLoop, LogKind.Info);
             loopActiveAt = DateTime.MinValue;
             if (HostileAlive(Cap())) EnsureLoopOn();
         }

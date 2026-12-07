@@ -606,6 +606,20 @@ namespace NvsHunting
             KBox(cfg.KeyStone, 98, y, v => cfg.KeyStone = v.Trim());
             Lbl("vida < " + cfg.StoneHp + "% na luta", 126, y + 3, 120, Theme.Muted, 7.5f);
             y += 28;
+            // 1.95: "Fim do mob" (Drenar Vida / Drenar Alma) com o mob abaixo de N% — pedido de 07/12: menos de 15%
+            Lbl("Fim do mob", 6, y + 3, 90, Theme.Muted);
+            var fm = Lbl("", 98, y + 3, 150, Theme.Purple);
+            fm.Cursor = Cursors.Hand;
+            Action showFm = () => fm.Text = "◀ mob < " + cfg.FinisherHp + "% ▶";
+            showFm();
+            fm.MouseDown += (s2, e2) =>
+            {
+                int[] opts = { 10, 15, 20, 25, 30 };
+                int i = Array.IndexOf(opts, cfg.FinisherHp); if (i < 0) i = 1;
+                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                cfg.FinisherHp = opts[i]; cfg.Save(); showFm();
+            };
+            y += 24;
             Lbl("Distância máx.", 6, y + 3, 90, Theme.Muted);
             var dist = Lbl("", 98, y + 3, 150, Theme.Purple);
             dist.Cursor = Cursors.Hand;
@@ -1482,7 +1496,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.94";
+        public const string Version = "1.95";
         [STAThread]
         static void Main(string[] args)
         {

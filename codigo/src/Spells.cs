@@ -68,7 +68,7 @@ namespace NvsHunting
                 string d = (Top.Desc ?? "").ToLowerInvariant(), n = Name.ToLowerInvariant();
                 if (!Harm && !Help && d.Length > 0) { if (Regex.IsMatch(d, "inimigo|dano|o alvo")) Harm = true; else Help = true; }
                 if (n == "disparar" || n == "atirar" || d.Contains("varinha")) return SpellRole.Loop;
-                if (n.StartsWith("drenar alma")) return SpellRole.Finisher;
+                if (n.StartsWith("drenar alma") || n.StartsWith("drenar vida")) return SpellRole.Finisher;   // 1.95: Drenar Vida no fim do mob (< 15%)
                 if (n.StartsWith("criar pedra de vida") || n.StartsWith("create healthstone")) return SpellRole.MakeStone;
                 if (Regex.IsMatch(n, "^(evocar|invocar) (súcubo|íncubo|diabrete|emissário|caçador vil|abissal|guarda vil)") || (Regex.IsMatch(n, "^(evocar|invocar)") && Regex.IsMatch(d, "sob o comando|controlad")))
                     return SpellRole.Pet;
@@ -116,7 +116,7 @@ namespace NvsHunting
             "Confere o ícone em cima, perto do minimapa; se sumiu, aperta (só parado)",
             "Parado com vida sobrando e mana baixa (Conversão de Vida)",
             "Na luta, pet com vida baixa e você com vida sobrando (Funil de Vida)",
-            "Mob com menos de 25% (Drenar Alma: a cada N mobs)",
+            "Mob quase morto (abaixo do % de \"Fim do mob\" nos Ajustes, 15% padrão; Drenar Alma: a cada N mobs)",
             "Na luta, sua vida abaixo do limite (cura/pedra/poção)",
             "Só quando o pet MORRE ou some: aperta e espera a invocação (fora de luta). Precisa de fragmento de alma no caso da Súcubo",
             "Fora de luta, quando você NÃO tem Pedra de Vida (usou ou não curou) e tem fragmento de alma: cria outra"
