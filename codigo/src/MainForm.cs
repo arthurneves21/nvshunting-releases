@@ -384,6 +384,16 @@ namespace NvsHunting
             };
             log.IntegralHeight = false;
             log.DrawItem += DrawLog;
+            // 1.81: botão direito no Ao vivo copia tudo (para colar na conversa e eu ver o que aconteceu)
+            log.MouseUp += (s0, e0) =>
+            {
+                if (e0.Button != MouseButtons.Right || log.Items.Count == 0) return;
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("Nvs Hunting v" + Program.Version + " — Ao vivo");
+                foreach (var o in log.Items) sb.AppendLine(((KeyValuePair<string, LogKind>)o).Key);
+                try { Clipboard.SetText(sb.ToString()); AddLog("Ao vivo copiado (" + log.Items.Count + " linhas) — é só colar (Ctrl+V) na conversa", LogKind.Good); }
+                catch { AddLog("Não consegui copiar o Ao vivo agora — tente de novo", LogKind.Warn); }
+            };
             Controls.Add(log);
 
             settings.Bounds = log.Bounds; settings.BackColor = Theme.Panel; settings.AutoScroll = false; settings.Visible = false;
@@ -1366,7 +1376,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.80";
+        public const string Version = "1.81";
         [STAThread]
         static void Main(string[] args)
         {
