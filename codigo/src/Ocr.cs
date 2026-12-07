@@ -133,31 +133,44 @@ namespace NvsHunting
 
         public static MapPos? ParseCoords(string s)
         {
-            s = s.Replace('O', '0').Replace('o', '0').Replace('l', '1').Replace('I', '1');
+            s = s.Replace('O', '0').Replace('o', '0').Replace('l', '1').Replace('I', '1').Replace('|', '1')
+                 .Replace('S', '5').Replace('s', '5').Replace('B', '8').Replace('Z', '2').Replace('z', '2').Replace('g', '9').Replace('q', '9');
             var m = CoordRx.Match(s);
-            if (!m.Success) return null;
+            if (!m.Success)
+            {
+                // 1.85: o OCR às vezes come os pontos ("429 527", "42.952.7"): só os dígitos, 6 = "dd d dd d"
+                var d = Regex.Replace(s, @"\D", "");
+                if (d.Length == 6) return Check(int.Parse(d.Substring(0, 2)) + (d[2] - '0') / 10.0, int.Parse(d.Substring(3, 2)) + (d[5] - '0') / 10.0);
+                return null;
+            }
             double x = int.Parse(m.Groups[1].Value) + int.Parse(m.Groups[2].Value) / 10.0;
             double y = int.Parse(m.Groups[3].Value) + int.Parse(m.Groups[4].Value) / 10.0;
-            if (x > 100 || y > 100) return null;
-            return new MapPos(x, y);
+            return Check(x, y);
         }
+        static MapPos? Check(double x, double y) { return x > 100 || y > 100 ? (MapPos?)null : new MapPos(x, y); }
 
         // Coordinates text under the minimap (light text).
         public static MapPos? ReadCoords(Frame f)
         {
             if (f == null || !WinOcr.Available) return null;
             var r = Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1));
-            using (var bmp = WinOcr.Prepare(f, r, c =>
+            // 1.85: se a 1ª leitura falha, tenta outro corte de cor e outro tamanho (fundo claro do mapa atrapalha)
+            int[][] tries = { new[] { 70, 4 }, new[] { 110, 5 }, new[] { 50, 3 } };
+            foreach (var t in tries)
             {
-                int mn = Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c)));
-                return (mn - 70) / 110.0;
-            }, 4))
-            {
-                foreach (var line in WinOcr.Lines(bmp))
+                int thr = t[0];
+                using (var bmp = WinOcr.Prepare(f, r, c =>
                 {
-                    var p = ParseCoords(line.Replace(" ", ""));
-                    if (p == null) p = ParseCoords(line);
-                    if (p != null) return p;
+                    int mn = Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c)));
+                    return (mn - thr) / 110.0;
+                }, t[1]))
+                {
+                    foreach (var line in WinOcr.Lines(bmp))
+                    {
+                        var p = ParseCoords(line.Replace(" ", ""));
+                        if (p == null) p = ParseCoords(line);
+                        if (p != null) return p;
+                    }
                 }
             }
             return null;

@@ -700,7 +700,7 @@ namespace NvsHunting
             {
                 var p = GameText.ReadCoords(Cap());
                 if (p.HasValue) { lastPos = p; var s = Snap; s.Pos = p.Value.ToString(); s.HomeDist = home.HasValue ? p.Value.Dist(home.Value) : -1; return p; }
-                Wait(150);
+                Wait(tries > 3 ? 300 : 150);
             }
             return null;
         }
@@ -998,8 +998,9 @@ namespace NvsHunting
             // acima da tolerância (antes só acima de tolerância + 0,1).
             if (!WinOcr.Available || !home.HasValue) { Log("Voltei pelo caminho (sem coordenadas para conferir)", LogKind.Info); return true; }
             {
-                var p = ReadPos(3);
-                if (!p.HasValue) Log("Voltei pelo caminho, mas não consegui ler as coordenadas para conferir", LogKind.Warn);
+                ParkMouse(Cap());                  // 1.85: o mouse/tooltip em cima do minimapa estragava a leitura
+                var p = ReadPos(10);               // antes 3 tentativas (~0,5 s); agora até ~3 s
+                if (!p.HasValue) Log("Voltei pelo caminho, mas não consegui ler as coordenadas embaixo do minimapa para conferir (algo cobrindo? janela do app?)", LogKind.Warn);
                 else
                 {
                     Snap.Pos = p.Value.ToString();
