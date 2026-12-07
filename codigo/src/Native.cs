@@ -28,6 +28,7 @@ namespace NvsHunting
         public struct BITMAP { public int bmType, bmWidth, bmHeight, bmWidthBytes; public ushort bmPlanes, bmBitsPixel; public IntPtr bmBits; }
 
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);   // 1.69: timer de 1 ms → animação a ~60 quadros/s sem tropeço
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);

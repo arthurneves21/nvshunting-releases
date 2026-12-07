@@ -22,8 +22,17 @@ namespace NvsHunting
         public static readonly Color Amber = Color.FromArgb(245, 185, 66);
         public static readonly Color Red = Color.FromArgb(255, 92, 108);
         public static readonly Color Blue = Color.FromArgb(110, 168, 255);
-        public static Font F(float size, FontStyle st = FontStyle.Regular) { return new Font("Segoe UI", size, st, GraphicsUnit.Point); }
-        public static Font Icons(float size) { return new Font("Segoe MDL2 Assets", size, FontStyle.Regular, GraphicsUnit.Point); }
+        // 1.69: fontes guardadas (antes cada quadro criava e destruía dezenas de Font — pesado a 60 quadros/s).
+        // O "using (var f = Theme.F(..))" continua valendo: FontRef.Dispose não faz nada.
+        static readonly Dictionary<string, FontRef> fonts = new Dictionary<string, FontRef>();
+        static FontRef Get(string fam, float size, FontStyle st)
+        {
+            string k = fam + "|" + size + "|" + (int)st; FontRef r;
+            lock (fonts) if (!fonts.TryGetValue(k, out r)) fonts[k] = r = new FontRef(new Font(fam, size, st, GraphicsUnit.Point));
+            return r;
+        }
+        public static FontRef F(float size, FontStyle st = FontStyle.Regular) { return Get("Segoe UI", size, st); }
+        public static FontRef Icons(float size) { return Get("Segoe MDL2 Assets", size, FontStyle.Regular); }
 
         public static GraphicsPath Round(RectangleF r, float rad)
         {
@@ -32,6 +41,35 @@ namespace NvsHunting
             p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             p.CloseFigure(); return p;
         }
+    }
+
+    sealed class FontRef : IDisposable
+    {
+        public readonly Font Font;
+        public FontRef(Font f) { Font = f; }
+        public static implicit operator Font(FontRef r) { return r.Font; }
+        public void Dispose() { }
+    }
+
+    // 1.69: relógio de alta resolução e valores que deslizam (em vez de pular) para as animações.
+    static class Anim
+    {
+        static readonly System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+        public static int Now { get { return (int)sw.ElapsedMilliseconds; } }
+        public static double T { get { return sw.Elapsed.TotalMilliseconds; } }
+        public static bool Moving;   // algum valor ainda está deslizando (a janela continua redesenhando)
+        static readonly Dictionary<string, double[]> vals = new Dictionary<string, double[]>();
+        // aproxima o valor mostrado do valor real (exponencial, "rate" por segundo); negativo = sem leitura, mostra na hora
+        public static double Ease(string key, double target, double rate = 9)
+        {
+            double t = T; double[] v;
+            if (target < 0 || !vals.TryGetValue(key, out v) || v[0] < 0) { vals[key] = new[] { target, t }; return target; }
+            double dt = Math.Min(0.25, (t - v[1]) / 1000.0); v[1] = t;
+            v[0] += (target - v[0]) * (1 - Math.Exp(-rate * dt));
+            if (Math.Abs(target - v[0]) < Math.Max(0.0008, Math.Abs(target) * 0.0005)) v[0] = target; else Moving = true;
+            return v[0];
+        }
+        public static float EaseOut(float k) { k = Math.Max(0, Math.Min(1, k)); return 1 - (1 - k) * (1 - k) * (1 - k); }
     }
 
     sealed class FlatButton : Control
@@ -108,7 +146,7 @@ namespace NvsHunting
         }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Theme.Panel);
             float d = Math.Min(Height - 12, Width - 96), cx = 6 + d / 2, cy = Height / 2f, R = d / 2;
             var dots = Draw(g, Bot, new RectangleF(cx - R, cy - R, d, d), false);
@@ -136,6 +174,35 @@ namespace NvsHunting
                 g.DrawString("parado", f, b, new RectangleF(cx - R, cy + R / 2, d, 16), new StringFormat { Alignment = StringAlignment.Center });
         }
 
+        // 1.69: os mobs do radar deslizam até a posição nova (a leitura vem a cada 400 ms) em vez de pular; mob novo aparece aos poucos.
+        static readonly Dictionary<bool, List<double[]>> shown = new Dictionary<bool, List<double[]>>();
+        static readonly Dictionary<bool, double> shownT = new Dictionary<bool, double>();
+        static List<double[]> Glide(bool key, Bot.RadarDot[] dots)
+        {
+            List<double[]> prev; if (!shown.TryGetValue(key, out prev)) prev = new List<double[]>();
+            double t = Anim.T, last; if (!shownT.TryGetValue(key, out last)) last = t;
+            double dt = Math.Min(0.25, (t - last) / 1000.0); shownT[key] = t;
+            double a = 1 - Math.Exp(-8 * dt);
+            var used = new bool[prev.Count]; var next = new List<double[]>();
+            foreach (var d in dots)
+            {
+                int best = -1; double bd = 0.18 * 0.18;
+                for (int i = 0; i < prev.Count; i++)
+                {
+                    if (used[i]) continue;
+                    double ex = prev[i][2] - d.X, ey = prev[i][3] - d.Y, dd = ex * ex + ey * ey;   // compara com o alvo anterior
+                    if (dd < bd) { bd = dd; best = i; }
+                }
+                double[] p;
+                if (best >= 0) { used[best] = true; var o = prev[best]; p = new[] { o[0] + (d.X - o[0]) * a, o[1] + (d.Y - o[1]) * a, d.X, d.Y, Math.Min(1, o[4] + dt * 4) }; }
+                else p = new[] { d.X, d.Y, d.X, d.Y, 0.0 };
+                if (Math.Abs(p[0] - d.X) + Math.Abs(p[1] - d.Y) > 0.002 || p[4] < 1) Anim.Moving = true;
+                next.Add(p);
+            }
+            shown[key] = next;
+            return next;
+        }
+
         // Desenha o radar (círculo, varredura, mobs, você) dentro de circ; devolve os mobs desenhados. small = versão da faixa compacta.
         public static Bot.RadarDot[] Draw(Graphics g, Bot bot, RectangleF circ, bool small)
         {
@@ -151,7 +218,7 @@ namespace NvsHunting
             using (var pen = new Pen(Color.FromArgb(70, 120, 70)) { DashStyle = DashStyle.Dash })
                 g.DrawEllipse(pen, cx - lim * scale, cy - lim * scale, 2 * lim * scale, 2 * lim * scale);
             bool running = bot != null && bot.State == RunState.Running;
-            int now = Environment.TickCount & int.MaxValue;
+            int now = Anim.Now;
             // varredura igual ao desenho B: gira uma volta a cada 3 s, borda clara na frente e rastro de 60° sumindo (sempre gira; parado fica mais fraca)
             {
                 float a = (now % 3000) / 3000f * 360f - 90f;
@@ -168,11 +235,13 @@ namespace NvsHunting
                 }
             }
             var dots = bot == null ? new Bot.RadarDot[0] : bot.Radar;
+            var pos = Glide(small, dots);
             int k = 0;
             foreach (var dt in dots)
             {
+                var gp = pos[k];
                 k++;
-                float x = cx + (float)dt.X * scale, y = cy - (float)dt.Y * scale;
+                float x = cx + (float)gp[0] * scale, y = cy - (float)gp[1] * scale;
                 double rr = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
                 float edge = small ? R - 3 : R - 5;
                 if (rr > edge) { x = cx + (float)((x - cx) * edge / rr); y = cy + (float)((y - cy) * edge / rr); }
@@ -192,6 +261,7 @@ namespace NvsHunting
                     // "blip": pulsa tamanho e brilho, cada mob num tempo diferente
                     double ph = ((now + k * 600) % 1800) / 1800.0, ez = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
                     float sz = (float)((small ? 6 : 9) * (0.8 + 0.45 * ez)); int al = (int)(255 * (0.35 + 0.65 * ez));
+                    al = (int)(al * gp[4]);
                     using (var b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, x - sz / 2, y - sz / 2, sz, sz);
                     if (dt.Hurt) using (var pen = new Pen(Color.FromArgb(224, 82, 79))) g.DrawEllipse(pen, x - 7, y - 7, 14, 14);
                 }
@@ -213,7 +283,7 @@ namespace NvsHunting
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
         readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
         readonly RadarView radar = new RadarView();
-        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 50 };   // animações (20 quadros/s)
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 15 };   // animações (~60 quadros/s; 1.69)
         bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
         double avgXpH = -1; DateTime lastLogAdded = DateTime.MinValue;
         readonly ListBox hist = new ListBox();
@@ -597,7 +667,7 @@ namespace NvsHunting
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             using (var pen = new Pen(Theme.Line)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
 
             if (compact) { PaintCompact(g); return; }
@@ -626,7 +696,7 @@ namespace NvsHunting
             using (var p = Theme.Round(pill, 10)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
             if (st == RunState.Running)
             {
-                float ph = (Environment.TickCount % 1600) / 1600f;
+                float ph = (Anim.Now % 1600) / 1600f;
                 using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 24.5f - 4.5f - 6 * ph, 45.5f - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
             }
             using (var b = new SolidBrush(sc)) g.FillEllipse(b, 20, 41, 9, 9);
@@ -639,7 +709,7 @@ namespace NvsHunting
                 var tb = new RectangleF(48, 57, 124, 5);
                 using (var p = Theme.Round(tb, 2.5f)) using (var b = new SolidBrush(Color.FromArgb(52, 30, 38))) g.FillPath(b, p);
                 if (sn.TargetHp > 0)
-                    using (var p = Theme.Round(new RectangleF(tb.X, tb.Y, Math.Max(5, tb.Width * (float)sn.TargetHp), tb.Height), 2.5f)) using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, p);
+                    using (var p = Theme.Round(new RectangleF(tb.X, tb.Y, Math.Max(5, tb.Width * (float)Anim.Ease("tgt", sn.TargetHp)), tb.Height), 2.5f)) using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, p);
                 int dx = 182;
                 var keys = bot.DebuffKeys; var on = bot.DebuffsOn;
                 using (var f = Theme.F(7.5f, FontStyle.Bold))
@@ -660,7 +730,7 @@ namespace NvsHunting
             Card(g, new Rectangle(12, cy0, cw, ch), live ? "DESDE " + bot.HuntStart.ToString("HH:mm") : "TEMPO", string.Format("{0}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds), Theme.Text);
             Card(g, new Rectangle(75, cy0, cw, ch), "MOBS", bot.Kills.ToString(), Theme.Purple);
             Spark(g, new RectangleF(75 + 32, cy0 + 20, 22, 14), bot.KillTimes);
-            Card(g, new Rectangle(138, cy0, cw, ch), "EXP", bot.Xp.ToString("N0"), Theme.Fel);
+            Card(g, new Rectangle(138, cy0, cw, ch), "EXP", ((long)Math.Round(Anim.Ease("xp", bot.Xp, 5))).ToString("N0"), Theme.Fel);   // o número conta até o valor novo
             double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
             string xph = hours > 0.005 ? (bot.Xp / hours).ToString("N0") : "—";
             string cmp = "";
@@ -678,7 +748,7 @@ namespace NvsHunting
             {
                 var lr = new RectangleF(12, 120, W - 24, 30);
                 using (var p = Theme.Round(lr, 8)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
-                double lv = bot.LevelFill;
+                double lv = Anim.Ease("lv", bot.LevelFill, 4);
                 var bar = new RectangleF(20, 140, W - 40, 5);
                 using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
                 if (lv >= 0)
@@ -687,7 +757,7 @@ namespace NvsHunting
                     using (var p = Theme.Round(fill, 2.5f)) using (var b = new SolidBrush(Theme.Purple)) g.FillPath(b, p);
                     if (st == RunState.Running)
                     {
-                        float sx = fill.X + ((Environment.TickCount % 2400) / 2400f) * (fill.Width + 40) - 40;
+                        float sx = fill.X + ((Anim.Now % 2400) / 2400f) * (fill.Width + 40) - 40;
                         var sr = new RectangleF(Math.Max(fill.X, sx), fill.Y, Math.Min(40, fill.Right - Math.Max(fill.X, sx)), fill.Height);
                         if (sr.Width > 1)
                             using (var lb = new LinearGradientBrush(new RectangleF(sx, fill.Y, 40, fill.Height), Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 0f))
@@ -799,7 +869,7 @@ namespace NvsHunting
             float cy = Height / 2f;
             if (st == RunState.Running)
             {
-                float ph = (Environment.TickCount % 1600) / 1600f;
+                float ph = (Anim.Now % 1600) / 1600f;
                 using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 16 - 6 * ph, cy - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
             }
             using (var b = new SolidBrush(sc)) g.FillEllipse(b, 16, cy - 4.5f, 9, 9);
@@ -836,11 +906,11 @@ namespace NvsHunting
             if (cmp.Length > 0) txt(cmp, cmp[0] == '▲' ? Theme.Fel : Theme.Red, false);
             sep();
             float expX = x;
-            txt(bot.Xp.ToString("N0"), Theme.Text, true); txt("EXP", Theme.Muted, false); sep();
+            txt(((long)Math.Round(Anim.Ease("cxp", bot.Xp, 5))).ToString("N0"), Theme.Text, true); txt("EXP", Theme.Muted, false); sep();
             txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, true);
             sep();
             double lv = bot.LevelFill;
-            txt("Nv", Theme.Muted, false); mini(30, lv, Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", Theme.Purple, true);
+            txt("Nv", Theme.Muted, false); mini(30, Anim.Ease("clv", lv, 4), Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", Theme.Purple, true);
             if (lv >= 0 && !double.IsNaN(bot.LevelEtaHours) && bot.LevelEtaHours < 99)
                 txt("~" + (int)bot.LevelEtaHours + "h" + ((int)((bot.LevelEtaHours % 1) * 60)).ToString("00"), Theme.Muted, false);
             sep();
@@ -852,7 +922,8 @@ namespace NvsHunting
                 txt(v >= 0 ? (int)Math.Round(v * 100) + "%" : "—", v >= 0 ? c : Theme.Muted, true);
                 var ub = new RectangleF(x0, cy + 8, x - x0 - 3, 2);
                 using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, ub);
-                if (v > 0) using (var b = new SolidBrush(c)) g.FillRectangle(b, ub.X, ub.Y, ub.Width * (float)Math.Min(1, v), ub.Height);
+                double ev = Anim.Ease("v" + label, v, 7);
+                if (ev > 0) using (var b = new SolidBrush(c)) g.FillRectangle(b, ub.X, ub.Y, ub.Width * (float)Math.Min(1, ev), ub.Height);
                 x += 3;
             };
             vital("Vida", sn.Hp, lifeColor(sn.Hp));
@@ -894,13 +965,13 @@ namespace NvsHunting
             {
                 var it = (KeyValuePair<string, LogKind>)log.Items[nItems - 1];
                 string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
-                if (msg != tickText) { tickText = msg; tickKind = it.Value; tickSince = Environment.TickCount; }
+                if (msg != tickText) { tickText = msg; tickKind = it.Value; tickSince = Anim.Now; }
             }
             var area = new RectangleF(x, 3, rc.X - 8 - x, Height - 6);
             if (area.Width > 40)
             {
                 var old = g.Clip; g.SetClip(area);
-                int age = Environment.TickCount - tickSince;
+                int age = Anim.Now - tickSince;
                 float slide = age < 350 ? (1 - age / 350f) * 13 : 0;
                 float dotsW = 18, lineW = area.Width - 12 - dotsW;
                 var trim = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
@@ -921,7 +992,7 @@ namespace NvsHunting
                         }
                     }
                 // aguardando: 3 pontinhos em onda (mais fortes logo depois de uma linha nova, depois ficam calmos)
-                int t = Environment.TickCount & int.MaxValue;
+                int t = Anim.Now;
                 for (int i = 0; i < 3; i++)
                 {
                     double ph = ((t + i * 180) % 1200) / 1200.0, e = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
@@ -972,7 +1043,9 @@ namespace NvsHunting
         {
             if (WindowState == FormWindowState.Minimized) return;
             if (compact) { Invalidate(); return; }
-            bool run = bot.State == RunState.Running;
+            bool run = bot.State == RunState.Running, moving = Anim.Moving;
+            Anim.Moving = false;
+            if (moving) Invalidate(new Rectangle(0, 32, W, 120));   // barras/números deslizando
             if (run) Invalidate(new Rectangle(8, 34, 40, 24));
             if ((DateTime.Now - bot.LastXpAt).TotalSeconds < 2.6) Invalidate(new Rectangle(138, 60, 70, 58));
             if (run) Invalidate(new Rectangle(12, 136, W - 24, 12));
@@ -1099,11 +1172,12 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.68";
+        public const string Version = "1.69";
         [STAThread]
         static void Main(string[] args)
         {
             try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }   // TLS 1.2 (GitHub)
+            try { Native.timeBeginPeriod(1); } catch { }
             bool created;
             using (var mutex = new Mutex(true, "NvsHunting_single_instance", out created))
             {

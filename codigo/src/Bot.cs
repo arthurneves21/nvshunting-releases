@@ -95,11 +95,32 @@ namespace NvsHunting
                         Buff = buff, PetHp = Vision.PetHp(f), Combat = old.Combat, TargetHp = Vision.TargetHp(f), Mana = Vision.PlayerMana(f),
                         Hp = Vision.PlayerHp(f), Pos = old.Pos, Home = old.Home, HomeDist = old.HomeDist, WowFocused = true
                     };
-                    UpdateRadar(f);
+                    FeedRadar(f);
                 }
                 catch { }
                 finally { peeking = 0; }
             });
+        }
+
+        // 1.69: o radar roda numa thread própria, com prioridade baixa, em cima da última tela capturada.
+        // Antes (1.62–1.68) ele procurava as plaquinhas DENTRO da captura do bot a cada 400 ms — numa área cheia de folhas
+        // vermelhas isso pesa e deixava o laço da luta mais lento (contagem de mobs/EXP falhando).
+        volatile Frame radarFrame; Thread radarThread;
+        void FeedRadar(Frame f)
+        {
+            radarFrame = f;
+            if (radarThread != null) return;
+            radarThread = new Thread(() =>
+            {
+                Frame done = null;
+                while (true)
+                {
+                    var fr = radarFrame;
+                    if (fr != null && fr != done) { done = fr; nextRadar = DateTime.MinValue; UpdateRadar(fr); }
+                    Thread.Sleep(400);
+                }
+            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "NvsRadar" };
+            radarThread.Start();
         }
 
         void UpdateRadar(Frame f)
@@ -309,7 +330,7 @@ namespace NvsHunting
             {
                 Gate();
                 var f = Wow.Capture(wowHwnd);
-                if (f != null) { Sense(f); UpdateRadar(f); lastFrame = f; return f; }
+                if (f != null) { Sense(f); FeedRadar(f); lastFrame = f; return f; }
                 Thread.Sleep(100);
             }
             throw new InvalidOperationException("não consegui capturar a tela do WoW");
