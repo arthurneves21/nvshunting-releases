@@ -623,6 +623,9 @@ namespace NvsHunting
                         ClearTarget();
                     }
                     if (MeHitForSure || PetAttacked || DamagedPlate(f) != null) { AcquireAttacker(); continue; }
+                    // 2.07: na rota, briga por perto (mob machucado perto, eu/pet em combate) vem antes de andar — bug de 07/12:
+                    // ele seguia para o próximo ponto com mobs atrás, puxava mais e morria
+                    if (RouteActive && FightNearby(f)) { EngageNearby(f); continue; }
                     if (Idle(f)) continue;
                     CheckPlatesOff(f);
                     if (!cfg.OnlyDefend)
@@ -1538,9 +1541,11 @@ namespace NvsHunting
         DateTime nextWayCheck = DateTime.MinValue;
         bool MobOnTheWay()
         {
-            if (!routeWalking || !cfg.RouteHuntOnWay || DateTime.Now < nextWayCheck) return false;
-            nextWayCheck = DateTime.Now.AddMilliseconds(600);
+            if (!routeWalking || DateTime.Now < nextWayCheck) return false;
+            nextWayCheck = DateTime.Now.AddMilliseconds(500);
             var f = Cap();
+            if (FightNearby(f)) { Log("Briga por perto (mob machucado / em combate) — paro de andar e luto", LogKind.Warn); return true; }
+            if (!cfg.RouteHuntOnWay) return false;
             var np = PickNameplate(f);
             if (np == null) return false;
             Log("Mob no caminho para " + WpName(wpIdx) + " — paro e caço ele", LogKind.Good);
@@ -1594,6 +1599,50 @@ namespace NvsHunting
         }
 
         int routeStuck;
+        // Mob machucado na parte de baixo da tela (perto de mim), sem olhar se foi "a gente": andando pela rota, o pet briga
+        // com o que vem atrás e a minha vida nem sempre cai antes.
+        Nameplate NearDamagedPlate(Frame f)
+        {
+            int full = f.L(Ref.NpWidth);
+            var av = Avoid; av.Inflate(f.L(70), f.L(20));
+            return Vision.FindNameplates(f).FirstOrDefault(n =>
+                n.Cy > f.H * 0.30 && (n.X1 - n.X0 + 1) < full * 0.85 && !av.Contains(Scr(f, n.FullCx, n.Cy))
+                && !badSpots.Any(kv => kv.Value > DateTime.Now && Math.Abs(kv.Key.X - n.FullCx) < f.L(60) && Math.Abs(kv.Key.Y - n.Cy) < f.L(40)));
+        }
+
+        DateTime combatOnlySince = DateTime.MinValue;
+        bool FightNearby(Frame f)
+        {
+            if (MeAttacked || PetAttacked || NearDamagedPlate(f) != null) { combatOnlySince = DateTime.MinValue; return true; }
+            if (!InCombat) { combatOnlySince = DateTime.MinValue; return false; }
+            // só a marca de combate, sem ninguém batendo nem mob machucado: espera ela sumir (no máximo 15 s — leitura errada não trava a rota)
+            if (combatOnlySince == DateTime.MinValue) combatOnlySince = DateTime.Now;
+            return (DateTime.Now - combatOnlySince).TotalSeconds < 15;
+        }
+
+        DateTime nextTabNearby = DateTime.MinValue;
+        void EngageNearby(Frame f)
+        {
+            Step = "Briga por perto — pegando o mob";
+            var hurt = NearDamagedPlate(f);
+            if (hurt != null)
+            {
+                ClickAt(Scr(f, hurt.FullCx, hurt.Cy), false);
+                ParkMouse(f);
+                Wait(200);
+                if (HostileAlive(Cap())) { Log("Mob machucado perto de mim — atacando antes de seguir a rota", LogKind.Action); AttackCurrent(); return; }
+                badSpots.Add(new KeyValuePair<Point, DateTime>(new Point(hurt.FullCx, hurt.Cy), DateTime.Now.AddSeconds(5)));
+            }
+            if ((MeAttacked || PetAttacked) && DateTime.Now >= nextTabNearby)
+            {
+                nextTabNearby = DateTime.Now.AddSeconds(3);
+                AcquireAttacker();
+                return;
+            }
+            Step = "Em combate — espero acabar antes de andar";
+            Wait(400);
+        }
+
         void WalkToWaypoint()
         {
             var a = PosNow();
