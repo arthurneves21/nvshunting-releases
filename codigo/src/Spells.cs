@@ -16,12 +16,27 @@ namespace NvsHunting
 
     public sealed class SpellRank
     {
-        public int Id, Lvl; public string Rank = "";
+        public int Id; public string Rank = "";
+        public bool FromSite;               // grau que só existe no site (ainda não aprendeu)
+        int lvl;
+        // nível do grau; sem ele, o "Requer nível N" do texto do site
+        public int Lvl
+        {
+            get
+            {
+                if (lvl > 0) return lvl;
+                var w = Wowhead.Get(Id);
+                if (w == null) return 0;
+                var m = Regex.Match(w.Text, @"Requer n[íi]vel (\d+)");
+                return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+            }
+            set { lvl = value; }
+        }
         int cast = -1; string desc = "";
         // vazio no jogo/catálogo → o que o site (Wowhead, WoW: Forever, pt-BR) diz sobre esse grau
         public string Desc { get { if (!string.IsNullOrEmpty(desc)) return desc; var w = Wowhead.Get(Id); return w != null ? w.Text : ""; } set { desc = value; } }
         public int Cast { get { if (cast >= 0) return cast; var w = Wowhead.Get(Id); return w != null ? Math.Max(0, w.Cast) : 0; } set { cast = value; } }
-        public bool HasOwnDesc { get { return !string.IsNullOrEmpty(desc); } }
+        public bool HasOwnDesc { get { return !string.IsNullOrEmpty(desc) && !FromSite; } }
     }
 
     public sealed class SpellEntry
@@ -328,7 +343,7 @@ namespace NvsHunting
             return msgs.Count == 0 ? "nenhuma tecla" : string.Join(" · ", msgs.ToArray());
         }
 
-        public static List<string> SplitKeys(string s) { return (s ?? "").Split(new[] { ',', ' ', ';', '+' }, StringSplitOptions.RemoveEmptyEntries).Select(k => k.Trim().ToUpperInvariant()).ToList(); }
+        public static List<string> SplitKeys(string s) { return (s ?? "").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(k => k.Trim().ToUpperInvariant()).ToList(); }   // 1.90: sem '+' (ALT+3 é UMA tecla)
 
         // Magia ligada a uma tecla (para mostrar a sequência com nome e ícone)
         public static SpellEntry ByKey(Config cfg, string token, ClassData data, string key, out SpellRole role)

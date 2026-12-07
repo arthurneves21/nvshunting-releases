@@ -525,6 +525,14 @@ namespace NvsHunting
             settings.Controls.Add(t); return t;
         }
 
+        // 1.90: caixa de atalho (clica, aperta a tecla — ALT+3 vale — e ela sai sozinha)
+        TextBox KBox(string val, int x, int y, Action<string> set)
+        {
+            var t = new KeyBox { Left = x, Top = y, Font = Theme.F(8.5f, FontStyle.Bold), Text = val ?? "", MaxW = 58 };
+            t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
+            settings.Controls.Add(t); return t;
+        }
+
         void Check(string text, bool val, int x, int y, Action<bool> set, int width = 128)
         {
             var c = new DarkCheck { Text = text, Checked = val, Left = x, Top = y, Width = width };
@@ -538,12 +546,12 @@ namespace NvsHunting
             Lbl("Ataques", 6, y + 3, 58, Theme.Muted);
             boxOpener = Box(cfg.KeyOpener, 66, y, 40, v => cfg.KeyOpener = v);
             Lbl("Loop", 124, y + 3, 40, Theme.Muted);
-            boxLoop = Box(cfg.KeyLoop, 166, y, 22, v => cfg.KeyLoop = v);
+            boxLoop = KBox(cfg.KeyLoop, 166, y, v => cfg.KeyLoop = v);
             y += 26;
             Lbl("Interagir", 6, y + 3, 58, Theme.Muted);
-            Box(cfg.InteractKey, 66, y, 22, v => cfg.InteractKey = v);
+            KBox(cfg.InteractKey, 66, y, v => cfg.InteractKey = v);
             Lbl("Último alvo", 124, y + 3, 76, Theme.Muted);
-            Box(cfg.LastTargetKey, 202, y, 22, v => cfg.LastTargetKey = v);
+            KBox(cfg.LastTargetKey, 202, y, v => cfg.LastTargetKey = v);
             y += 30;
             var od = new DarkCheck { Text = "Só se defender (desmarcado = caça)", Checked = cfg.OnlyDefend, Left = 6, Top = y, Width = 240 };
             od.CheckedChanged += (s2, e2) => { cfg.OnlyDefend = od.Checked; cfg.Save(); };
@@ -580,7 +588,7 @@ namespace NvsHunting
             };
             y += 24;
             Lbl("Tecla da mana", 6, y + 3, 90, Theme.Muted);
-            Box(cfg.RestKey, 98, y, 22, v => cfg.RestKey = v.Trim());
+            KBox(cfg.RestKey, 98, y, v => cfg.RestKey = v.Trim());
             Lbl("(opcional: beber)", 126, y + 3, 120, Theme.Muted, 7.5f);
             y += 26;
             // 1.88: Classe e magias — a lista de magias vem do próprio WoW; cada uma com papel e tecla
@@ -595,7 +603,7 @@ namespace NvsHunting
             ShowSpellSummary();
             y += 30;
             Lbl("Pedra/poção", 6, y + 3, 76, Theme.Muted);
-            Box(cfg.KeyStone, 98, y, 22, v => cfg.KeyStone = v.Trim());
+            KBox(cfg.KeyStone, 98, y, v => cfg.KeyStone = v.Trim());
             Lbl("vida < " + cfg.StoneHp + "% na luta", 126, y + 3, 120, Theme.Muted, 7.5f);
             y += 28;
             Lbl("Distância máx.", 6, y + 3, 90, Theme.Muted);
@@ -621,7 +629,7 @@ namespace NvsHunting
             Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 240);
             y += 24;
             Lbl("Tecla do buff", 6, y + 4, 80, Theme.Muted);
-            boxBuff = Box(cfg.BuffKey, 88, y, 20, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
+            boxBuff = KBox(cfg.BuffKey, 88, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
             lblBuffMark = Lbl("", 116, y + 4, 130, Theme.Muted);
             y += 22;
             Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
@@ -1455,7 +1463,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.89";
+        public const string Version = "1.90";
         [STAThread]
         static void Main(string[] args)
         {

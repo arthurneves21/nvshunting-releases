@@ -46,6 +46,7 @@ namespace NvsHunting
         [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr SendMessageStr(IntPtr h, int msg, IntPtr w, string l);
         [DllImport("gdi32.dll")] public static extern int GetObject(IntPtr h, int size, out BITMAP bm);
@@ -152,7 +153,9 @@ namespace NvsHunting
             key = key.Trim().ToUpperInvariant();
             uint vk = 0;
             if (key.Length == 1 && ((key[0] >= '0' && key[0] <= '9') || (key[0] >= 'A' && key[0] <= 'Z'))) vk = key[0];
-            else if (key.StartsWith("F") && key.Length <= 3) { int n; if (int.TryParse(key.Substring(1), out n) && n >= 1 && n <= 12) vk = (uint)(0x6F + n); }
+            else if (key.StartsWith("F") && key.Length <= 3) { int n; if (int.TryParse(key.Substring(1), out n) && n >= 1 && n <= 24) vk = (uint)(0x6F + n); }
+            else if (key.StartsWith("NUM") && key.Length == 4 && char.IsDigit(key[3])) vk = (uint)(0x60 + (key[3] - '0'));   // teclado numérico
+            else if (key.StartsWith("NUMPAD") && key.Length == 7 && char.IsDigit(key[6])) vk = (uint)(0x60 + (key[6] - '0'));
             else switch (key)
                 {
                     case "TAB": vk = 0x09; break;
@@ -167,6 +170,29 @@ namespace NvsHunting
                     case "UP": return (ushort)(0x48 | EXT);
                     case "DOWN": return (ushort)(0x50 | EXT);
                     case "=": vk = 0xBB; break;
+                    // 1.90: mesmos nomes que a caixa de atalho grava (teclado ABNT2: Ç ; [ ] ´ ' \)
+                    case ",": vk = 0xBC; break;
+                    case ".": vk = 0xBE; break;
+                    case "Ç": vk = 0xBA; break;
+                    case ";": vk = 0xBF; break;
+                    case "/": vk = 0xC1; break;
+                    case "'": vk = 0xC0; break;
+                    case "´": vk = 0xDB; break;
+                    case "[": vk = 0xDD; break;
+                    case "]": vk = 0xDC; break;
+                    case "\\": vk = 0xE2; break;
+                    case "NUM.": vk = 0x6E; break;
+                    case "ENTER": vk = 0x0D; break;
+                    case "BACKSPACE": vk = 0x08; break;
+                    case "INSERT": return (ushort)(0x52 | EXT);
+                    case "DELETE": return (ushort)(0x53 | EXT);
+                    case "HOME": return (ushort)(0x47 | EXT);
+                    case "END": return (ushort)(0x4F | EXT);
+                    case "PAGEUP": return (ushort)(0x49 | EXT);
+                    case "PAGEDOWN": return (ushort)(0x51 | EXT);
+                    case "NUM*": vk = 0x6A; break;
+                    case "NUM-": vk = 0x6D; break;
+                    case "NUM/": return (ushort)(0x35 | EXT);
                 }
             return vk == 0 ? (ushort)0 : (ushort)Native.MapVirtualKey(vk, 0);
         }

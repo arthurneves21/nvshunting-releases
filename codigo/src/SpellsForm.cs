@@ -352,12 +352,15 @@ namespace NvsHunting
             if (e.X < Width - Bar || ContentH <= Height) return;
             var t = Thumb;
             if (!t.Contains(new Point(t.X + 1, e.Y))) { Offset = (int)((long)(e.Y - t.Height / 2) * (ContentH - Height) / Math.Max(1, Height - t.Height)); Arrange(); }
-            dragging = true; dragY0 = e.Y; dragOff0 = Offset; Capture = true; Invalidate();
+            dragging = true; dragY0 = e.Y; dragOff0 = Offset; Invalidate();   // o WinForms já segura o mouse no clique
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
             Cursor = e.X >= Width - Bar && ContentH > Height ? Cursors.Hand : Cursors.Default;
+            // 1.90: se o Windows tirou o "segurar" do mouse sem soltar o botão, o arraste continuava ativo e o próximo
+            // movimento jogava a lista para o começo ("volta para o início do nada"). Sem botão apertado = não arrasta.
+            if (dragging && (e.Button & MouseButtons.Left) == 0) { dragging = false; Invalidate(); }
             if (!dragging) return;
             var t = Thumb;
             Offset = dragOff0 + (int)((long)(e.Y - dragY0) * (ContentH - Height) / Math.Max(1, Height - t.Height));
@@ -387,7 +390,7 @@ namespace NvsHunting
     {
         public const int H = 52;
         readonly SpellEntry sp; readonly TipForm tip;
-        SpellRole role; readonly TextBox key = new TextBox();
+        SpellRole role; readonly KeyBox key = new KeyBox { MinW = 40, MaxW = 66 };
         bool hover, hoverIcon, hoverChip;
         public event Action<SpellEntry, SpellRole, string> BindChanged;
         static readonly Color[] RoleColors = { Theme.Muted, Theme.Red, Theme.Amber, Theme.Blue, Theme.Fel, Color.FromArgb(90, 160, 255), Color.FromArgb(240, 120, 200), Theme.Purple, Color.FromArgb(255, 140, 70) };
@@ -398,18 +401,19 @@ namespace NvsHunting
             this.sp = sp; this.role = role; this.tip = tip; this.guessed = guessed;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Panel;
-            key.Text = k; key.BorderStyle = BorderStyle.FixedSingle; key.BackColor = Theme.Panel2; key.ForeColor = Theme.Text;
-            key.Font = Theme.F(10f, FontStyle.Bold); key.TextAlign = HorizontalAlignment.Center; key.MaxLength = 12; key.CharacterCasing = CharacterCasing.Upper;
-            key.TextChanged += (s, e) => Fire();
+            key.Font = Theme.F(9f, FontStyle.Bold); key.Text = k;
+            key.TextChanged += (s, e) => { PlaceKey(); Fire(); };
             Controls.Add(key);
         }
 
         void Fire() { guessed = false; var h = BindChanged; if (h != null) h(sp, role, key.Text.Trim()); Invalidate(); }
 
         Rectangle IconRect { get { return new Rectangle(8, (H - 38) / 2, 38, 38); } }
-        Rectangle ChipRect { get { return new Rectangle(Width - 54 - 106, (H - 22) / 2, 100, 22); } }
+        Rectangle ChipRect { get { return new Rectangle(Width - 76 - 106, (H - 22) / 2, 100, 22); } }
 
-        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); key.Bounds = new Rectangle(Width - 48, (H - 26) / 2, 38, 26); }
+        // caixa do atalho alinhada à direita (cresce para a esquerda com ALT+3 etc.)
+        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); PlaceKey(); }
+        void PlaceKey() { key.Location = new Point(Width - 8 - key.Width, (H - key.Height) / 2); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -476,9 +480,11 @@ namespace NvsHunting
                 parts.Add(w == null ? "buscando no site…" : "do site");
                 return string.Join(" · ", parts.ToArray());
             }
-            if (sp.Ranks.Count > 1) parts.Add(sp.Ranks.Count + " graus");
+            int mine = sp.Ranks.Count(r => !r.FromSite);
+            if (sp.Ranks.Count > 1) parts.Add(mine < sp.Ranks.Count ? mine + " de " + sp.Ranks.Count + " graus" : sp.Ranks.Count + " graus");
             else if (!string.IsNullOrEmpty(sp.Top.Rank)) parts.Add(sp.Top.Rank);
-            int l0 = sp.Ranks.Where(r => r.Lvl > 0).Select(r => r.Lvl).DefaultIfEmpty(0).Min(), l1 = sp.Ranks.Max(r => r.Lvl);
+            var own = sp.Ranks.Where(r => !r.FromSite).ToList(); if (own.Count == 0) own = sp.Ranks;
+            int l0 = own.Where(r => r.Lvl > 0).Select(r => r.Lvl).DefaultIfEmpty(0).Min(), l1 = own.Max(r => r.Lvl);
             if (l1 > 0) parts.Add(l0 == l1 ? "nível " + l0 : "níveis " + l0 + "–" + l1);
             parts.Add(sp.Top.Cast > 0 ? (sp.Top.Cast / 1000.0).ToString("0.#") + " s" : "instantâneo");
             return string.Join(" · ", parts.ToArray());
@@ -518,7 +524,7 @@ namespace NvsHunting
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x08000000 | 0x80; return cp; } }   // não ativa, fora do Alt+Tab
 
-        const int Tw = 330;
+        const int Tw = 420;
         public void ShowFor(SpellEntry s, Point at)
         {
             if (shownFor == (object)s && Visible) return;
@@ -576,25 +582,29 @@ namespace NvsHunting
                 using (var f = Theme.F(7.75f)) { if (draw) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(sp.Tab + (sp.Harm ? " · ofensiva" : sp.Help ? " · ajuda" : ""), f, b, tx, y); y += 16; }
             if (ic != null) y = Math.Max(y, 48);
             // do grau mais alto para o mais baixo (o que ele usa primeiro aparece em cima); máximo de 8 para caber na tela
-            var ranks = sp.Ranks.AsEnumerable().Reverse().Take(8).ToList();
-            foreach (var r in ranks)
+            // 1.91: TODOS os graus, do 1º ao último (o usuário sabe qual é o dele). Os do jogo em dourado, os do site em lilás.
+            var ranks = sp.Ranks.Select((r, i) => new { r, i }).OrderBy(x => x.r.Lvl > 0 ? x.r.Lvl * 1000 + x.i : 999000 + x.i).Select(x => x.r).ToList();
+            for (int ri = 0; ri < ranks.Count; ri++)
             {
+                var r = ranks[ri];
                 if (draw) using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 12, y + 2, Tw - 12, y + 2);
-                y += 6;
-                string head = (string.IsNullOrEmpty(r.Rank) ? (sp.Learned ? "Grau único" : "Grau 1") : r.Rank) + (r.Lvl > 0 ? "  ·  nível " + r.Lvl : "") + (r.HasOwnDesc ? "" : "  ·  site");
-                using (var f = Theme.F(8f, FontStyle.Bold)) { if (draw) using (var b = new SolidBrush(Theme.Amber)) g.DrawString(head, f, b, 12, y); y += 16; }
+                y += 5;
+                string full = r.Desc ?? "";
+                var mana = System.Text.RegularExpressions.Regex.Match(full, @"(\d+) de Mana");
+                string head = (!string.IsNullOrEmpty(r.Rank) ? r.Rank : ranks.Count > 1 ? "Grau " + (ri + 1) : "Grau único")
+                              + (r.Lvl > 0 ? "  ·  nível " + r.Lvl : "") + (mana.Success ? "  ·  " + mana.Groups[1].Value + " mana" : "")
+                              + (r.HasOwnDesc ? "  ·  você tem" : "");
+                using (var f = Theme.F(8f, FontStyle.Bold)) { if (draw) using (var b = new SolidBrush(r.HasOwnDesc ? Theme.Amber : Color.FromArgb(200, 175, 255))) g.DrawString(head, f, b, 12, y); y += 15; }
                 using (var f = Theme.F(8.25f))
                 {
-                    string d = string.IsNullOrEmpty(r.Desc) ? (Wowhead.Get(r.Id) == null ? "buscando no site…" : "(sem descrição)") : r.Desc;
+                    // só a frase do que faz (custo, alcance, tempo e nível já estão no cabeçalho/na linha da magia)
+                    string d = string.Join("\n", full.Split('\n').Where(l => !System.Text.RegularExpressions.Regex.IsMatch(l, @"de Mana|Alcance|seg de lançamento|^Instantâneo|^Canalizado|^Requer|Recarga|^\d+(\.\d+)? seg")).ToArray()).Trim();
+                    if (d.Length == 0) d = Wowhead.Get(r.Id) == null && !r.HasOwnDesc ? "buscando no site…" : full;
                     var sz = g.MeasureString(d, f, (int)w);
                     if (draw) using (var b = new SolidBrush(Theme.Text)) g.DrawString(d, f, b, new RectangleF(12, y, w, sz.Height + 2));
-                    y += sz.Height + 4;
+                    y += sz.Height + 2;
                 }
             }
-            if (!sp.Learned)
-                using (var f = Theme.F(7.5f)) { if (draw) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("Os outros graus aparecem quando o jogo for lido (/reload no WoW).", f, b, new RectangleF(12, y, w, 28)); y += 28; }
-            if (sp.Ranks.Count > ranks.Count)
-                using (var f = Theme.F(7.5f)) { if (draw) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("+ " + (sp.Ranks.Count - ranks.Count) + " graus mais baixos", f, b, 12, y); y += 16; }
             return (int)Math.Ceiling(y + 8);
         }
     }
@@ -685,8 +695,10 @@ namespace NvsHunting
             }
             string name = it.Spell != null ? it.Spell.Name : isLoop ? "Loop" : "tecla " + it.Key;
             var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
-            using (var f = Theme.F(7.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(name, f, b, new RectangleF(r.X + 51, r.Y, r.Width - 51 - 22, r.Height), sf);
-            var kr = new RectangleF(r.Right - 21, r.Y + 8, 16, 16);
+            using (var f = Theme.F(7.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(name, f, b, new RectangleF(r.X + 51, r.Y, r.Width - 51 - 10 - Math.Max(16, (it.Key ?? "").Length * 7), r.Height), sf);
+            float kw;
+            using (var f0 = Theme.F(7.5f, FontStyle.Bold)) kw = Math.Max(16, g.MeasureString(it.Key ?? "", f0).Width + 4);
+            var kr = new RectangleF(r.Right - 5 - kw, r.Y + 8, kw, 16);
             using (var p = Theme.Round(kr, 3)) using (var b = new SolidBrush(Theme.Panel2)) g.FillPath(b, p);
             using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(c))
                 g.DrawString(it.Key ?? "", f, b, kr, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
@@ -729,6 +741,111 @@ namespace NvsHunting
                 var h = Reordered; if (h != null) h(items.Select(x => x.Key).ToList());
             }
             Invalidate();
+        }
+    }
+}
+
+namespace NvsHunting
+{
+    // 1.90: caixa de atalho — clica, aperta a tecla (com ALT/CTRL/SHIFT se quiser: "ALT+3") e ela já sai da caixa.
+    // Backspace/Delete apaga; Esc sai sem mudar. (Antes era texto comum: ALT+3 não dava para digitar.)
+    sealed class KeyBox : TextBox
+    {
+        string before = "";
+        public int MinW = 22, MaxW = 60;
+        public KeyBox()
+        {
+            ReadOnly = true; Cursor = Cursors.Hand; ShortcutsEnabled = false; TabStop = false;
+            BorderStyle = BorderStyle.FixedSingle; TextAlign = HorizontalAlignment.Center;
+            BackColor = Theme.Panel2; ForeColor = Theme.Text;
+            TextChanged += (s, e) => Fit();
+        }
+        bool armed;   // só grava depois de clicar na caixa; gravou → desarma (mesmo se o foco ficar)
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Arm(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Arm(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); armed = false; BackColor = Theme.Panel2; }
+        void Arm() { if (armed) return; armed = true; before = Text; BackColor = Color.FromArgb(70, 50, 120); }
+        protected override bool IsInputKey(Keys k) { return true; }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            // ALT+número chega como "tecla de sistema": pega aqui antes do Windows (senão vira atalho de menu / bipe)
+            if (Focused && armed && (keyData & Keys.Alt) != 0) { Take(keyData & Keys.KeyCode, keyData & Keys.Modifiers); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            e.SuppressKeyPress = true; e.Handled = true;
+            if (armed) Take(e.KeyCode, e.Modifiers);
+        }
+        protected override void OnKeyPress(KeyPressEventArgs e) { e.Handled = true; }
+
+        void Take(Keys k, Keys mods)
+        {
+            if (k == Keys.ShiftKey || k == Keys.ControlKey || k == Keys.Menu || k == Keys.LMenu || k == Keys.RMenu || k == Keys.LShiftKey || k == Keys.RShiftKey || k == Keys.LControlKey || k == Keys.RControlKey)
+                return;                                                     // só o modificador: espera a tecla
+            if (k == Keys.Escape) { Text = before; Leave(); return; }
+            if ((k == Keys.Back || k == Keys.Delete) && mods == Keys.None) { Text = ""; Leave(); return; }
+            string name = KeyName(k);
+            if (name == null) { System.Media.SystemSounds.Beep.Play(); return; }
+            string pre = ((mods & Keys.Control) != 0 ? "CTRL+" : "") + ((mods & Keys.Shift) != 0 ? "SHIFT+" : "") + ((mods & Keys.Alt) != 0 ? "ALT+" : "");
+            Text = pre + name;
+            Leave();
+        }
+
+        void Leave()
+        {
+            // pronto: desarma, volta a cor e tira o foco da caixa (vai para a janela)
+            armed = false; BackColor = Theme.Panel2;
+            var f = FindForm();
+            if (f != null) { try { f.ActiveControl = null; Native.SetFocus(f.Handle); } catch { } }
+        }
+
+        void Fit()
+        {
+            using (var g = CreateGraphics())
+            {
+                float w = g.MeasureString(Text ?? "", Font).Width + 10;
+                Width = Math.Max(MinW, Math.Min(MaxW, (int)Math.Ceiling(w)));
+            }
+        }
+
+        public static string KeyName(Keys k)
+        {
+            if (k >= Keys.D0 && k <= Keys.D9) return ((char)('0' + (k - Keys.D0))).ToString();
+            if (k >= Keys.A && k <= Keys.Z) return k.ToString();
+            if (k >= Keys.F1 && k <= Keys.F24) return k.ToString();
+            if (k >= Keys.NumPad0 && k <= Keys.NumPad9) return "NUM" + (k - Keys.NumPad0);
+            switch (k)
+            {
+                case Keys.Space: return "SPACE";
+                case Keys.Tab: return "TAB";
+                case Keys.OemMinus: return "-";
+                case Keys.Oemplus: return "=";
+                case Keys.Oemcomma: return ",";
+                case Keys.OemPeriod: return ".";
+                case Keys.Oem1: return "Ç";
+                case Keys.Oem3: return "'";
+                case Keys.OemOpenBrackets: return "´";
+                case Keys.Oem6: return "[";
+                case Keys.Oem5: return "]";
+                case Keys.Oem2: return ";";
+                case Keys.Oem102: return "\\";
+                case Keys.Decimal: return "NUM.";
+                case (Keys)0xC1: return "/";
+                case Keys.Insert: return "INSERT";
+                case Keys.Home: return "HOME";
+                case Keys.End: return "END";
+                case Keys.PageUp: return "PAGEUP";
+                case Keys.PageDown: return "PAGEDOWN";
+                case Keys.Multiply: return "NUM*";
+                case Keys.Subtract: return "NUM-";
+                case Keys.Divide: return "NUM/";
+                case Keys.Left: return "LEFT";
+                case Keys.Right: return "RIGHT";
+                case Keys.Up: return "UP";
+                case Keys.Down: return "DOWN";
+            }
+            return null;
         }
     }
 }

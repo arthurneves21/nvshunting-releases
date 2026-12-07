@@ -1617,7 +1617,7 @@ namespace NvsHunting
         {
             get
             {
-                var keys = (cfg.KeyOpener ?? "").Split(new[] { ',', ' ', ';', '+' }, StringSplitOptions.RemoveEmptyEntries);
+                var keys = (cfg.KeyOpener ?? "").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(k => k.Trim()).ToArray();   // 1.90: "ALT+3" fica inteiro
                 return keys.Length > 0 ? keys : new[] { "3" };
             }
         }
