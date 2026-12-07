@@ -316,9 +316,10 @@ namespace NvsHunting
         readonly Bot bot;
         readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 250 };
         readonly ListBox log = new SmoothList();
-        readonly Panel settings = new Panel();
+        readonly Panel settings = new Panel(), routePanel = new Panel();   // 2.00: aba Rota separada dos Ajustes
+        Panel host;   // onde os Lbl/Box/KBox/Check entram (Ajustes ou Rota)
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
-        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton();
+        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton(), tabRoute = new FlatButton();
         readonly RadarView radar = new RadarView();
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 15 };   // animações (~60 quadros/s; 1.69)
         bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
@@ -366,9 +367,10 @@ namespace NvsHunting
 
             y = 208;
             // 1.94: aba Histórico tirada a pedido (07/12: "ele não precisa mais"); o arquivo continua só para a média de EXP/h do cartão
-            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 120, 24), (s, e) => { tab = 0; UpdateTabs(); });
-            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(140, y, 120, 24), (s, e) => { tab = 1; UpdateTabs(); });
-            foreach (var tb in new[] { tabLive, tabSet }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
+            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 78, 24), (s, e) => { tab = 0; UpdateTabs(); });
+            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(97, y, 78, 24), (s, e) => { tab = 1; UpdateTabs(); });
+            Btn(tabRoute, "Rota", "", Theme.Purple, new Rectangle(182, y, 78, 24), (s, e) => { tab = 2; UpdateTabs(); });
+            foreach (var tb in new[] { tabLive, tabSet, tabRoute }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
             log.BorderStyle = BorderStyle.None;
@@ -400,6 +402,9 @@ namespace NvsHunting
             settings.Bounds = log.Bounds; settings.BackColor = Theme.Panel; settings.AutoScroll = false; settings.Visible = false;
             BuildSettings();
             Controls.Add(settings);
+            routePanel.Bounds = log.Bounds; routePanel.BackColor = Theme.Panel; routePanel.AutoScroll = false; routePanel.Visible = false;
+            BuildRoute();
+            Controls.Add(routePanel);
             hist.Bounds = log.Bounds; hist.BorderStyle = BorderStyle.None; hist.BackColor = Theme.Panel; hist.ForeColor = Theme.Text;
             hist.DrawMode = DrawMode.OwnerDrawFixed; hist.ItemHeight = 34; hist.Font = Theme.F(8.25f); hist.IntegralHeight = false; hist.Visible = false;
             hist.DrawItem += DrawHist;
@@ -443,12 +448,12 @@ namespace NvsHunting
 
         void UpdateTabs()
         {
-            SetNoActivate(tab != 1);
-            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; hist.Visible = tab == 3 && !compact; radar.Visible = tab == 0 && cfg.RadarOpen && !compact;
+            SetNoActivate(tab == 0);
+            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; hist.Visible = tab == 3 && !compact; radar.Visible = tab == 0 && cfg.RadarOpen && !compact;
             if (tab == 3) FillHist();
-            var panel = tab == 1 ? settings : null;
+            var panel = tab == 1 ? settings : tab == 2 ? routePanel : null;
             int h = panel == null ? PanelH : Math.Max(PanelH, ContentBottom(panel));
-            foreach (var pnl in new Control[] { settings })
+            foreach (var pnl in new Control[] { settings, routePanel })
             {
                 ((Panel)pnl).AutoScroll = false;
                 pnl.Bounds = new Rectangle(12, PanelTop, W - 24, pnl == panel ? h : PanelH);
@@ -464,8 +469,8 @@ namespace NvsHunting
             }
             tabLive.Accent = tab == 0 ? Theme.Purple : Theme.Muted;
             tabSet.Accent = tab == 1 ? Theme.Purple : Theme.Muted;
-            tabHist.Accent = tab == 3 ? Theme.Purple : Theme.Muted;
-            tabLive.Invalidate(); tabSet.Invalidate(); tabHist.Invalidate();
+            tabRoute.Accent = tab == 2 ? Theme.Purple : Theme.Muted;
+            tabLive.Invalidate(); tabSet.Invalidate(); tabRoute.Invalidate();
         }
 
         // ---------------- histórico ----------------
@@ -511,7 +516,7 @@ namespace NvsHunting
         Label Lbl(string t, int x, int y, int w, Color c, float size = 8.25f)
         {
             var l = new Label { Text = t, Left = x, Top = y, Width = w, Height = 18, ForeColor = c, BackColor = Color.Transparent, Font = Theme.F(size) };
-            settings.Controls.Add(l); return l;
+            host.Controls.Add(l); return l;
         }
 
         TextBox Box(string val, int x, int y, int w, Action<string> set)
@@ -522,7 +527,7 @@ namespace NvsHunting
                 BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), TextAlign = HorizontalAlignment.Center
             };
             t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
-            settings.Controls.Add(t); return t;
+            host.Controls.Add(t); return t;
         }
 
         // 1.90: caixa de atalho (clica, aperta a tecla — ALT+3 vale — e ela sai sozinha)
@@ -530,18 +535,102 @@ namespace NvsHunting
         {
             var t = new KeyBox { Left = x, Top = y, Font = Theme.F(8.5f, FontStyle.Bold), Text = val ?? "", MaxW = 58 };
             t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
-            settings.Controls.Add(t); return t;
+            host.Controls.Add(t); return t;
         }
 
         void Check(string text, bool val, int x, int y, Action<bool> set, int width = 128)
         {
             var c = new DarkCheck { Text = text, Checked = val, Left = x, Top = y, Width = width };
             c.CheckedChanged += (s, e) => { set(c.Checked); cfg.Save(); };
-            settings.Controls.Add(c);
+            host.Controls.Add(c);
+        }
+
+        // 2.00: aba Rota (pedido de 07/12: "ajustes já está muito grande, tem que criar outra aba para waypoints")
+        void BuildRoute()
+        {
+            host = routePanel;
+            int y = 6;
+            // 1.98: rota (waypoints) — F12 dentro do WoW marca o ponto onde o personagem está
+            // 1.99: rotas com nome (ficam no config.ini; escolhe com ◀ ▶, salva com nome, exclui)
+            Lbl("Rota", 6, y + 3, 40, Theme.Muted);
+            var rsel = Lbl("", 46, y + 3, 140, Theme.Purple);
+            rsel.Cursor = Cursors.Hand;
+            var rDel = new FlatButton { Text = "Excluir", Accent = Theme.Red, Bounds = new Rectangle(188, y, 56, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            host.Controls.Add(rDel);
+            y += 26;
+            var rName = new TextBox { Left = 6, Top = y, Width = 140, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), Text = cfg.RouteName };
+            host.Controls.Add(rName);
+            var rSave = new FlatButton { Text = "Salvar com nome", Accent = Theme.Fel, Bounds = new Rectangle(150, y, 94, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            host.Controls.Add(rSave);
+            Action showSel = () =>
+            {
+                string nm = string.IsNullOrEmpty(cfg.RouteName) ? "(sem nome)" : cfg.RouteName;
+                if (nm.Length > 16) nm = nm.Substring(0, 15) + "…";
+                rsel.Text = "◀ " + nm + " ▶";
+                rName.Text = cfg.RouteName;
+                ShowRoute();
+            };
+            showSel();
+            rsel.MouseDown += (s2, e2) =>
+            {
+                var names = new List<string> { "" };
+                names.AddRange(cfg.RouteList().Select(kv => kv.Key));
+                int i = names.IndexOf(cfg.RouteName); if (i < 0) i = 0;
+                i = (i + (e2.Button == MouseButtons.Right || e2.X < 20 ? names.Count - 1 : 1)) % names.Count;
+                cfg.SelectRoute(names[i]); showSel();
+                AddLog(names[i].Length == 0 ? "Rota nova (sem nome): marque os pontos com F12 e salve com um nome" : "Rota \"" + names[i] + "\" escolhida (" + Bot.ParseRoute(cfg.Route).Count + " pontos)", LogKind.Info);
+            };
+            rSave.Click += (s2, e2) =>
+            {
+                string nm = Config.CleanName(rName.Text);
+                if (nm.Length == 0) { AddLog("Escreva um nome para a rota na caixa ao lado de \"Salvar com nome\"", LogKind.Warn); return; }
+                cfg.SaveRouteAs(nm); showSel();
+                AddLog("Rota \"" + nm + "\" salva (" + Bot.ParseRoute(cfg.Route).Count + " pontos) — fica guardada, não precisa marcar de novo", LogKind.Good);
+            };
+            rDel.Click += (s2, e2) =>
+            {
+                if (string.IsNullOrEmpty(cfg.RouteName)) { AddLog("Escolha uma rota com nome (◀ ▶) para excluir", LogKind.Warn); return; }
+                string nm = cfg.RouteName; cfg.DeleteRoute(nm); showSel();
+                AddLog("Rota \"" + nm + "\" excluída", LogKind.Info);
+            };
+            y += 28;
+            Check("Andar pela rota (pontos com F12)", cfg.RouteOn, 6, y, v => cfg.RouteOn = v, 240);
+            y += 24;
+            Check("Bate e volta (volta ao contrário)", cfg.RouteBackForth, 6, y, v => cfg.RouteBackForth = v, 240);
+            y += 24;
+            lblRoute = Lbl("", 8, y + 4, 92, Theme.Muted, 7.5f);
+            var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(102, y, 88, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(194, y, 52, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            rUndo.Click += (s2, e2) =>
+            {
+                var l = Bot.ParseRoute(cfg.Route);
+                if (l.Count == 0) return;
+                l.RemoveAt(l.Count - 1);
+                cfg.Route = Bot.RouteText(l);
+                cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: último ponto apagado (" + l.Count + " ponto(s))", LogKind.Info);
+            };
+            rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
+            host.Controls.Add(rUndo); host.Controls.Add(rClear);
+            ShowRoute();
+            y += 26;
+            Lbl("Muda de ponto", 6, y + 3, 90, Theme.Muted);
+            var rl = Lbl("", 98, y + 3, 150, Theme.Purple);
+            rl.Cursor = Cursors.Hand;
+            Action showRl = () => rl.Text = "◀ " + cfg.RouteLooks + " volta(s) sem mob ▶";
+            showRl();
+            rl.MouseDown += (s2, e2) =>
+            {
+                int v0 = cfg.RouteLooks + (e2.Button == MouseButtons.Right || e2.X < 20 ? -1 : 1);
+                cfg.RouteLooks = Math.Max(1, Math.Min(5, v0)); cfg.Save(); showRl();
+            };
+            y += 26;
+            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. O início é onde você aperta Iniciar; em cada ponto ele caça em volta e, sem mob, vai para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
+            host = settings;
         }
 
         void BuildSettings()
         {
+            host = settings;
             int y = 6;
             Lbl("Ataques", 6, y + 3, 58, Theme.Muted);
             boxOpener = Box(cfg.KeyOpener, 66, y, 40, v => cfg.KeyOpener = v);
@@ -657,80 +746,6 @@ namespace NvsHunting
                 int i = Array.IndexOf(opts, cfg.OpenBagEveryMin); if (i < 0) i = 2;
                 i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
                 cfg.OpenBagEveryMin = opts[i]; cfg.Save(); showOb();
-            };
-            y += 26;
-            // 1.98: rota (waypoints) — F12 dentro do WoW marca o ponto onde o personagem está
-            // 1.99: rotas com nome (ficam no config.ini; escolhe com ◀ ▶, salva com nome, exclui)
-            Lbl("Rota", 6, y + 3, 40, Theme.Muted);
-            var rsel = Lbl("", 46, y + 3, 140, Theme.Purple);
-            rsel.Cursor = Cursors.Hand;
-            var rDel = new FlatButton { Text = "Excluir", Accent = Theme.Red, Bounds = new Rectangle(188, y, 56, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
-            settings.Controls.Add(rDel);
-            y += 26;
-            var rName = new TextBox { Left = 6, Top = y, Width = 140, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), Text = cfg.RouteName };
-            settings.Controls.Add(rName);
-            var rSave = new FlatButton { Text = "Salvar com nome", Accent = Theme.Fel, Bounds = new Rectangle(150, y, 94, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
-            settings.Controls.Add(rSave);
-            Action showSel = () =>
-            {
-                string nm = string.IsNullOrEmpty(cfg.RouteName) ? "(sem nome)" : cfg.RouteName;
-                if (nm.Length > 16) nm = nm.Substring(0, 15) + "…";
-                rsel.Text = "◀ " + nm + " ▶";
-                rName.Text = cfg.RouteName;
-                ShowRoute();
-            };
-            showSel();
-            rsel.MouseDown += (s2, e2) =>
-            {
-                var names = new List<string> { "" };
-                names.AddRange(cfg.RouteList().Select(kv => kv.Key));
-                int i = names.IndexOf(cfg.RouteName); if (i < 0) i = 0;
-                i = (i + (e2.Button == MouseButtons.Right || e2.X < 20 ? names.Count - 1 : 1)) % names.Count;
-                cfg.SelectRoute(names[i]); showSel();
-                AddLog(names[i].Length == 0 ? "Rota nova (sem nome): marque os pontos com F12 e salve com um nome" : "Rota \"" + names[i] + "\" escolhida (" + Bot.ParseRoute(cfg.Route).Count + " pontos)", LogKind.Info);
-            };
-            rSave.Click += (s2, e2) =>
-            {
-                string nm = Config.CleanName(rName.Text);
-                if (nm.Length == 0) { AddLog("Escreva um nome para a rota na caixa ao lado de \"Salvar com nome\"", LogKind.Warn); return; }
-                cfg.SaveRouteAs(nm); showSel();
-                AddLog("Rota \"" + nm + "\" salva (" + Bot.ParseRoute(cfg.Route).Count + " pontos) — fica guardada, não precisa marcar de novo", LogKind.Good);
-            };
-            rDel.Click += (s2, e2) =>
-            {
-                if (string.IsNullOrEmpty(cfg.RouteName)) { AddLog("Escolha uma rota com nome (◀ ▶) para excluir", LogKind.Warn); return; }
-                string nm = cfg.RouteName; cfg.DeleteRoute(nm); showSel();
-                AddLog("Rota \"" + nm + "\" excluída", LogKind.Info);
-            };
-            y += 28;
-            Check("Andar pela rota (pontos com F12)", cfg.RouteOn, 6, y, v => cfg.RouteOn = v, 240);
-            y += 24;
-            Check("Bate e volta (volta ao contrário)", cfg.RouteBackForth, 6, y, v => cfg.RouteBackForth = v, 240);
-            y += 24;
-            lblRoute = Lbl("", 8, y + 4, 92, Theme.Muted, 7.5f);
-            var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(102, y, 88, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
-            var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(194, y, 52, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
-            rUndo.Click += (s2, e2) =>
-            {
-                var l = Bot.ParseRoute(cfg.Route);
-                if (l.Count == 0) return;
-                l.RemoveAt(l.Count - 1);
-                cfg.Route = Bot.RouteText(l);
-                cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: último ponto apagado (" + l.Count + " ponto(s))", LogKind.Info);
-            };
-            rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
-            settings.Controls.Add(rUndo); settings.Controls.Add(rClear);
-            ShowRoute();
-            y += 26;
-            Lbl("Muda de ponto", 6, y + 3, 90, Theme.Muted);
-            var rl = Lbl("", 98, y + 3, 150, Theme.Purple);
-            rl.Cursor = Cursors.Hand;
-            Action showRl = () => rl.Text = "◀ " + cfg.RouteLooks + " volta(s) sem mob ▶";
-            showRl();
-            rl.MouseDown += (s2, e2) =>
-            {
-                int v0 = cfg.RouteLooks + (e2.Button == MouseButtons.Right || e2.X < 20 ? -1 : 1);
-                cfg.RouteLooks = Math.Max(1, Math.Min(5, v0)); cfg.Save(); showRl();
             };
             y += 26;
             Lbl("Tecla do buff", 6, y + 4, 80, Theme.Muted);
@@ -1375,7 +1390,7 @@ namespace NvsHunting
             else
             {
                 Bounds = normalBounds;
-                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet }) c.Visible = true;
+                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet, tabRoute }) c.Visible = true;
                 UpdateTabs();
             }
             SetLayered(on);
@@ -1551,7 +1566,7 @@ namespace NvsHunting
             }
             // 1.78: clicar no app NÃO tira o foco do WoW (antes o bot ficava "Aguardando o WoW em primeiro plano" a cada clique).
             // Só a aba Ajustes pega o foco (para digitar teclas nas caixinhas).
-            if (m.Msg == 0x21 && tab != 1) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE → MA_NOACTIVATE
+            if (m.Msg == 0x21 && tab == 0) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE → MA_NOACTIVATE
             base.WndProc(ref m);
         }
 
@@ -1586,7 +1601,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.99";
+        public const string Version = "2.00";
         [STAThread]
         static void Main(string[] args)
         {
