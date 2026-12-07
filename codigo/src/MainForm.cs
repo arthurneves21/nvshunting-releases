@@ -396,6 +396,13 @@ namespace NvsHunting
             radar.Bot = bot; radar.Bounds = new Rectangle(12, PanelTop + PanelH + RadarHdrH, W - 24, RadarH); radar.Visible = false;
             Controls.Add(radar);
             UpdateTabs();
+            // 1.78: barra de rolagem escura (Windows 10/11) em vez da branca
+            foreach (var lb in new Control[] { log, hist })
+            {
+                var c0 = lb;
+                c0.HandleCreated += (s0, e0) => { try { Native.SetWindowTheme(c0.Handle, "DarkMode_Explorer", null); } catch { } };
+                if (c0.IsHandleCreated) try { Native.SetWindowTheme(c0.Handle, "DarkMode_Explorer", null); } catch { }
+            }
 
             bot.OnAlarm += Alarm;
             Background("Atualização", CheckUpdate);
@@ -425,6 +432,7 @@ namespace NvsHunting
 
         void UpdateTabs()
         {
+            SetNoActivate(tab != 1);
             log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; hist.Visible = tab == 3 && !compact; radar.Visible = tab == 0 && cfg.RadarOpen && !compact;
             if (tab == 3) FillHist();
             var panel = tab == 1 ? settings : null;
@@ -566,10 +574,10 @@ namespace NvsHunting
             lv.Click += (s2, e2) => { cfg.MobLevels = cfg.MobLevels % 3 + 1; cfg.Save(); showLv(); };
             y += 28;
             Check("Manter buff", cfg.AutoBuff, 6, y, v => cfg.AutoBuff = v);
-            Check("Reviver pet", cfg.AutoPet, 132, y, v => cfg.AutoPet = v, 114);
+            Check("Reviver pet", cfg.AutoPet, 124, y, v => cfg.AutoPet = v, 122);
             y += 24;
             Check("Pegar loot", cfg.AutoLoot, 6, y, v => cfg.AutoLoot = v);
-            Check("Voltar ao ponto", cfg.ReturnHome, 132, y, v => cfg.ReturnHome = v, 114);
+            Check("Voltar ao ponto", cfg.ReturnHome, 124, y, v => cfg.ReturnHome = v, 122);
             y += 24;
             Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 240);
             y += 24;
@@ -580,7 +588,7 @@ namespace NvsHunting
             Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
             lblPetMark = Lbl("", 176, y + 4, 70, Theme.Muted);
             y += 24;
-            var al = new DarkCheck { Text = "Alarme no PC se morrer ou desconectar", Checked = cfg.AlarmSound, Left = 6, Top = y, Width = 240 };
+            var al = new DarkCheck { Text = "Alarme se morrer ou desconectar", Checked = cfg.AlarmSound, Left = 6, Top = y, Width = 240 };
             al.CheckedChanged += (s2, e2) => { cfg.AlarmSound = al.Checked; cfg.Save(); };
             settings.Controls.Add(al);
             y += 24;
@@ -823,7 +831,7 @@ namespace NvsHunting
             // status: bolinha pulsando + o que está fazendo; 2ª linha: vida do alvo e ✓ do 3 e do 2 em cima dele
             var st = bot.State;
             Color sc = st == RunState.Running ? Theme.Fel : st == RunState.Paused ? Theme.Amber : Theme.Red;
-            string stText = st == RunState.Running ? "Rodando" : st == RunState.Paused ? "Pausado" : "Parado";
+            string stText = st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado";
             var pill = new RectangleF(12, 36, W - 24, 34);
             using (var p = Theme.Round(pill, 10)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
             if (st == RunState.Running)
@@ -1321,7 +1329,27 @@ namespace NvsHunting
                 if (id >= 1 && id <= 5) HotKey(id - 1);
                 return;
             }
+            // 1.78: clicar no app NÃO tira o foco do WoW (antes o bot ficava "Aguardando o WoW em primeiro plano" a cada clique).
+            // Só a aba Ajustes pega o foco (para digitar teclas nas caixinhas).
+            if (m.Msg == 0x21 && tab != 1) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE → MA_NOACTIVATE
             base.WndProc(ref m);
+        }
+
+        // estilo "não ativa" (vale também para arrastar a janela); tirado na aba Ajustes
+        protected override CreateParams CreateParams
+        {
+            get { var cp = base.CreateParams; cp.ExStyle |= 0x08000000; return cp; }   // WS_EX_NOACTIVATE
+        }
+        void SetNoActivate(bool on)
+        {
+            if (!IsHandleCreated) return;
+            try
+            {
+                int ex = Native.GetWindowLong(Handle, -20);
+                int nx = on ? ex | 0x08000000 : ex & ~0x08000000;
+                if (nx != ex) Native.SetWindowLong(Handle, -20, nx);
+            }
+            catch { }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1338,7 +1366,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.77";
+        public const string Version = "1.78";
         [STAThread]
         static void Main(string[] args)
         {
