@@ -311,7 +311,7 @@ namespace NvsHunting
             ClientSize = new Size(W, BaseH);
             DoubleBuffered = true;
             Font = Theme.F(9f);
-            TopMost = cfg.TopMost;
+            TopMost = false;   // 1.70: fica por cima SÓ do WoW (KeepOverWow), não de todas as janelas
             ShowInTaskbar = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             var wa = Screen.PrimaryScreen.WorkingArea;
@@ -364,7 +364,7 @@ namespace NvsHunting
             Background("Atualização", CheckUpdate);
             tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); };
             tick.Start();
-            anim.Tick += (s, e) => Animate();
+            anim.Tick += (s, e) => { KeepOverWow(); Animate(); };
             anim.Start();
             avgXpH = AverageXpHour();
             AddLog("Abra o WoW, posicione o personagem e clique Iniciar (F9).", LogKind.Info);
@@ -682,7 +682,7 @@ namespace NvsHunting
             using (var f = Theme.Icons(10f))
             {
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                using (var b = new SolidBrush(TopMost ? Theme.Fel : Theme.Muted)) g.DrawString(TopMost ? "" : "", f, b, pinRect, sf);
+                using (var b = new SolidBrush(cfg.TopMost ? Theme.Fel : Theme.Muted)) g.DrawString(cfg.TopMost ? "" : "", f, b, pinRect, sf);
                 using (var b = new SolidBrush(Theme.Muted)) g.DrawString("\uE73F", f, b, compactRect, sf);   // modo compacto (faixa em cima)
                 using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, minRect, sf);
                 using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, closeRect, sf);
@@ -1038,6 +1038,27 @@ namespace NvsHunting
             Invalidate();
         }
 
+        // 1.70: alfinete ligado = a janela (aberta ou régua) fica por cima SÓ quando o WoW está em primeiro plano;
+        // foi para o navegador/outro programa, ela deixa de ficar por cima (não atrapalha). Clicar no próprio app não muda nada.
+        bool? overWow;
+        void KeepOverWow()
+        {
+            if (!IsHandleCreated) return;
+            bool want;
+            var fg = Native.GetForegroundWindow();
+            if (fg == Handle || fg == IntPtr.Zero) return;
+            want = cfg.TopMost && Wow.ForegroundWow() != IntPtr.Zero;
+            if (overWow == want) return;
+            overWow = want;
+            const uint NOSIZE = 0x1, NOMOVE = 0x2, NOACTIVATE = 0x10;
+            if (want) Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, NOSIZE | NOMOVE | NOACTIVATE);
+            else
+            {
+                Native.SetWindowPos(Handle, new IntPtr(-2), 0, 0, 0, 0, NOSIZE | NOMOVE | NOACTIVATE);   // tira o "sempre por cima"…
+                Native.SetWindowPos(Handle, fg, 0, 0, 0, 0, NOSIZE | NOMOVE | NOACTIVATE);              // …e vai para trás do programa que você abriu
+            }
+        }
+
         // Animações: só redesenha o que se mexe (bolinha, "+EXP", brilho da barra, radar, linha nova do Ao vivo).
         void Animate()
         {
@@ -1083,7 +1104,7 @@ namespace NvsHunting
             }
             if (compactRect.Contains(e.Location)) { SetCompact(true); return; }
             if (radarHdr.Contains(e.Location)) { cfg.RadarOpen = !cfg.RadarOpen; cfg.Save(); UpdateTabs(); Invalidate(); return; }
-            if (pinRect.Contains(e.Location)) { TopMost = !TopMost; cfg.TopMost = TopMost; cfg.Save(); Invalidate(); return; }
+            if (pinRect.Contains(e.Location)) { cfg.TopMost = !cfg.TopMost; cfg.Save(); overWow = null; KeepOverWow(); Invalidate(); return; }
             if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
             if (closeRect.Contains(e.Location)) { Close(); return; }
             if (e.Y < HeaderH + 4) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
@@ -1172,7 +1193,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.69";
+        public const string Version = "1.70";
         [STAThread]
         static void Main(string[] args)
         {
