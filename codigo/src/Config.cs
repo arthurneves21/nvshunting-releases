@@ -32,6 +32,17 @@ namespace NvsHunting
         public int RestHpPct = 70;           // 1.77: com essa vida (%) já pode puxar o próximo (pedido: "pode voltar a caçar com 70%")
         public bool RestBeforePull = true;   // caçando sozinho: só puxa se vida/mana/pet aguentam mais um mob
         public string RestKey = "";          // tecla opcional para recuperar mana no descanso (beber etc.)
+        // 1.87: bruxo — tudo DESLIGADO até o usuário pôr a tecla (não inventar teclas do WoW dele)
+        public string KeyLifeTap = "";       // Sangria (Life Tap): vida → mana, parado e fora de luta
+        public int LifeTapMinHp = 80;        // só usa com a vida acima disso (%)
+        public int LifeTapMaxMana = 50;      // ...e a mana abaixo disso (%)
+        public string KeyStone = "";         // Pedra de Vida / poção na luta
+        public int StoneHp = 35;             // usa com a vida abaixo disso (%)
+        public string KeyFunnel = "";        // Canal de Vida (Health Funnel) no pet na luta
+        public int FunnelPetHp = 30;         // pet abaixo disso (%)
+        public int FunnelMinHp = 55;         // e a minha vida acima disso (%)
+        public string KeyDrainSoul = "";     // Drenar Alma no fim da luta (fragmento de alma para invocar o pet)
+        public int DrainSoulEvery = 3;       // a cada N mobs
         public int HuntRange = 2;            // caçando: 1 perto, 2 média, 3 longe (distância na tela até a plaquinha)
         public bool ClickMoveLoot = true;    // "Mover por clique" ligado no WoW: o F anda sozinho até o corpo (testado pelo usuário em 05/12)
         public int MobLevels = 1;            // caçando: 1 = só verde e amarelo, 2 = até laranja, 3 = todos (cor do nível na plaquinha)
@@ -86,6 +97,16 @@ namespace NvsHunting
                 sb.AppendLine("RestBeforePull=" + RestBeforePull);
                 sb.AppendLine("RestHpPct=" + RestHpPct);
                 sb.AppendLine("RestKey=" + RestKey);
+                sb.AppendLine("KeyLifeTap=" + KeyLifeTap);
+                sb.AppendLine("LifeTapMinHp=" + LifeTapMinHp);
+                sb.AppendLine("LifeTapMaxMana=" + LifeTapMaxMana);
+                sb.AppendLine("KeyStone=" + KeyStone);
+                sb.AppendLine("StoneHp=" + StoneHp);
+                sb.AppendLine("KeyFunnel=" + KeyFunnel);
+                sb.AppendLine("FunnelPetHp=" + FunnelPetHp);
+                sb.AppendLine("FunnelMinHp=" + FunnelMinHp);
+                sb.AppendLine("KeyDrainSoul=" + KeyDrainSoul);
+                sb.AppendLine("DrainSoulEvery=" + DrainSoulEvery);
                 sb.AppendLine("HuntRange=" + HuntRange);
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
                 sb.AppendLine("MobLevels=" + MobLevels);
@@ -145,6 +166,16 @@ namespace NvsHunting
                 if (kv.TryGetValue("OnlyDefend", out v) && bool.TryParse(v, out b)) c.OnlyDefend = b;
                 if (kv.TryGetValue("RestBeforePull", out v) && bool.TryParse(v, out b)) c.RestBeforePull = b;
                 if (kv.TryGetValue("RestKey", out v)) c.RestKey = v.Trim();
+                if (kv.TryGetValue("KeyLifeTap", out v)) c.KeyLifeTap = v.Trim();
+                if (kv.TryGetValue("KeyStone", out v)) c.KeyStone = v.Trim();
+                if (kv.TryGetValue("KeyFunnel", out v)) c.KeyFunnel = v.Trim();
+                if (kv.TryGetValue("KeyDrainSoul", out v)) c.KeyDrainSoul = v.Trim();
+                if (kv.TryGetValue("LifeTapMinHp", out v) && int.TryParse(v, out n)) c.LifeTapMinHp = Math.Max(40, Math.Min(100, n));
+                if (kv.TryGetValue("LifeTapMaxMana", out v) && int.TryParse(v, out n)) c.LifeTapMaxMana = Math.Max(5, Math.Min(95, n));
+                if (kv.TryGetValue("StoneHp", out v) && int.TryParse(v, out n)) c.StoneHp = Math.Max(10, Math.Min(70, n));
+                if (kv.TryGetValue("FunnelPetHp", out v) && int.TryParse(v, out n)) c.FunnelPetHp = Math.Max(10, Math.Min(80, n));
+                if (kv.TryGetValue("FunnelMinHp", out v) && int.TryParse(v, out n)) c.FunnelMinHp = Math.Max(20, Math.Min(95, n));
+                if (kv.TryGetValue("DrainSoulEvery", out v) && int.TryParse(v, out n)) c.DrainSoulEvery = Math.Max(1, Math.Min(50, n));
                 if (kv.TryGetValue("ClickMoveLoot", out v) && bool.TryParse(v, out b)) c.ClickMoveLoot = b;
                 int hr; if (kv.TryGetValue("HuntRange", out v) && int.TryParse(v, out hr) && hr >= 1 && hr <= 3) c.HuntRange = hr;
                 int ml; if (kv.TryGetValue("MobLevels", out v) && int.TryParse(v, out ml) && ml >= 1 && ml <= 3) c.MobLevels = ml;
@@ -158,7 +189,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("PetWaitMs", out v) && int.TryParse(v, out n)) c.PetWaitMs = Math.Max(2000, Math.Min(60000, n));
                 if (kv.TryGetValue("HomeTolerance", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 0) c.HomeTolerance = d; }
                 if (kv.TryGetValue("MaxRoam", out v)) { d = PD(v); if (!double.IsNaN(d) && d >= 0.3 && d <= 10) c.MaxRoam = d; }
-                if (kv.TryGetValue("TurnDegPerSec", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 30) c.TurnDegPerSec = d; }
+                if (kv.TryGetValue("TurnDegPerSec", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 30 && d < 1000) c.TurnDegPerSec = d; }
                 if (kv.TryGetValue("RangeTintDrop", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 0 && d < 1) c.RangeTintDrop = d; }
                 if (kv.TryGetValue("WindowX", out v) && int.TryParse(v, out n)) c.WindowX = n;
                 if (kv.TryGetValue("WindowY", out v) && int.TryParse(v, out n)) c.WindowY = n;

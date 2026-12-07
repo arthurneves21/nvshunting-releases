@@ -582,6 +582,21 @@ namespace NvsHunting
             Box(cfg.RestKey, 98, y, 22, v => cfg.RestKey = v.Trim());
             Lbl("(opcional: beber)", 126, y + 3, 120, Theme.Muted, 7.5f);
             y += 26;
+            // 1.87: bruxo — teclas opcionais (vazio = desligado)
+            Lbl("BRUXO  ·  vazio = desligado", 6, y + 3, 240, Theme.Purple, 7.5f);
+            y += 18;
+            Lbl("Sangria", 6, y + 3, 58, Theme.Muted);
+            Box(cfg.KeyLifeTap, 66, y, 22, v => cfg.KeyLifeTap = v.Trim());
+            Lbl("Pedra/poção", 124, y + 3, 76, Theme.Muted);
+            Box(cfg.KeyStone, 202, y, 22, v => cfg.KeyStone = v.Trim());
+            y += 24;
+            Lbl("Canal pet", 6, y + 3, 58, Theme.Muted);
+            Box(cfg.KeyFunnel, 66, y, 22, v => cfg.KeyFunnel = v.Trim());
+            Lbl("Drenar alma", 124, y + 3, 76, Theme.Muted);
+            Box(cfg.KeyDrainSoul, 202, y, 22, v => cfg.KeyDrainSoul = v.Trim());
+            y += 22;
+            Lbl(string.Format("Sangria parado com vida >{0}% e mana <{1}% · Pedra com vida <{2}% · Canal com pet <{3}% · Drenar a cada {4} mobs", Math.Max(cfg.LifeTapMinHp, cfg.RestHpPct + 5), cfg.LifeTapMaxMana, cfg.StoneHp, cfg.FunnelPetHp, cfg.DrainSoulEvery), 6, y + 2, 240, Theme.Muted, 7f).Height = 28;
+            y += 32;
             Lbl("Distância máx.", 6, y + 3, 90, Theme.Muted);
             var dist = Lbl("", 98, y + 3, 150, Theme.Purple);
             dist.Cursor = Cursors.Hand;
@@ -1389,7 +1404,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.86";
+        public const string Version = "1.87";
         [STAThread]
         static void Main(string[] args)
         {

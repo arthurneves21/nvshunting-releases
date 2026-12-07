@@ -164,9 +164,13 @@ namespace NvsHunting
         {
             if (state == RunState.Running) return;
             if (state == RunState.Paused) { Resume(); return; }
+            // 1.87: Parar e Iniciar logo em seguida podia deixar DOIS laços rodando (o velho ainda não tinha visto o
+            // "Parado" e o estado já voltava a "Rodando"): espera o velho terminar antes de criar o novo.
+            var old = worker;
+            if (old != null && old.IsAlive && old != Thread.CurrentThread) old.Join(3000);
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN;
-            home = null;
+            home = null; lifeTaps = 0; StonesUsed = 0; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
             clock.Reset(); clock.Start();
             state = RunState.Running;
             worker = new Thread(Run) { IsBackground = true, Name = "NvsHuntingBot" };
@@ -358,6 +362,9 @@ namespace NvsHunting
 
         // 1.82: atacado agora (eu ou o pet perdendo vida nos últimos 4 s) — qualquer caminhada para na hora
         bool UnderAttack { get { return MeAttacked || PetAttacked; } }
+        // 1.87: tem como saber a posição? (texto do minimapa pelo OCR OU o farol do addon). Antes vários lugares
+        // olhavam só o OCR: sem ele, o farol ficava ligado mas a coleira/anti-travamento/conferência da volta não usavam.
+        bool HasPos { get { return WinOcr.Available || Beacon.Active; } }
         int turnSign = 1, lostCount;
         MapPos? lastPos;
         double homeFacing = double.NaN;
@@ -377,6 +384,7 @@ namespace NvsHunting
         DateTime lastMeHit = DateTime.MinValue;
         bool MeAttacked { get { return (DateTime.Now - lastMeHit).TotalSeconds < 4; } }
         DateTime lastMeHitStrong = DateTime.MinValue;
+        DateTime selfDmgUntil = DateTime.MinValue;   // até quando a queda da minha vida é feitiço meu (Sangria, Canal de Vida)
         // "Só se defender": só vale como ataque uma queda grande (≥ 4%) — bug de 06/12: puxava mob nesse modo.
         bool MeHitForSure { get { return cfg.OnlyDefend ? (DateTime.Now - lastMeHitStrong).TotalSeconds < 4 : MeAttacked; } }   // minha vida caindo de verdade
 
@@ -423,8 +431,12 @@ namespace NvsHunting
                 meHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
                 int n = meHist.Count;
                 double drop = n >= 2 ? meHist.Max(kv => kv.Value) - Math.Max(meHist[n - 1].Value, meHist[n - 2].Value) : 0;
-                if (drop >= 0.02) lastMeHit = now;
-                if (drop >= 0.04) lastMeHitStrong = now;   // queda grande de verdade (não tremida da leitura)
+                if (now < selfDmgUntil) meHist.Clear();          // 1.87: Sangria/Canal de Vida tiram a MINHA vida — não é mob batendo
+                else
+                {
+                    if (drop >= 0.02) lastMeHit = now;
+                    if (drop >= 0.04) lastMeHitStrong = now;
+                }   // queda grande de verdade (não tremida da leitura)
             }
             if (hp < 0) { if (deadSince == DateTime.MaxValue) deadSince = DateTime.Now; }
             else deadSince = DateTime.MaxValue;
@@ -588,6 +600,7 @@ namespace NvsHunting
                 History.Save(CurrentHunt());
                 learn.Save();
                 Log(string.Format("Parado. {0} mobs, {1} EXP em {2:hh\\:mm\\:ss}.", Kills, Xp, clock.Elapsed), LogKind.Info);
+                try { string rep = HuntReport(); if (rep != null) Log(rep, LogKind.Info); } catch { }
             }
         }
 
@@ -687,7 +700,7 @@ namespace NvsHunting
             else ok.Add("barra de EXP");
             if (GameText.InkCount(GameText.ChatInk(f)) < 40) { bad++; Log("Checagem: o chat \"Saque / Negociar\" (embaixo à direita) está vazio ou fora do lugar — sem ele EXP e loot não são contados.", LogKind.Warn); }
             else ok.Add("chat de saque");
-            if (WinOcr.Available && !home.HasValue) Log("Checagem: não consegui ler as coordenadas embaixo do minimapa — a volta pelo mapa fica desligada.", LogKind.Warn);
+            if (HasPos && !home.HasValue) Log("Checagem: não consegui ler as coordenadas embaixo do minimapa — a volta pelo mapa fica desligada.", LogKind.Warn);
             else if (home.HasValue) ok.Add("coordenadas");
             int plates = Vision.FindNameplates(f).Count;
             if (plates == 0 && Vision.RedNamePixels(f, WinRect(f, Avoid)) > 40) { bad++; Log("Checagem: tem mob na tela só com o nome vermelho, sem barra de vida — aperte V no WoW para ligar as barras dos inimigos.", LogKind.Warn); }
@@ -727,12 +740,12 @@ namespace NvsHunting
             lootPending = WinOcr.Available ? lootPending : 0;
             if (cfg.ReturnHome && GoHome()) return true;
             // coleira: se as lutas/perseguições me levaram longe do ponto inicial, volta pelo mapa antes de puxar outro
-            if (cfg.ReturnHome && home.HasValue && WinOcr.Available && DateTime.Now >= nextLeashCheck)
+            if (cfg.ReturnHome && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
             {
                 nextLeashCheck = DateTime.Now.AddSeconds(10);
                 var p = GameText.ReadCoords(f);
                 // 06/12: coleira apertada — parado fora do ponto (mais que a tolerância + 0,25) volta pelo mapa antes de seguir
-                if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + 0.25 && p.Value.Dist(home.Value) < 30 && HomeByCoords(true)) return true;
+                if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25) && p.Value.Dist(home.Value) < 30 && HomeByCoords(true)) return true;
             }
             if (!cfg.ReturnHome) journal.Clear();
             if (cfg.AutoPet && petMissingSince != DateTime.MaxValue && (DateTime.Now - petMissingSince).TotalSeconds > 2.5 && DateTime.Now > petRetryAfter)
@@ -751,6 +764,7 @@ namespace NvsHunting
                 Snap.Buff = buffOn ? 1 : 0;
                 if (!buffOn && DateTime.Now > buffRetryAfter) { Rebuff(); return true; }
             }
+            if (LifeTap(f)) return true;
 
             return false;
         }
@@ -903,7 +917,7 @@ namespace NvsHunting
         void StuckReset()
         {
             stuckWalked = 0; stuckTries = 0; blockedSteps = 0; lastWalkBlocked = false;
-            stuckRef = WinOcr.Available ? GameText.ReadCoords(Cap()) : null;
+            stuckRef = HasPos ? GameText.ReadCoords(Cap()) : null;
             var a = Cap(); Wait(120); var b = Cap();
             double noise = Vision.SceneDiff(a, b);
             sceneThr = Math.Max(noise * 2.2, noise + 1.5);   // mesmo critério do loot por clique (medido nos prints)
@@ -922,7 +936,7 @@ namespace NvsHunting
             bool stuck = false, checkNow = false;
             if (lastWalkBlocked) { freeSteps = 0; blockedSteps++; }
             else { blockedSteps = 0; if (++freeSteps >= 5) stuckTries = 0; }   // andou ~2 s livre: próximo obstáculo começa do pulo
-            if (!WinOcr.Available) stuck = blockedSteps >= 3;
+            if (!HasPos) stuck = blockedSteps >= 3;
             else
             {
                 stuckWalked += ms;
@@ -960,7 +974,7 @@ namespace NvsHunting
             TurnMs(deg > 0 ? q : -q);
             WalkMs(walk);
             TurnMs(deg > 0 ? -q : q);
-            var c = WinOcr.Available ? GameText.ReadCoords(Cap()) : null;
+            var c = HasPos ? GameText.ReadCoords(Cap()) : null;
             if (c.HasValue) stuckRef = c;
             return false;
         }
@@ -1010,7 +1024,7 @@ namespace NvsHunting
             Shot("voltou_ao_ponto");
             // 06/12: antes dizia "No ponto inicial" sem conferir. Agora confere nas coordenadas e corrige qualquer erro
             // acima da tolerância (antes só acima de tolerância + 0,1).
-            if (!WinOcr.Available || !home.HasValue) { Log("Voltei pelo caminho (sem coordenadas para conferir)", LogKind.Info); return true; }
+            if (!HasPos || !home.HasValue) { Log("Voltei pelo caminho (sem coordenadas para conferir)", LogKind.Info); return true; }
             {
                 ParkMouse(Cap());                  // 1.85: o mouse/tooltip em cima do minimapa estragava a leitura
                 var p = ReadPos(10);               // antes 3 tentativas (~0,5 s); agora até ~3 s
@@ -1036,7 +1050,7 @@ namespace NvsHunting
         // então ângulo positivo = virar à direita. Devolve true se andou.
         bool HomeByCoords(bool force)
         {
-            if ((!WinOcr.Available && !Beacon.Active) || !home.HasValue) return false;
+            if (!HasPos || !home.HasValue) return false;
             if (Beacon.Active) { var rb = HomeByBeacon(force); if (rb.HasValue) return rb.Value; }
             var start = GameText.ReadCoords(Cap());
             if (!start.HasValue) return false;
@@ -1208,14 +1222,14 @@ namespace NvsHunting
         {
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
             // 1.82: coleira — longe demais do ponto inicial não puxa nada (volta primeiro)
-            if (home.HasValue && WinOcr.Available)
+            if (home.HasValue && HasPos)
             {
                 if (DateTime.Now >= leashCheckAt) { leashCheckAt = DateTime.Now.AddSeconds(3); ReadPos(1); }
                 double hd = Snap.HomeDist;
                 if (hd > cfg.MaxRoam) { if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.0} do ponto inicial (limite {1:0.0}) — não puxo nada até voltar", hd, cfg.MaxRoam), LogKind.Warn); } return null; }
                 if (far && hd > cfg.MaxRoam * 0.6) far = false;   // perto do limite: nada de ir buscar mob longe
                 // perto de onde já morreu (guardas/elites): não puxa nem anda para lá
-                if (lastPos.HasValue && learn.Danger.Any(d => d.Dist(lastPos.Value) < 1.2))
+                if (lastPos.HasValue && learn.Danger.Any(d => d.Dist(lastPos.Value) < 1.2 && d.Dist(home.Value) > 0.8))
                 {
                     if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log("Perto de onde já morri antes — não puxo nada aqui, volto ao ponto inicial", LogKind.Warn); }
                     return null;
@@ -2066,7 +2080,7 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            reapplies = 0; debuffLowSince = DateTime.MaxValue;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false;
             while (true)
             {
                 var f = Cap();
@@ -2078,6 +2092,7 @@ namespace NvsHunting
                     goneCount = 0; frameSeen = true;
                     if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
                     WatchLoop(f);
+                    if (WarlockFight(f, hp)) { lastChange = DateTime.Now; continue; }
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
                     var missing = MissingKeys(Vision.TargetDebuffSigs(f));
                     DebuffKeys = OpenerKeys; DebuffsOn = OpenerKeys.Where(k => !missing.Contains(k)).ToArray();
@@ -2138,7 +2153,7 @@ namespace NvsHunting
                 Wait(150);
             }
 
-            Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now;
+            Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now; killsSinceSoul++;
             bool alreadyRead = xpRead; xpRead = false;
             lock (killTimes) killTimes.Add(DateTime.Now);
             DebuffsOn = new string[0];
@@ -2148,6 +2163,141 @@ namespace NvsHunting
             if (!alreadyRead) ReadXp();
             ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
             if (cfg.AutoLoot) Loot(plate);
+        }
+
+        // 1.87: resumo ao parar — o que rendeu e o que custou (para o usuário comparar caçadas e lugares)
+        string HuntReport()
+        {
+            double h = clock.Elapsed.TotalHours;
+            if (h < 1.0 / 60) return null;
+            var parts = new List<string>();
+            parts.Add(string.Format("{0:0} mobs/h · {1:N0} EXP/h", Kills / h, Xp / h));
+            if (Kills > 0) parts.Add(string.Format("{0:0} s por mob (com descanso)", clock.Elapsed.TotalSeconds / Kills));
+            if (Copper > 0 || Items > 0) parts.Add(History.Money(Copper) + " · " + Items + " itens");
+            if (LootMissed > 0) parts.Add(LootMissed + " corpo(s) sem loot");
+            if (lifeTaps > 0) parts.Add(lifeTaps + " Sangria(s)");
+            if (StonesUsed > 0) parts.Add(StonesUsed + " pedra(s)");
+            if (FunnelsUsed > 0) parts.Add(FunnelsUsed + " Canal de Vida");
+            if (SoulsDrained > 0) parts.Add(SoulsDrained + " fragmento(s) de alma");
+            if (Deaths > 0) parts.Add(Deaths + " morte(s)");
+            return "Resumo: " + string.Join(" · ", parts.ToArray());
+        }
+
+        // ---------------- bruxo (1.87) ----------------
+        // Tudo só com a tecla preenchida em Ajustes → Bruxo (vazio = desligado). Nada disso puxa mob nem anda.
+        DateTime lifeTapNext = DateTime.MinValue, stoneNext = DateTime.MinValue, funnelNext = DateTime.MinValue;
+        int killsSinceSoul, lifeTaps;
+        bool soulThisFight;
+        public int LifeTapsUsed { get { return lifeTaps; } }
+        public int StonesUsed, FunnelsUsed, SoulsDrained;
+
+        // Sangria (Life Tap): parado e fora de luta, vida sobrando e mana baixa → troca vida por mana (bruxo descansa menos).
+        // Nunca deixa a vida cair abaixo de "Caça com vida" + 5%, senão ele ia descansar a vida que acabou de gastar.
+        bool LifeTap(Frame f)
+        {
+            if (string.IsNullOrEmpty(cfg.KeyLifeTap) || DateTime.Now < lifeTapNext || InCombat || UnderAttack) return false;
+            double hp = Vision.PlayerHp(f), mana = Vision.PlayerMana(f);
+            if (hp < 0 || mana < 0) return false;
+            double minHp = Math.Max(cfg.LifeTapMinHp, cfg.RestHpPct + 5) / 100.0;
+            if (mana >= cfg.LifeTapMaxMana / 100.0 || hp <= minHp) return false;
+            WaitGcd();
+            selfDmgUntil = DateTime.Now.AddSeconds(2.2);
+            Key(cfg.KeyLifeTap);
+            lastSpellAt = DateTime.Now; lifeTapNext = DateTime.Now.AddMilliseconds(1600); lifeTaps++;
+            Step = "Sangria (vida → mana)";
+            Wait(400);
+            var g = Cap();
+            double hp2 = Vision.PlayerHp(g), mana2 = Vision.PlayerMana(g);
+            selfDmgUntil = DateTime.Now.AddSeconds(1.5);
+            if (hp2 >= 0 && mana2 >= 0 && hp2 > hp - 0.005 && mana2 <= mana + 0.005)
+            {
+                // não mexeu em nada: tecla errada, sem mana/vida, ou fora do alcance da barra — tenta de novo só daqui a 1 min
+                lifeTapNext = DateTime.Now.AddMinutes(1);
+                WarnOnce("lifetap", "Apertei a Sangria (" + cfg.KeyLifeTap + ") e nem a vida nem a mana mudaram — confira a tecla em Ajustes → Bruxo.", 300);
+                return false;
+            }
+            Log(string.Format("Sangria: vida {0:0}% → mana {1:0}%", hp2 * 100, mana2 * 100), LogKind.Action);
+            return true;
+        }
+
+        // Na luta: Pedra de Vida com a vida baixa, Canal de Vida no pet apanhando, Drenar Alma no fim do mob.
+        // true = fez alguma coisa (o laço da luta volta a olhar a tela do zero).
+        bool WarlockFight(Frame f, double targetHp)
+        {
+            double me = Vision.PlayerHp(f), pet = Vision.PetHp(f);
+            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= stoneNext)
+            {
+                Key(cfg.KeyStone);
+                Log(string.Format("Vida em {0:0}% — Pedra de Vida/poção ({1})", me * 100, cfg.KeyStone), LogKind.Action);
+                Wait(900);
+                double after = Vision.PlayerHp(Cap());
+                if (after >= 0 && after - me >= 0.06) { stoneNext = DateTime.Now.AddMinutes(2); StonesUsed++; Log(string.Format("Curou: vida {0:0}%", after * 100), LogKind.Good); }
+                else { stoneNext = DateTime.Now.AddMinutes(1); WarnOnce("stone", "A Pedra de Vida/poção (" + cfg.KeyStone + ") não curou — acabou? Faça outra (o bot tenta de novo em 1 min).", 180); }
+                return true;
+            }
+            if (!string.IsNullOrEmpty(cfg.KeyFunnel) && pet >= 0 && pet < cfg.FunnelPetHp / 100.0 && me >= cfg.FunnelMinHp / 100.0
+                && targetHp > 0.15 && DateTime.Now >= funnelNext)
+            {
+                HealPet(pet);
+                return true;
+            }
+            if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < 0.25
+                && killsSinceSoul >= cfg.DrainSoulEvery - 1 && (me < 0 || me > 0.30))
+            {
+                soulThisFight = true;
+                DrainSoul();
+                return true;
+            }
+            return false;
+        }
+
+        // Canal de Vida: canaliza (o 1 desligaria) até o pet passar de 75%, a minha vida cair 10% abaixo do limite ou 9 s.
+        void HealPet(double pet0)
+        {
+            Step = "Canal de Vida no pet";
+            Log(string.Format("Pet em {0:0}% — Canal de Vida ({1})", pet0 * 100, cfg.KeyFunnel), LogKind.Action);
+            WaitGcd();
+            selfDmgUntil = DateTime.Now.AddSeconds(10);
+            Key(cfg.KeyFunnel); lastSpellAt = DateTime.Now; FunnelsUsed++;
+            var end = DateTime.Now.AddSeconds(9); double pet = pet0;
+            Wait(600);
+            while (DateTime.Now < end)
+            {
+                Wait(200);
+                var g = Cap();
+                pet = Vision.PetHp(g); double me = Vision.PlayerHp(g);
+                if (pet < 0 || pet >= 0.75 || (me >= 0 && me < cfg.FunnelMinHp / 100.0 - 0.10) || !HostileAlive(g)) break;
+            }
+            selfDmgUntil = DateTime.Now.AddSeconds(1.2);
+            funnelNext = DateTime.Now.AddSeconds(pet > pet0 + 0.05 ? 8 : 30);
+            if (pet >= 0 && pet <= pet0 + 0.02) WarnOnce("funnel", "O Canal de Vida (" + cfg.KeyFunnel + ") não curou o pet — tecla certa? pet longe?", 300);
+            else if (pet >= 0) Log(string.Format("Pet curado: {0:0}%", pet * 100), LogKind.Good);
+            loopActiveAt = DateTime.MinValue;
+            if (HostileAlive(Cap())) EnsureLoopOn();
+        }
+
+        // Drenar Alma no fim do mob (fragmento de alma para invocar o pet de novo). Canaliza até o mob morrer (máx. 12 s).
+        void DrainSoul()
+        {
+            Step = "Drenar Alma";
+            Log("Mob quase morto — Drenar Alma (" + cfg.KeyDrainSoul + ") para ganhar um fragmento", LogKind.Action);
+            WaitGcd();
+            Key(cfg.KeyDrainSoul); lastSpellAt = DateTime.Now;
+            var end = DateTime.Now.AddSeconds(12);
+            double last = 2; var lastDrop = DateTime.Now;
+            while (DateTime.Now < end)
+            {
+                Wait(200);
+                var g = Cap();
+                double t = Vision.TargetHp(g);
+                if (t <= 0) { killsSinceSoul = -1; SoulsDrained++; return; }     // morreu canalizando (o kill conta no laço da luta)
+                if (t < last - 0.004) { last = t; lastDrop = DateTime.Now; }
+                double me = Vision.PlayerHp(g);
+                if ((DateTime.Now - lastDrop).TotalSeconds > 4 || (me >= 0 && me < cfg.StoneHp / 100.0)) break;   // não está pegando / vida baixa
+            }
+            Log("O Drenar Alma não terminou o mob — voltando ao " + cfg.KeyLoop, LogKind.Info);
+            loopActiveAt = DateTime.MinValue;
+            if (HostileAlive(Cap())) EnsureLoopOn();
         }
 
         // ---------------- descanso: dá para puxar mais um mob? ----------------
@@ -2488,7 +2638,7 @@ namespace NvsHunting
         // Anda para a frente; se as coordenadas não mudarem por ~1,2 s, pula (para passar a cerca de volta).
         void ForwardJumpingIfStuck(int ms)
         {
-            var p0 = WinOcr.Available ? GameText.ReadCoords(Cap()) : null;
+            var p0 = HasPos ? GameText.ReadCoords(Cap()) : null;
             var lastMove = DateTime.Now;
             Input.Down("W");
             try
@@ -2497,7 +2647,7 @@ namespace NvsHunting
                 while (DateTime.Now < end)
                 {
                     Wait(Math.Min(300, Math.Max(1, (int)(end - DateTime.Now).TotalMilliseconds)));
-                    if (!WinOcr.Available) continue;
+                    if (!HasPos) continue;
                     var p = GameText.ReadCoords(Cap());
                     if (p.HasValue && p0.HasValue && p.Value.Dist(p0.Value) >= 0.05) { p0 = p; lastMove = DateTime.Now; }
                     else if ((DateTime.Now - lastMove).TotalSeconds > 1.2) { Key("SPACE"); lastMove = DateTime.Now; end = end.AddMilliseconds(500); }
