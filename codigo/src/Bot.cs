@@ -1859,6 +1859,11 @@ namespace NvsHunting
                 {
                     bool frame = Vision.TargetFramePresent(f);
                     if (frameSeen && (lastHp <= 0.35 || frame)) break;      // died
+                    // 1.79: antes de desistir, confere se entrou EXP (chat, "EXP" roxo ou barra) — se entrou, o mob MORREU
+                    // e conta como kill (antes virava "Alvo perdido" e o mob/EXP não eram contados)
+                    long xp0 = Xp;
+                    ReadXp();
+                    if (Xp > xp0) { xpRead = true; Log("O alvo sumiu da tela, mas entrou EXP — contei como mob morto", LogKind.Info); break; }
                     Log("Alvo perdido", LogKind.Warn);
                     Shot("alvo_perdido");
                     return;
@@ -1868,12 +1873,13 @@ namespace NvsHunting
             }
 
             Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now;
+            bool alreadyRead = xpRead; xpRead = false;
             lock (killTimes) killTimes.Add(DateTime.Now);
             DebuffsOn = new string[0];
             RecordFightCost();
             Log("Mob morto! (" + Kills + ")", LogKind.Good);
             petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
-            ReadXp();
+            if (!alreadyRead) ReadXp();
             ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
             if (cfg.AutoLoot) Loot(plate);
         }
@@ -2000,6 +2006,7 @@ namespace NvsHunting
 
         void GainXp(int n) { Xp += n; LastXpGain = n; LastXpAt = DateTime.Now; }
 
+        bool xpRead;              // 1.79: o EXP desta luta já foi lido (alvo sumiu mas entrou EXP)
         bool killGaveXp = true;   // o último mob morto deu EXP? (sem EXP e sem barra andando = mob de outro jogador → sem loot)
 
         void ReadXp()
