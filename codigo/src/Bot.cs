@@ -1990,6 +1990,10 @@ namespace NvsHunting
             var f = Cap();
             var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             int sideTurned = 0;   // graus já virados para o lado do mob
+            // 1.96: mob colado do LADO do personagem (pedido de 07/12: "ele deveria virar 90° no sentido de onde está o mob"):
+            // a plaquinha fica perto do meio da tela, mas o corpo do mob está na altura do personagem → vira 90° para o lado dele.
+            if (tp != null && SideTurn(f, tp, attackKey)) return;
+            f = Cap(); tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             // 1.83: gira EM MALHA FECHADA pela plaquinha do alvo — vira, olha de novo, vira mais — até ela ficar no meio
             // da tela (antes: um giro calculado só, que ficava curto: "ele gira pouco para bater o 1").
             if (tp != null && CenterOnTarget(attackKey)) return;
@@ -2039,6 +2043,37 @@ namespace NvsHunting
             Log("Tentei todos os lados e o WoW continua dizendo que não estou de frente", LogKind.Warn);
             Shot("de_frente_falhou");
             lastFaceAt = DateTime.Now;
+        }
+
+        // Onde o mob está em volta do personagem, pela tela: corpo do mob ≈ plaquinha + PlateBodyDy. Se o corpo está na altura
+        // do personagem (ou abaixo), ele está do lado (90°) ou atrás (135°/180°). Mob à frente na tela → false (segue o normal).
+        public static int SideAngle(Frame f, Nameplate tp)
+        {
+            int cx = f.X(Ref.CharX, Anchor.Center), cy = f.Y(Ref.CharY);
+            int bodyY = tp.Cy + f.L(Ref.PlateBodyDy), dx = tp.FullCx - cx;
+            if (bodyY < cy - f.L(50)) return 0;                       // corpo bem acima do personagem na tela = à frente
+            bool behind = bodyY > cy + f.L(35);
+            if (Math.Abs(dx) < f.L(25)) return behind ? 180 : 0;
+            return (behind ? 135 : 90) * Math.Sign(dx);
+        }
+
+        bool SideTurn(Frame f, Nameplate tp, string attackKey)
+        {
+            int deg = SideAngle(f, tp);
+            if (deg == 0) return false;
+            int dir = Math.Sign(deg);
+            Log(string.Format("Mob {0} — girando {1}° {2}", Math.Abs(deg) >= 135 ? "atrás de mim" : "do meu lado", Math.Abs(deg), dir > 0 ? "para a direita (E)" : "para a esquerda (Q)"), LogKind.Action);
+            int turned = 0;
+            foreach (int step in new[] { Math.Abs(deg), 30, 30 })
+            {
+                if (!HostileAlive(Cap())) return true;
+                TurnMs(dir * (int)Math.Round(step / cfg.TurnDegPerSec * 1000)); turned += step;
+                if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
+                if (FacingOk()) { Log("De frente pro mob (" + turned + "°)", LogKind.Good); lastFaceAt = DateTime.Now; return true; }
+                if (step == Math.Abs(deg)) Log("Ainda não — mais 30° " + (dir > 0 ? "(E)" : "(Q)"), LogKind.Action);
+            }
+            TurnMs(-dir * (int)Math.Round(turned / cfg.TurnDegPerSec * 1000));   // volta e deixa o resto tentar
+            return false;
         }
 
         int Wins(int deg) { int w; return facingWins.TryGetValue(deg, out w) ? w : 0; }
@@ -2313,6 +2348,9 @@ namespace NvsHunting
                         if (!HardCc && UseStoneIfLow(Vision.PlayerHp(f))) continue;
                         Wait(150); continue;
                     }
+                    // 1.96: "O alvo precisa estar à sua frente" vem antes de tudo (print de 07/12: a mensagem ficou na tela várias vezes)
+                    string ek = ErrorKind(f);
+                    if (ek == "frente") { FixFacing(ref plate, cfg.KeyLoop); lastChange = DateTime.Now; continue; }
                     if (WarlockFight(f, hp)) { lastChange = DateTime.Now; continue; }
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
                     var missing = MissingKeys(Vision.TargetDebuffSigs(f));
@@ -2336,7 +2374,7 @@ namespace NvsHunting
                         EnsureLoopOn();
                         lastChange = DateTime.Now;
                     }
-                    string ek = ErrorKind(f);
+                    if (ek.Length == 0) ek = ErrorKind(f);
                     if (DropIfOutOfRange(f, ek, plate)) return;
                     if (ek == "frente")
                     {

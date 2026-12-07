@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Drawing;
 using System.Drawing.Imaging;
 
@@ -111,6 +112,9 @@ namespace NvsHunting
         // Canto do rótulo da tecla (ex. "6", "a-2") a partir do centro do botão, em px de um botão de 37 (print de 07/12):
         // x de -3 a +18, y de -15 a -4.
         public const int LabelX0 = 3, LabelX1 = 18, LabelY0 = 15, LabelY1 = 4;
+        // 1.96: personagem na tela (centro do corpo) e distância da plaquinha até o corpo de um mob perto (print de 07/12:
+        // personagem em 958,555; plaquinha do mob colado nele em 1048,478 e o corpo dele em ~1048,555).
+        public const int CharX = 960, CharY = 555, PlateBodyDy = 75;
 
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
         // 1.66: BuffX0 1100→1500 — no print de 06/12 os buffs dele ficam em x 1605..1670 (cabem mais ~3 à esquerda) e a régua do app vai até 1490.
@@ -375,6 +379,11 @@ namespace NvsHunting
         public static bool ErrorText(Frame f)
         {
             int x0 = f.X(760, Anchor.Center), x1 = f.X(1160, Anchor.Center), y0 = f.Y(112), y1 = f.Y(150);
+            // 1.96: a barra de vida de um mob longe pode estar na mesma altura do texto (print de 07/12: "O alvo precisa estar
+            // à sua frente." do lado da barrinha de um mob). Antes isso fazia o bot ignorar a mensagem inteira; agora só os
+            // pixels da barra ficam de fora da conta.
+            var plates = FindNameplates(f).Where(np => np.Cy >= y0 - 8 && np.Cy <= y1 + 8)
+                .Select(np => Rectangle.FromLTRB(np.X0 - f.L(4), np.Cy - f.L(6), Math.Max(np.X1, 2 * np.FullCx - np.X0) + f.L(4), np.Cy + f.L(6))).ToList();
             int red = 0, rowsWithRed = 0;
             for (int y = y0; y < y1; y++)
             {
@@ -382,14 +391,16 @@ namespace NvsHunting
                 for (int x = x0; x < x1; x++)
                 {
                     int c = f.Get(x, y);
-                    if (Frame.R(c) > 150 && Frame.G(c) < 75 && Frame.B(c) < 80) rowRed++;
+                    if (Frame.R(c) > 150 && Frame.G(c) < 75 && Frame.B(c) < 80)
+                    {
+                        bool onPlate = false;
+                        foreach (var r in plates) if (r.Contains(x, y)) { onPlate = true; break; }
+                        if (!onPlate) rowRed++;
+                    }
                 }
                 red += rowRed; if (rowRed > 0) rowsWithRed++;
             }
             if (red < f.L(110)) return false;
-            // a nameplate bar is a solid block; text is spread in short strokes over the whole line
-            foreach (var np in FindNameplates(f))
-                if (np.Cy >= y0 - 6 && np.Cy <= y1 + 6 && np.X1 >= x0 && np.X0 <= x1) return false;
             return rowsWithRed >= f.L(8);
         }
 
