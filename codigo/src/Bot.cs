@@ -318,6 +318,7 @@ namespace NvsHunting
                     Thread.Sleep(150);
                 }
                 Step = before; Snap.WowFocused = true;
+                if (told) Log("WoW em primeiro plano de novo — continuando", LogKind.Good);   // 1.75: sem isso o Ao vivo ficava parado em "Esperando o WoW"
                 Thread.Sleep(250);
             }
             wowHwnd = h;

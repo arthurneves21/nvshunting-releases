@@ -1096,7 +1096,7 @@ namespace NvsHunting
                 var trim = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
                 // descansando: a linha de cima vira o descanso AO VIVO (vida/mana subindo e quanto falta) em vez de uma linha velha
                 string step = bot.State == RunState.Running ? bot.Step ?? "" : "";
-                bool restLine = step.StartsWith("Descansando");
+                bool restLine = step.StartsWith("Descansando") || step.StartsWith("Aguardando o WoW");   // estado AO VIVO (não uma linha velha)
                 if (restLine)
                     using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Amber))
                     {
@@ -1325,7 +1325,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "1.75";
+        public const string Version = "1.76";
         [STAThread]
         static void Main(string[] args)
         {
