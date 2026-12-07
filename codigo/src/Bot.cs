@@ -637,6 +637,7 @@ namespace NvsHunting
                         {
                             if ((DateTime.Now - wpArrivedAt).TotalSeconds >= 1.5)
                             {
+                                if (!FitToTravel(f)) { Wait(500); continue; }
                                 if (AwayFromWaypoint()) { Step = "Indo para " + WpName(wpIdx); Log("Continuando até " + WpName(wpIdx), LogKind.Action); WalkToWaypoint(); continue; }
                                 Log("Nenhum mob à vista em " + WpName(wpIdx), LogKind.Info); NextWaypoint(); continue;
                             }
@@ -824,6 +825,7 @@ namespace NvsHunting
                 // 06/12: coleira apertada — parado fora do ponto (mais que a tolerância + 0,25) volta pelo mapa antes de seguir
                 if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25) && p.Value.Dist(home.Value) < 30)
                 {
+                    if (RouteActive && !FitToTravel(f)) return false;   // 2.04: na rota, descansa antes de andar
                     routeWalking = RouteActive;   // 2.03: na rota, mob no caminho também interrompe a volta ao ponto
                     bool walked;
                     try { walked = HomeByCoords(true); } finally { routeWalking = false; }
@@ -1544,6 +1546,28 @@ namespace NvsHunting
             var f = Cap();
             if (Beacon.Read(f, out p, out fa)) cur = p; else if (WinOcr.Available) cur = GameText.ReadCoords(f);
             return cur.HasValue && cur.Value.Dist(home.Value) > cfg.HomeTolerance + 0.15;
+        }
+
+        // 2.04: bug de 07/12 "está seguindo para o próximo waypoint sem vida": antes de andar na rota confere vida, mana e pet
+        // direto (independe do "Descansar antes de puxar" e da autoconferência do descanso). Espera no máximo 3 min.
+        DateTime travelWaitSince = DateTime.MinValue;
+        bool FitToTravel(Frame f)
+        {
+            double hp = Vision.PlayerHp(f), mana = Vision.PlayerMana(f), pet = Vision.PetHp(f);
+            var low = new List<string>();
+            if (hp >= 0 && hp < cfg.RestHpPct / 100.0) low.Add("vida " + (int)(hp * 100) + "%");
+            if (mana >= 0 && mana < Need(1)) low.Add("mana " + (int)(mana * 100) + "%");
+            if (pet >= 0 && pet < Need(2)) low.Add("pet " + (int)(pet * 100) + "%");
+            if (low.Count == 0) { travelWaitSince = DateTime.MinValue; return true; }
+            if (travelWaitSince == DateTime.MinValue)
+            {
+                travelWaitSince = DateTime.Now;
+                Log("Rota: " + string.Join(", ", low.ToArray()) + " — descanso aqui antes de andar", LogKind.Info);
+                if (!string.IsNullOrEmpty(cfg.RestKey) && mana >= 0 && mana < 0.7 && DateTime.Now > restKeyAt) { restKeyAt = DateTime.Now.AddSeconds(30); Key(cfg.RestKey); }
+            }
+            if ((DateTime.Now - travelWaitSince).TotalMinutes > 3) { Log("Descansei 3 min e não encheu — sigo a rota assim mesmo", LogKind.Warn); travelWaitSince = DateTime.MinValue; return true; }
+            Step = "Descansando antes de andar: " + string.Join(" · ", low.ToArray());
+            return false;
         }
 
         void WalkToWaypoint()
