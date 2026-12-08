@@ -697,8 +697,8 @@ namespace NvsHunting
         Dictionary<string, string> KeyNames()
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrEmpty(cfg.ClassSel)) return d;
-            try { foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel)) if (kv.Value.Value.Length > 0 && !d.ContainsKey(kv.Value.Value)) d[kv.Value.Value] = kv.Key; } catch { }
+            string cls = string.IsNullOrEmpty(cfg.ClassSel) ? "WARLOCK" : cfg.ClassSel;   // 3.17: igual à caixa de magias
+            try { foreach (var kv in SpellBook.Binds(cfg, cls)) if (kv.Value.Value.Length > 0 && !d.ContainsKey(kv.Value.Value)) d[kv.Value.Value] = kv.Key; } catch { }
             return d;
         }
         Dictionary<string, string> keyNames = new Dictionary<string, string>();
@@ -708,17 +708,18 @@ namespace NvsHunting
             var outer = classPanel;
             foreach (Control old in outer.Controls.Cast<Control>().ToList()) { outer.Controls.Remove(old); old.Dispose(); }
             keyNames = KeyNames();
-            var binds = string.IsNullOrEmpty(cfg.ClassSel) ? new Dictionary<string, KeyValuePair<SpellRole, string>>() : SpellBook.Binds(cfg, cfg.ClassSel);
+            string clsTok = string.IsNullOrEmpty(cfg.ClassSel) ? "WARLOCK" : cfg.ClassSel;   // 3.17: sem escolha salva = Bruxo, como a caixa de magias
+            var binds = SpellBook.Binds(cfg, clsTok);
 
             // cabeçalho
             var c0 = OpenCard(outer, "");
-            string cname = string.IsNullOrEmpty(cfg.ClassSel) ? "Escolha a classe" : SpellBook.NameOf(cfg.ClassSel);
+            string cname = SpellBook.NameOf(clsTok);
             var av = new TabBtn { Text = cname.Substring(0, 1).ToUpperInvariant(), Selected = true, Bounds = new Rectangle(12, 12, 38, 38), Font = Theme.F(12f, FontStyle.Bold) };
             av.Click += (s, e) => OpenSpells();
             host.Controls.Add(av);
             Lbl(cname, 60, 12, 270, Theme.Text, 11f).Height = 22;
             int nk = binds.Count(kv => kv.Value.Value.Length > 0 && kv.Value.Key != SpellRole.None);
-            Lbl(string.IsNullOrEmpty(cfg.ClassSel) ? "Clique em \"Escolher e organizar magias\" lá embaixo" : nk + " magias com tecla" + (binds.Any(kv => kv.Value.Key == SpellRole.Pet) ? " · usa pet" : ""), 60, 34, 280, Theme.Muted, 7.75f);
+            Lbl(nk == 0 ? "Clique em \"Escolher e organizar magias\" lá embaixo" : nk + " magias com tecla" + (binds.Any(kv => kv.Value.Key == SpellRole.Pet) ? " · usa pet" : ""), 60, 34, 280, Theme.Muted, 7.75f);
             FitCard(c0);
 
             // ordem do ataque
@@ -1817,7 +1818,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.16";
+        public const string Version = "3.17";
         [STAThread]
         static void Main(string[] args)
         {

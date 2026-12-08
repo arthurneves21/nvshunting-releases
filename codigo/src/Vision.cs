@@ -275,45 +275,50 @@ namespace NvsHunting
         // do miolo do ícone. Cor relativa aguenta o escurecimento do contador de tempo. Medido no print de 05/12
         // (ícone da mão do 2 em x 1186..1207, y 726..745 de referência): mesmo ícone dá distância ~0,02–0,035,
         // ícones diferentes (fogo do 3 x mão do 2) ~0,09–0,16.
-        public const int DebuffSigLen = 27;
-
-        public static List<double[]> TargetDebuffSigs(Frame f)
+        // 3.17 (pedido de 08/12: "não está lendo os debuffs no mob direito, em específico o 2"): a assinatura antiga
+        // (3x3, só a proporção das cores) deixava a Ruína da Agonia e a Maldição da Temeridade a 0,086 uma da outra
+        // (o limite era 0,085). Agora: grade 4x4 (mais detalhe) num miolo maior do ícone (sem a borda colorida), ainda cor relativa.
+        // No print de 08/12 11:46: 0,15 / 0,23 / 0,31 entre os três ícones (antes 0,086 / 0,20 / 0,21).
+        public const int DebuffSigLen = 48;
+        const int SigGrid = 4;
+        public static List<double[]> TargetDebuffSigs(Frame f) { return TargetDebuffSigs(f, 0); }
+        public static List<double[]> TargetDebuffSigs(Frame f, int dx)
         {
             var list = new List<double[]>();
             int n = TargetDebuffCount(f);
             for (int k = 0; k < n; k++)
             {
-                int x0 = f.X(Ref.TargetDebuffX0 + 6 + 23 * k, Anchor.Center), x1 = f.X(Ref.TargetDebuffX0 + 19 + 23 * k, Anchor.Center);
-                int y0 = f.Y(Ref.TargetDebuffY0 + 3), y1 = f.Y(Ref.TargetDebuffY0 + 16);
+                int x0 = f.X(Ref.TargetDebuffX0 + 3 + 23 * k + dx, Anchor.Center), x1 = f.X(Ref.TargetDebuffX0 + 19 + 23 * k + dx, Anchor.Center);
+                int y0 = f.Y(Ref.TargetDebuffY0), y1 = f.Y(Ref.TargetDebuffY0 + 16);
                 var sig = new double[DebuffSigLen];
-                for (int j = 0; j < 3; j++)
-                    for (int i = 0; i < 3; i++)
+                for (int j = 0; j < SigGrid; j++)
+                    for (int i = 0; i < SigGrid; i++)
                     {
-                        long R = 0, G = 0, B = 0;
-                        int ya = y0 + (y1 - y0) * j / 3, yb = y0 + (y1 - y0) * (j + 1) / 3;
-                        int xa = x0 + (x1 - x0) * i / 3, xb = x0 + (x1 - x0) * (i + 1) / 3;
+                        long R = 0, G = 0, B = 0, c = 0;
+                        int ya = y0 + (y1 - y0) * j / SigGrid, yb = y0 + (y1 - y0) * (j + 1) / SigGrid;
+                        int xa = x0 + (x1 - x0) * i / SigGrid, xb = x0 + (x1 - x0) * (i + 1) / SigGrid;
                         for (int y = ya; y < Math.Max(ya + 1, yb); y++)
                             for (int x = xa; x < Math.Max(xa + 1, xb); x++)
-                            { int c = f.Get(x, y); R += Frame.R(c); G += Frame.G(c); B += Frame.B(c); }
-                        double s = R + G + B + 1;
-                        int o = (j * 3 + i) * 3;
-                        sig[o] = R / s; sig[o + 1] = G / s; sig[o + 2] = B / s;
+                            { int p = f.Get(x, y); R += Frame.R(p); G += Frame.G(p); B += Frame.B(p); c++; }
+                        double t = R + G + B + 1; int o = (j * SigGrid + i) * 3;   // cor relativa: aguenta o escurecimento do contador
+                        sig[o] = R / t; sig[o + 1] = G / t; sig[o + 2] = B / t;
                     }
                 list.Add(sig);
             }
             return list;
         }
 
-        // Distância entre duas assinaturas (média das 7 células mais parecidas de 9: ignora o número do tempo por cima).
+        // Distância entre duas assinaturas: média das 12 células mais parecidas de 16 (ignora o número do tempo por cima).
         public static double SigDist(double[] a, double[] b)
         {
             if (a == null || b == null || a.Length != DebuffSigLen || b.Length != DebuffSigLen) return 9;
-            var d = new double[9];
-            for (int c = 0; c < 9; c++)
+            int n = SigGrid * SigGrid, keep = n * 3 / 4;
+            var d = new double[n];
+            for (int c = 0; c < n; c++)
                 d[c] = Math.Abs(a[c * 3] - b[c * 3]) + Math.Abs(a[c * 3 + 1] - b[c * 3 + 1]) + Math.Abs(a[c * 3 + 2] - b[c * 3 + 2]);
             Array.Sort(d);
-            double s = 0; for (int c = 0; c < 7; c++) s += d[c];
-            return s / 7;
+            double s = 0; for (int c = 0; c < keep; c++) s += d[c];
+            return s / keep;
         }
 
         // First debuff icon slot under the target frame (empty = plain world behind it).
