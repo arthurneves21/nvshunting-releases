@@ -698,10 +698,24 @@ namespace NvsHunting
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string cls = string.IsNullOrEmpty(cfg.ClassSel) ? "WARLOCK" : cfg.ClassSel;   // 3.17: igual à caixa de magias
-            try { foreach (var kv in SpellBook.Binds(cfg, cls)) if (kv.Value.Value.Length > 0 && !d.ContainsKey(kv.Value.Value)) d[kv.Value.Value] = kv.Key; } catch { }
+            try { foreach (var kv in SpellBook.Binds(cfg, cls)) if (kv.Value.Value.Length > 0 && !d.ContainsKey(kv.Value.Value)) d[kv.Value.Value] = NiceName(kv.Key, "Tecla " + kv.Value.Value); } catch { }
             return d;
         }
         Dictionary<string, string> keyNames = new Dictionary<string, string>();
+
+        // 3.18 (print de 08/12: "#5500", "#712"…): a caixa de magias guarda cada magia pelo número dela ("#id").
+        // Aqui vira o nome (do arquivo que a caixa já baixou); sem o nome ainda, usa o texto de reserva.
+        static string NiceName(string bindKey, string fallback)
+        {
+            if (string.IsNullOrEmpty(bindKey) || bindKey[0] != '#') return string.IsNullOrEmpty(bindKey) ? fallback : bindKey;
+            int id;
+            if (int.TryParse(bindKey.Substring(1), out id))
+            {
+                var w = Wowhead.Get(id);
+                if (w != null && !string.IsNullOrEmpty(w.Name)) return w.Name;
+            }
+            return fallback;
+        }
 
         void BuildClass()
         {
@@ -756,8 +770,8 @@ namespace NvsHunting
             // quando usar
             var c2 = OpenCard(outer, "Quando usar");
             y = 28;
-            string buffName = binds.Where(kv => kv.Value.Key == SpellRole.Buff).Select(kv => kv.Key).FirstOrDefault();
-            string petName = binds.Where(kv => kv.Value.Key == SpellRole.Pet).Select(kv => kv.Key).FirstOrDefault();
+            string buffName = binds.Where(kv => kv.Value.Key == SpellRole.Buff).Select(kv => NiceName(kv.Key, null)).FirstOrDefault(nmx => nmx != null);
+            string petName = binds.Where(kv => kv.Value.Key == SpellRole.Pet).Select(kv => NiceName(kv.Key, null)).FirstOrDefault(nmx => nmx != null);
             Toggle("Manter buff" + (buffName != null ? " · " + buffName : ""), cfg.AutoBuff, y, v => cfg.AutoBuff = v); y += 26;
             Lbl("Tecla do buff", 30, y + 4, 90, Theme.Muted, 7.75f);
             lblBuffMark = Lbl("", 120, y + 4, 150, Theme.Muted, 7.75f);
@@ -772,13 +786,14 @@ namespace NvsHunting
             Lbl("Sedução do pet (vem primeiro)", 30, y + 4, 200, Theme.Muted, 7.75f);
             KBox(cfg.KeyPetControl, y, v => cfg.KeyPetControl = v.Trim());
             y += 26;
-            string fearName = binds.Where(kv => kv.Value.Key == SpellRole.Control).Select(kv => kv.Key).FirstOrDefault();
+            string fearName = binds.Where(kv => kv.Value.Key == SpellRole.Control).Select(kv => NiceName(kv.Key, null)).FirstOrDefault(nmx => nmx != null);
             Lbl((fearName ?? "Medo") + " (sem pet / vida crítica)", 30, y + 4, 220, Theme.Muted, 7.75f);
             KBox(cfg.KeyControl, y, v => cfg.KeyControl = v.Trim());
             y += 28;
             foreach (var kv in binds.Where(kv => kv.Value.Value.Length > 0 && (kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.PetHeal || kv.Value.Key == SpellRole.Mana || kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.MakeStone)))
             {
-                Lbl(kv.Key + " · " + When(kv.Key, kv.Value.Key), 12, y + 3, 280, Theme.Text).Font = Theme.F(8f);
+                string nm = NiceName(kv.Key, SpellBook.RoleNames[(int)kv.Value.Key]);
+                Lbl(nm + " · " + When(nm, kv.Value.Key), 12, y + 3, 280, Theme.Text).Font = Theme.F(8f);
                 KeyChip(kv.Value.Value, y + 1);
                 y += 24;
             }
@@ -1818,7 +1833,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.17";
+        public const string Version = "3.18";
         [STAThread]
         static void Main(string[] args)
         {
