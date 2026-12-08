@@ -889,7 +889,7 @@ namespace NvsHunting
                 names.AddRange(cfg.RouteList().Select(kv => kv.Key));
                 int i = names.IndexOf(cfg.RouteName); if (i < 0) i = 0;
                 i = (i + (e2.Button == MouseButtons.Right || e2.X < 20 ? names.Count - 1 : 1)) % names.Count;
-                cfg.SelectRoute(names[i]); showSel();
+                cfg.SelectRoute(names[i]); bot.ReloadRoute(); showSel();
                 AddLog(names[i].Length == 0 ? "Rota nova (sem nome): marque os pontos com F12 e salve com um nome" : "Rota \"" + names[i] + "\" escolhida (" + Bot.ParseRoute(cfg.Route).Count + " pontos)", LogKind.Info);
             };
             rSave.Click += (s2, e2) =>
@@ -902,7 +902,7 @@ namespace NvsHunting
             rDel.Click += (s2, e2) =>
             {
                 if (string.IsNullOrEmpty(cfg.RouteName)) { AddLog("Escolha uma rota com nome (◀ ▶) para excluir", LogKind.Warn); return; }
-                string nm = cfg.RouteName; cfg.DeleteRoute(nm); showSel();
+                string nm = cfg.RouteName; cfg.DeleteRoute(nm); bot.ReloadRoute(); showSel();
                 AddLog("Rota \"" + nm + "\" excluída", LogKind.Info);
             };
 
@@ -913,7 +913,7 @@ namespace NvsHunting
             // como andar
             var c1 = OpenCard(outer, "");
             int y = 10;
-            Toggle("Andar pela rota", cfg.RouteOn, y, v => { cfg.RouteOn = v; routeMap.Invalidate(); }); y += 30;
+            Toggle("Andar pela rota", cfg.RouteOn, y, v => { cfg.RouteOn = v; bot.ReloadRoute(); routeMap.Invalidate(); }); y += 30;
             int sw = (CW - 24 - 6) / 2;
             var sCirc = new TabBtn { Text = "Em círculo", Bounds = new Rectangle(12, y, sw, 28) };
             var sBack = new TabBtn { Text = "Bate e volta", Bounds = new Rectangle(12 + sw + 6, y, sw, 28) };
@@ -938,9 +938,9 @@ namespace NvsHunting
                 if (l.Count == 0) return;
                 l.RemoveAt(l.Count - 1);
                 cfg.Route = Bot.RouteText(l);
-                cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: último ponto apagado (" + l.Count + " ponto(s))", LogKind.Info);
+                cfg.SyncNamedRoute(); bot.ReloadRoute(); ShowRoute(); AddLog("Rota: último ponto apagado (" + l.Count + " ponto(s))", LogKind.Info);
             };
-            rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
+            rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.SyncNamedRoute(); bot.ReloadRoute(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
             host.Controls.Add(rUndo); host.Controls.Add(rClear);
             routeList = new Panel { Left = 1, Top = 34, Width = CW - 2, Height = 10, BackColor = Theme.Panel };
             host.Controls.Add(routeList);
@@ -998,7 +998,7 @@ namespace NvsHunting
             var l = Bot.ParseRoute(cfg.Route);
             int j = idx + d; if (idx < 0 || idx >= l.Count || j < 0 || j >= l.Count) return;
             var t = l[idx]; l[idx] = l[j]; l[j] = t;
-            cfg.Route = Bot.RouteText(l); cfg.SyncNamedRoute(); ShowRoute();
+            cfg.Route = Bot.RouteText(l); cfg.SyncNamedRoute(); bot.ReloadRoute(); ShowRoute();
         }
 
         void Background(string what, Action work)
@@ -1833,7 +1833,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.18";
+        public const string Version = "3.19";
         [STAThread]
         static void Main(string[] args)
         {

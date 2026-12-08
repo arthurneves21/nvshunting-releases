@@ -649,6 +649,13 @@ namespace NvsHunting
                     // ele seguia para o próximo ponto com mobs atrás, puxava mais e morria
                     if (RouteActive && FightNearby(f)) { EngageNearby(f); continue; }
                     if (Idle(f)) continue;
+                    if (routeReload)
+                    {
+                        routeReload = false;
+                        var rp = PosNow(); if (rp.HasValue) home = rp;
+                        Log("Rota mudou — recarrego os pontos", LogKind.Info);
+                        StartRoute(); continue;
+                    }
                     // 2.14: tempo máximo em cada ponto (pedido de 08/12: "está no mesmo waypoint faz 5 minutos") — com mob
                     // nascendo sem parar ele não saía; passou do limite, segue a rota (descansado, sem briga por perto)
                     if (RouteActive && routePts.Count >= 2 && cfg.RouteStayMin > 0 && wpArrivedAt != DateTime.MinValue
@@ -1808,7 +1815,7 @@ namespace NvsHunting
             legFrom = routePts[wpIdx];
             wpIdx = next; home = routePts[next]; homeFacing = double.NaN; journal.Clear();
         }
-        public int RoutePoint { get { return state != RunState.Stopped && RouteActive ? wpIdx : -1; } }   // 2.02: ponto atual (aba Rota)
+        public int RoutePoint { get { return state != RunState.Stopped && RouteActive && !routeReload ? wpIdx : -1; } }   // 2.02: ponto atual (aba Rota)
 
         public static string RouteText(List<MapPos> l)
         {
@@ -1845,7 +1852,7 @@ namespace NvsHunting
             l.Add(pos.Value);
             cfg.Route = RouteText(l);
             cfg.SyncNamedRoute();
-            if (state == RunState.Running) Log("Rota: ponto novo vale a partir do próximo Iniciar", LogKind.Info);
+            ReloadRoute();
             return "Ponto " + l.Count + (string.IsNullOrEmpty(cfg.RouteName) ? "" : " da rota \"" + cfg.RouteName + "\"") + " marcado: " + pos.Value + " (salvo)";
         }
 
@@ -1874,6 +1881,12 @@ namespace NvsHunting
         }
 
         string WpName(int i) { return "o ponto " + (i + 1); }
+
+        // 3.19: pedido de 08/12 ("quando muda de script salvo, ele tem algum bug"): trocar de rota (◀ ▶), excluir,
+        // F12/apagar/limpar/mover ponto ou ligar a rota com o bot rodando não valia — ele seguia os pontos antigos
+        // (e o mapa/barra mostravam "ponto 5 de 3"). Agora a tela avisa e o bot recarrega fora de luta.
+        volatile bool routeReload;
+        public void ReloadRoute() { if (state != RunState.Stopped) routeReload = true; }
 
         void NextWaypoint()
         {

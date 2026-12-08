@@ -49,6 +49,7 @@ namespace NvsHunting
         public double RouteReach = 0.6;           // 2.15: perto assim do ponto (no mapa) já conta como chegou              // 2.14: tempo máximo em cada ponto (min; 0 = sem limite)        // 2.03: caça mob que aparecer no caminho entre os pontos
         public string Routes = "";                // 1.99: rotas com nome: "nome|x,y;x,y¦nome|…"
         public string RouteName = "";             // rota escolhida ("" = sem nome)
+        public string RouteDraft = "";            // 3.19: pontos da rota sem nome (não se perdem ao passar por outra rota com ◀ ▶)
 
         public List<KeyValuePair<string, string>> RouteList()
         {
@@ -76,15 +77,17 @@ namespace NvsHunting
         }
         public void SelectRoute(string name)
         {
+            // 3.19: saindo da rota sem nome, guarda os pontos dela; voltando para "(sem nome)", eles voltam
+            if (string.IsNullOrEmpty(RouteName)) RouteDraft = Route ?? "";
             var kv = RouteList().FirstOrDefault(r => r.Key == name);
-            if (kv.Key == null) { RouteName = ""; Route = ""; }
+            if (kv.Key == null) { RouteName = ""; Route = RouteDraft ?? ""; }
             else { RouteName = kv.Key; Route = kv.Value; }
             Save();
         }
         public void DeleteRoute(string name)
         {
             var l = RouteList(); l.RemoveAll(r => r.Key == name); SetRouteList(l);
-            if (RouteName == name) { RouteName = ""; Route = ""; }
+            if (RouteName == name) { RouteName = ""; Route = RouteDraft ?? ""; }
             Save();
         }
         // os pontos mudaram (F12, Apagar último, Limpar): a rota com nome escolhida é atualizada junto
@@ -194,6 +197,7 @@ namespace NvsHunting
                 sb.AppendLine("RouteReach=" + RouteReach.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 sb.AppendLine("Routes=" + Routes);
                 sb.AppendLine("RouteName=" + RouteName);
+                sb.AppendLine("RouteDraft=" + RouteDraft);
                 sb.AppendLine("OpenBag=" + OpenBag);
                 sb.AppendLine("KeyOpenBag=" + KeyOpenBag);
                 sb.AppendLine("OpenBagEveryMin=" + OpenBagEveryMin);
@@ -291,6 +295,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("Route", out v)) c.Route = v.Trim();
                 if (kv.TryGetValue("Routes", out v)) c.Routes = v.Trim();
                 if (kv.TryGetValue("RouteName", out v)) c.RouteName = v.Trim();
+                if (kv.TryGetValue("RouteDraft", out v)) c.RouteDraft = v.Trim();
                 { double rr; if (kv.TryGetValue("RouteReach", out v) && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out rr)) c.RouteReach = Math.Max(0.1, Math.Min(3, rr)); }
                 if (kv.TryGetValue("RouteStayMin", out v) && int.TryParse(v, out n)) c.RouteStayMin = Math.Max(0, Math.Min(30, n));
                 if (kv.TryGetValue("RouteHuntOnWay", out v) && bool.TryParse(v, out b)) c.RouteHuntOnWay = b;
