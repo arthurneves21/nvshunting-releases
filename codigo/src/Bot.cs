@@ -1984,6 +1984,7 @@ namespace NvsHunting
         void Attack(Point? plate, bool aggro)
         {
             ownActionAt = DateTime.Now;
+            JoinXp(1500);   // 3.14b: a leitura do EXP do mob anterior termina antes (usa a base do chat)
             var f0 = Cap();
             fightStart = new[] { Vision.PlayerHp(f0), Vision.PlayerMana(f0), Vision.PetHp(f0) };
             xpFillAtStart = Vision.XpLevelFill(f0);
@@ -2019,6 +2020,7 @@ namespace NvsHunting
             loopActiveAt = DateTime.MinValue;
             EnsureLoopOn();
             Fight(plate);
+            JoinXp(2500);   // 3.14b: o EXP deste mob (lido em paralelo com o loot) entra antes de guardar o aprendizado
             if (ms != null)
             {
                 var fe = Cap();
@@ -2864,7 +2866,7 @@ namespace NvsHunting
             RecordFightCost();
             Log("Mob morto! (" + Kills + ")", LogKind.Good);
             petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
-            if (!alreadyRead) ReadXp();
+            if (!alreadyRead) ReadXpAsync();   // 3.14b: em paralelo com o loot
             ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
             if (cfg.AutoLoot) Loot(plate);
         }
@@ -3396,18 +3398,20 @@ namespace NvsHunting
         double[] restStart; bool restChecked; DateTime distrustRestUntil = DateTime.MinValue;
 
         // Quanto a barra de EXP andou nesta luta (0..1 do nível); -1 = não dá para saber (sem barra ou subiu de nível).
-        double XpBarDelta()
+        double XpBarDelta() { return XpBarDelta(Cap()); }
+        double XpBarDelta(Frame f)
         {
-            double now = Vision.XpLevelFill(Cap());
+            double now = Vision.XpLevelFill(f);
             if (xpFillAtStart < 0 || now < 0 || now < xpFillAtStart) return -1;
             return now - xpFillAtStart;
         }
 
         // Plano B (bug de 05/12: "não identificou que subiu XP"): sem a linha de EXP no chat, conta pela barra
         // de EXP usando quanto EXP vale um nível inteiro — aprendido nas lutas em que o chat foi lido.
-        bool XpFromBar()
+        bool XpFromBar() { return XpFromBar(Cap()); }
+        bool XpFromBar(Frame f)
         {
-            double d = XpBarDelta(), per = learn.XpPerLevel;
+            double d = XpBarDelta(f), per = learn.XpPerLevel;
             if (d < 0.002 || per <= 0) return false;
             int got = (int)Math.Round(d * per);
             if (got <= 0) return false;
@@ -3438,10 +3442,30 @@ namespace NvsHunting
         bool xpRead;              // 1.79: o EXP desta luta já foi lido (alvo sumiu mas entrou EXP)
         bool killGaveXp = true;   // o último mob morto deu EXP? (sem EXP e sem barra andando = mob de outro jogador → sem loot)
 
-        void ReadXp()
+        void ReadXp() { ReadXpCore(Cap, Wait); }
+
+        // 3.14b (pedido de 08/12: "faça em paralelo"): depois do kill o EXP é lido num fio de fundo enquanto ele pega o loot.
+        // Usa as próprias capturas (não mexe no laço do bot). JoinXp espera ele acabar antes da próxima luta.
+        Thread xpThread;
+        void ReadXpAsync()
+        {
+            JoinXp(3500);
+            killGaveXp = true;   // até saber: não deixa de pegar o loot por causa da leitura
+            var hwnd = wowHwnd;
+            Func<Frame> cap = () => { var fr = Wow.Capture(hwnd); return fr ?? lastFrame; };
+            xpThread = new Thread(() => { try { ReadXpCore(cap, ms => Thread.Sleep(ms)); } catch { } }) { IsBackground = true, Name = "NvsXp" };
+            xpThread.Start();
+        }
+        void JoinXp(int ms)
+        {
+            var t = xpThread;
+            if (t != null && t.IsAlive) t.Join(ms);
+        }
+
+        void ReadXpCore(Func<Frame> Cap, Action<int> Wait)
         {
             killGaveXp = false;
-            if (!WinOcr.Available) { killGaveXp = XpFromBar() || XpBarDelta() > 0.002; return; }
+            if (!WinOcr.Available) { killGaveXp = XpFromBar(Cap()) || XpBarDelta(Cap()) > 0.002; return; }
             var end = DateTime.Now.AddSeconds(3);
             bool changed = false;
             while (DateTime.Now < end)
@@ -3454,7 +3478,7 @@ namespace NvsHunting
                 {
                     killGaveXp = true; floatXpUsedAt = DateTime.Now;
                     GainXp(fx); chatBase = now; Log("+" + fx + " EXP", LogKind.Good);
-                    double d0 = XpBarDelta();
+                    double d0 = XpBarDelta(f);
                     if (d0 >= 0.01) learn.AddXpPerLevel(fx / d0);
                     return;
                 }
@@ -3471,7 +3495,7 @@ namespace NvsHunting
                     {
                         killGaveXp = true;
                         GainXp(got); chatBase = now; Log("+" + got + " EXP", LogKind.Good);
-                        double d = XpBarDelta();
+                        double d = XpBarDelta(f);
                         if (d >= 0.01) learn.AddXpPerLevel(got / d);    // aprende quanto EXP vale o nível inteiro (barra andou ≥ 1%)
                         return;
                     }
@@ -3479,8 +3503,9 @@ namespace NvsHunting
                 Wait(400);
             }
             chatBase = GameText.ChatInk(Cap());
-            if (XpFromBar()) { killGaveXp = true; return; }
-            if (XpBarDelta() > 0.002) killGaveXp = true;
+            var fl = Cap();
+            if (XpFromBar(fl)) { killGaveXp = true; return; }
+            if (XpBarDelta(fl) > 0.002) killGaveXp = true;
             if (changed) WarnOnce("xp", "Não li a mensagem de EXP no chat \"Saque / Negociar\" desta vez.", 60);
             else Log("Sem mensagem de EXP nesse mob (mob cinza?)", LogKind.Info);
         }
@@ -3724,6 +3749,7 @@ namespace NvsHunting
                 }
                 if (!lootConfirmed && !LootSince(before))
                 {
+                    JoinXp(2000);
                     if (!killGaveXp)
                         Log("Esse mob não deu EXP nem loot — provavelmente outro jogador bateu nele primeiro (no chat não apareceu \"… morre, você ganha …\")", LogKind.Info);
                     else
@@ -3733,29 +3759,39 @@ namespace NvsHunting
                     }
                 }
             }
-            Wait(500);
-            var f = Cap();
-            if (Vision.ErrorText(f))
+            // 3.14b: conferir bolsa cheia e somar ouro/itens (OCR do chat) num fio de fundo — o bot já segue para o próximo mob
+            var hwnd = wowHwnd; var before2 = before;
+            new Thread(() =>
             {
-                string e = GameText.ReadErrorText(f).ToLowerInvariant();
-                if (e.Contains("chei") || e.Contains("espaço") || e.Contains("espaco"))
+                try
                 {
-                    BagFull = true;
-                    Log("Bolsa cheia! Parei de pegar loot — a caçada segue só pela EXP.", LogKind.Warn);
-                    RaiseAlert("Bolsa cheia no WoW — o bot parou de pegar loot.");
+                    Thread.Sleep(500);
+                    var f = Wow.Capture(hwnd);
+                    if (f == null) return;
+                    if (Vision.ErrorText(f))
+                    {
+                        string e = GameText.ReadErrorText(f).ToLowerInvariant();
+                        if (e.Contains("chei") || e.Contains("espaço") || e.Contains("espaco"))
+                        {
+                            BagFull = true;
+                            Log("Bolsa cheia! Parei de pegar loot — a caçada segue só pela EXP.", LogKind.Warn);
+                            RaiseAlert("Bolsa cheia no WoW — o bot parou de pegar loot.");
+                        }
+                    }
+                    var now = GameText.ChatInk(f);
+                    double c0; int sc = GameText.ChatScroll(before2, now, out c0);
+                    if (sc == 0) return;
+                    var lines = GameText.ReadChatLines(f, sc > 0 ? now.Length - sc - 4 : -1);
+                    if (sc < 0 && lines.Count > 3) lines = lines.GetRange(lines.Count - 3, 3);
+                    long cu = lines.Sum(l => GameText.ParseMoney(l)); int it = lines.Sum(l => GameText.ParseItems(l));
+                    if (cu > 0 || it > 0)
+                    {
+                        Copper += cu; Items += it;
+                        Log("Saque: " + (cu > 0 ? History.Money(cu) : "") + (cu > 0 && it > 0 ? " · " : "") + (it > 0 ? it + " item(ns)" : ""), LogKind.Good);
+                    }
                 }
-            }
-            var now = GameText.ChatInk(f);
-            double c0; int sc = GameText.ChatScroll(before, now, out c0);
-            if (sc == 0) return;
-            var lines = GameText.ReadChatLines(f, sc > 0 ? now.Length - sc - 4 : -1);
-            if (sc < 0 && lines.Count > 3) lines = lines.GetRange(lines.Count - 3, 3);
-            long cu = lines.Sum(l => GameText.ParseMoney(l)); int it = lines.Sum(l => GameText.ParseItems(l));
-            if (cu > 0 || it > 0)
-            {
-                Copper += cu; Items += it;
-                Log("Saque: " + (cu > 0 ? History.Money(cu) : "") + (cu > 0 && it > 0 ? " · " : "") + (it > 0 ? it + " item(ns)" : ""), LogKind.Good);
-            }
+                catch { }
+            }) { IsBackground = true, Name = "NvsSaque" }.Start();
         }
 
         // Entrou linha com cor de saque no chat desde "before"? (última conferência antes de dizer que não pegou)
