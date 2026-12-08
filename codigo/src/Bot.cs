@@ -2650,16 +2650,19 @@ namespace NvsHunting
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
             reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false;
+            dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0;
+            int iter = 0;
             while (true)
             {
                 var f = Cap();
                 double hp = Vision.TargetHp(f);
-                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
-                if (tp != null) plate = new Point(tp.FullCx, tp.Cy);
+                // 2.11: a plaquinha só precisa ser procurada de 3 em 3 leituras (é a parte mais pesada da tela)
+                if (iter++ % 3 == 0) { var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget); if (tp != null) plate = new Point(tp.FullCx, tp.Cy); }
                 if (hp > 0)
                 {
                     goneCount = 0; frameSeen = true;
                     if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
+                    DeathRisk(f, hp);
                     WatchLoop(f);
                     // 1.93: atordoado/silenciado: não adianta reaplicar nem virar; silenciado = só o 1 (varinha)
                     if (HardCc || Silenced)
@@ -2731,7 +2734,7 @@ namespace NvsHunting
                     return;
                 }
                 if ((DateTime.Now - start).TotalSeconds > 150) { Log("Luta passou de 150 s — largando", LogKind.Warn); ClearTarget(); return; }
-                Wait(150);
+                Wait(80);   // 2.11: era 150 ms
             }
 
             Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now; killsSinceSoul++;
@@ -2977,6 +2980,48 @@ namespace NvsHunting
 
         // Na luta: Pedra de Vida com a vida baixa, Funil de Vida no pet apanhando, Drenar Alma no fim do mob.
         // true = fez alguma coisa (o laço da luta volta a olhar a tela do zero).
+        // ---- 2.11: chance de morrer (pedido de 08/12: "mais ágil, leitura mais rápida, definir as possibilidades de morrer") ----
+        // Mede, nos últimos 6 s da luta, quanto a MINHA vida cai por segundo e quanto a do mob cai. Tempo até eu morrer vs.
+        // tempo até ele morrer: se eu acabo antes (com folga de 30%) ou se 2+ mobs estão em cima, é perigo → a pedra e a cura
+        // de emergência deixam de esperar a vida chegar no limite (entram com vida < 60%).
+        readonly List<KeyValuePair<DateTime, double>> meHistF = new List<KeyValuePair<DateTime, double>>(), mobHistF = new List<KeyValuePair<DateTime, double>>();
+        bool dangerNow, dangerLogged;
+        int attackers; DateTime attackersAt = DateTime.MinValue;
+        static double RatePerSec(List<KeyValuePair<DateTime, double>> h)
+        {
+            if (h.Count < 2) return 0;
+            var a = h[0]; var b = h[h.Count - 1];
+            double dt = (b.Key - a.Key).TotalSeconds;
+            return dt < 1.5 ? 0 : (a.Value - b.Value) / dt;
+        }
+        void DeathRisk(Frame f, double mob)
+        {
+            var now = DateTime.Now;
+            double me = Vision.PlayerHp(f);
+            if (me >= 0) meHistF.Add(new KeyValuePair<DateTime, double>(now, me));
+            mobHistF.Add(new KeyValuePair<DateTime, double>(now, mob));
+            meHistF.RemoveAll(kv => (now - kv.Key).TotalSeconds > 6);
+            mobHistF.RemoveAll(kv => (now - kv.Key).TotalSeconds > 6);
+            double rMe = RatePerSec(meHistF), rMob = RatePerSec(mobHistF);
+            if ((now - attackersAt).TotalMilliseconds > 450)
+            {
+                attackersAt = now;
+                attackers = Vision.FindNameplates(f).Count(n => !n.IsTarget && n.Cy > f.H * 0.30 && (n.X1 - n.X0 + 1) < f.L(Ref.NpWidth) * 0.97);
+            }
+            bool was = dangerNow;
+            double ttd = rMe > 0.005 && me > 0 ? me / rMe : double.PositiveInfinity;
+            double ttk = rMob > 0.003 ? mob / rMob : double.PositiveInfinity;
+            dangerNow = me >= 0 && me < 0.85 && (ttd < ttk * 1.3 || (attackers >= 1 && rMe > 0.02));
+            if (dangerNow && !dangerLogged)
+            {
+                dangerLogged = true;
+                Log(string.Format("Perigo: eu caio em ~{0} s e o mob em ~{1} s{2} — uso pedra/cura mais cedo",
+                    double.IsInfinity(ttd) ? "?" : ((int)ttd).ToString(), double.IsInfinity(ttk) ? "?" : ((int)ttk).ToString(),
+                    attackers >= 1 ? " (" + (attackers + 1) + " mobs em cima)" : ""), LogKind.Warn);
+            }
+            if (was && !dangerNow) dangerLogged = false;
+        }
+
         bool WarlockFight(Frame f, double targetHp)
         {
             double me = Vision.PlayerHp(f), pet = Vision.PetHp(f);
@@ -2987,7 +3032,7 @@ namespace NvsHunting
         // pedra/poção é item: vale mesmo silenciado (atordoado não)
         bool UseStoneIfLow(double me)
         {
-            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
+            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < 0.60)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
             {
                 Key(cfg.KeyStone);
                 Log(string.Format("Vida em {0:0}% — Pedra de Vida/poção ({1})", me * 100, cfg.KeyStone), LogKind.Action);
@@ -3004,7 +3049,7 @@ namespace NvsHunting
 
         bool WarlockFight2(Frame f, double targetHp, double me, double pet)
         {
-            if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && me < cfg.StoneHp / 100.0 && DateTime.Now >= emergNext)
+            if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < 0.60)) && DateTime.Now >= emergNext)
             {
                 // 1.88: cura da classe (Classe e magias → Emergência): conjura e espera o tempo dela
                 if (!WaitCc(cfg.KeyEmerg)) return true;
