@@ -1482,13 +1482,14 @@ namespace NvsHunting
 
             // barras
             float barsW = 190, bx = rx - barsW;
-            string[] names = { "Você", "Mana", "Pet", "Mob" };
-            double[] vals = { sn.Hp, sn.Mana, sn.PetHp, sn.TargetHp };
+            // 3.09: vida do mob saiu da barra pequena (pedido) — só Você, Mana e Pet
+            string[] names = { "Você", "Mana", "Pet" };
+            double[] vals = { sn.Hp, sn.Mana, sn.PetHp };
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
-            Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
-            float rowH = Math.Min(12, (H - 10) / 4f), y0 = cy - rowH * 2;
+            Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp) };
+            float rowH = Math.Min(14, (H - 10) / 3f), y0 = cy - rowH * 1.5f;
             using (var f = Theme.F(6.75f)) using (var fb = Theme.F(6.75f, FontStyle.Bold))
-                for (int i = 0; i < 4; i++)
+                for (int i = 0; i < 3; i++)
                 {
                     float ry = y0 + i * rowH;
                     using (var b = new SolidBrush(Theme.Sub)) g.DrawString(names[i], f, b, bx, ry - 1);
@@ -1764,7 +1765,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.08";
+        public const string Version = "3.09";
         [STAThread]
         static void Main(string[] args)
         {
