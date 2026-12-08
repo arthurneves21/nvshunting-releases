@@ -195,6 +195,10 @@ namespace NvsHunting
             var r = Rectangle.FromLTRB(cx - h / 2 - 2, cy - 1, cx + h + 3, cy + h + 4);   // 2.17: mais largo à esquerda — "15" (2 dígitos) no a-3, foto de 08/12
             r.Intersect(new Rectangle(0, 0, f.W, f.H));
             if (r.Width < 6 || r.Height < 6) return -1;
+            // 3.20: bug de 08/12 "está puxando 15 almas, em vez de 14": o OCR às vezes perde o "1" do "14" e lê "4" —
+            // e com 4 ele drenava mais uma. Agora lê com os 3 cortes de cor e fica com o MAIOR número (perder um dígito
+            // é o erro comum; inventar um não).
+            int best = -1;
             foreach (int thr in new[] { 175, 135, 205 })
             {
                 using (var bmp = WinOcr.Prepare(f, r, c => (Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c))) - thr) / 50.0, 6))
@@ -203,10 +207,11 @@ namespace NvsHunting
                         string t = line.Replace('O', '0').Replace('o', '0').Replace('l', '1').Replace('I', '1').Replace('|', '1').Replace('S', '5');
                         t = Regex.Replace(t, "[^0-9]", "");
                         int n;
-                        if (t.Length >= 1 && t.Length <= 2 && int.TryParse(t, out n) && n <= 40) return n;
+                        if (t.Length >= 1 && t.Length <= 2 && int.TryParse(t, out n) && n <= 40 && n > best) best = n;
                     }
+                if (best >= 10) break;   // já tem os 2 dígitos
             }
-            return -1;
+            return best;
         }
 
         // 1.93: lê o aviso de perda de controle ("Silenciado" dourado + "1,9 segundos" branco). kind: "silence", "hard"

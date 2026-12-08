@@ -1833,7 +1833,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.19";
+        public const string Version = "3.20";
         [STAThread]
         static void Main(string[] args)
         {

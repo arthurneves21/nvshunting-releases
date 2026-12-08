@@ -2998,11 +2998,23 @@ namespace NvsHunting
         {
             if (!cfg.HasPetSlot) return;
             int n = GameText.ReadButtonCount(f, cfg.PetSlotX, cfg.PetSlotY);
-            if (n >= 0)
+            if (n >= 0) AcceptShards(n);
+        }
+
+        // 3.20: as almas só caem quando algo gasta (Pedra de Vida, invocar pet, você usando no jogo). Uma leitura que cai
+        // mais de 1 de repente (14 → 4: o OCR perdeu o "1") é ignorada até se repetir em 3 leituras com 10 s+ entre a 1ª e a última.
+        int lowRead = -1, lowCount; DateTime lowSince;
+        void AcceptShards(int n)
+        {
+            if (Shards >= 0 && n < Shards - 1)
             {
-                if (n != Shards && Shards >= 0 && state == RunState.Running) Log("Fragmentos de alma: " + n + "/14", LogKind.Info);
-                Shards = n;
+                if (n != lowRead) { lowRead = n; lowCount = 0; lowSince = DateTime.Now; }
+                lowCount++;
+                if (lowCount < 3 || (DateTime.Now - lowSince).TotalSeconds < 10) return;
             }
+            lowRead = -1; lowCount = 0;
+            if (n != Shards && Shards >= 0 && state == RunState.Running) Log("Fragmentos de alma: " + n + "/14", LogKind.Info);
+            Shards = n;
         }
 
         // Cria a Pedra de Vida: só FORA de luta, sem pedra, com fragmento de alma (ou sem saber quantos tem).
@@ -3114,18 +3126,20 @@ namespace NvsHunting
                 a = GameText.ReadButtonCount(Cap(), cfg.PetSlotX, cfg.PetSlotY);
                 b = GameText.ReadButtonCount(Cap(), cfg.PetSlotX, cfg.PetSlotY);
             }
-            if (a >= 0 && a == b) Shards = a;
-            else if (a >= 0 && b >= 0) Shards = Math.Max(a, b);   // leituras diferentes: fica com a maior (mais seguro)
+            if (a >= 0 || b >= 0) AcceptShards(Math.Max(a, b));   // leituras diferentes: fica com a maior (mais seguro)
             if (Shards < 0 || (a < 0 && b < 0))
             {
                 WarnOnce("shardsunk", cfg.HasPetSlot ? "Não consegui ler quantas almas tenho (número em cima do botão do pet) — não uso Drenar Alma às cegas"
                                                      : "Para o Drenar Alma respeitar o máximo de 14 almas, marque o botão do pet (mouse em cima + F8)", 300);
                 return false;
             }
-            if (Shards >= MaxShards) { WarnOnce("shardsfull", "Li " + Shards + " almas (máx. 14) — não uso Drenar Alma agora", 600); return false; }
+            // 3.20: o Drenar Alma é canalizado e o número só sobe no fim — com 13 lidas e um mob ainda morrendo com o
+            // canal de antes, ia para 15. Só drena com 12 ou menos lidas se o último Drenar foi há menos de 20 s.
+            if (Shards >= MaxShards || (Shards >= MaxShards - 1 && (DateTime.Now - lastDrainAt).TotalSeconds < 20)) { WarnOnce("shardsfull", "Li " + Shards + " almas (máx. 14) — não uso Drenar Alma agora", 600); return false; }
             return true;
         }
         bool soulThisFight;
+        DateTime lastDrainAt = DateTime.MinValue;
         public int LifeTapsUsed { get { return lifeTaps; } }
         public int StonesUsed, FunnelsUsed, SoulsDrained;
 
@@ -3384,7 +3398,7 @@ namespace NvsHunting
                 Wait(200);
                 var g = Cap();
                 double t = Vision.TargetHp(g);
-                if (t <= 0) { killsSinceSoul = -1; SoulsDrained++; if (Shards >= 0) Shards++; return; }     // morreu canalizando (o kill conta no laço da luta)
+                if (t <= 0) { killsSinceSoul = -1; SoulsDrained++; lastDrainAt = DateTime.Now; if (Shards >= 0) Shards++; return; }     // morreu canalizando (o kill conta no laço da luta)
                 if (t < last - 0.004) { last = t; lastDrop = DateTime.Now; }
                 double me = Vision.PlayerHp(g);
                 if ((DateTime.Now - lastDrop).TotalSeconds > 4 || (me >= 0 && me < cfg.StoneHp / 100.0)) break;   // não está pegando / vida baixa
