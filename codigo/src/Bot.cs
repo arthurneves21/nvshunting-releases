@@ -370,7 +370,7 @@ namespace NvsHunting
         bool UnderAttack { get { return MeAttacked || PetAttacked; } }
         // 1.87: tem como saber a posição? (texto do minimapa pelo OCR OU o farol do addon). Antes vários lugares
         // olhavam só o OCR: sem ele, o farol ficava ligado mas a coleira/anti-travamento/conferência da volta não usavam.
-        bool HasPos { get { return WinOcr.Available || Beacon.Active; } }
+        bool HasPos { get { return WinOcr.Available || Beacon.Active || (DateTime.Now - CoordReader.LastOk).TotalSeconds < 60; } }
         int turnSign = 1, lostCount;
         MapPos? lastPos;
         double homeFacing = double.NaN;
@@ -1603,7 +1603,7 @@ namespace NvsHunting
             if (!home.HasValue) return false;
             MapPos p; double fa; MapPos? cur = null;
             var f = Cap();
-            if (Beacon.Read(f, out p, out fa)) cur = p; else if (WinOcr.Available) cur = GameText.ReadCoords(f);
+            if (Beacon.Read(f, out p, out fa)) cur = p; else cur = GameText.ReadCoords(f);
             return cur.HasValue && cur.Value.Dist(home.Value) > cfg.HomeTolerance + 0.15;
         }
 
@@ -1636,7 +1636,7 @@ namespace NvsHunting
         {
             MapPos p; double fa;
             if (Beacon.Read(f, out p, out fa)) { PosStatus = "✔ Farol do addon: " + p; return; }
-            var c = WinOcr.Available ? GameText.ReadCoords(f) : null;
+            var c = GameText.ReadCoords(f);
             if (c.HasValue) { PosStatus = "✔ Minimapa: " + c.Value + " (sem o farol do addon)"; return; }
             PosStatus = Beacon.ColorsOff ? "✖ Farol com cores erradas (Gamma/Brilho do WoW)" : "✖ Sem posição: farol do addon não aparece e não li o minimapa";
         }
@@ -1648,7 +1648,7 @@ namespace NvsHunting
             {
                 MapPos p; double fa; var f = Cap();
                 if (Beacon.Read(f, out p, out fa)) { PosStatus = "✔ Farol do addon: " + p; return p; }
-                var c = WinOcr.Available ? GameText.ReadCoords(f) : null;
+                var c = GameText.ReadCoords(f);
                 if (c.HasValue) { PosStatus = "✔ Minimapa: " + c.Value + " (sem o farol do addon)"; return c; }
                 if (i == 3) UpdatePosStatus(f);
                 Wait(250);
@@ -1760,7 +1760,7 @@ namespace NvsHunting
             MapPos p; double fa;
             MapPos? pos = null;
             if (Beacon.Read(f, out p, out fa)) pos = p;
-            else if (WinOcr.Available) pos = GameText.ReadCoords(f);
+            else pos = GameText.ReadCoords(f);
             if (!pos.HasValue) return "!Não consegui ler onde você está (addon NvsBeacon ou as coordenadas do minimapa).";
             var l = ParseRoute(cfg.Route);
             if (l.Count > 0 && l[l.Count - 1].Dist(pos.Value) < 0.3) return "!Esse ponto é quase igual ao último marcado — ande mais um pouco.";

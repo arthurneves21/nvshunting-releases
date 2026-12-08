@@ -204,6 +204,9 @@ namespace NvsHunting
             // 1.86: primeiro o farol do addon NvsBeacon (cor exata, sem OCR); o texto do minimapa fica de reserva
             MapPos bp; double bf;
             if (Beacon.Read(f, out bp, out bf)) return bp;
+            // 2.13: leitor próprio do texto do minimapa (não depende do OCR do Windows)
+            var own = CoordReader.Read(f);
+            if (own.HasValue) return own;
             if (f == null || !WinOcr.Available) return null;
             var r = Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1));
             // 1.85: se a 1ª leitura falha, tenta outro corte de cor e outro tamanho (fundo claro do mapa atrapalha)
