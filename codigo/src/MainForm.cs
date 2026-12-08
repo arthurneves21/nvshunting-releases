@@ -352,7 +352,7 @@ namespace NvsHunting
         int logFilter; int unseenWarn;           // 0 tudo, 1 luta, 2 rota, 4 avisos
         readonly Rectangle[] filterRects = new Rectangle[4];
         Rectangle pinRect, minRect, closeRect;
-        Label lblRdPos, lblRdSouls, lblRdBeacon, lblRdBuff, lblRdPet, lblBuffMark, lblPetMark;
+        Label lblRdPos, lblRdBeacon, lblRdBuff, lblRdPet, lblBuffMark, lblPetMark;
         RouteMap routeMap;
 
         // 3.00: janela mais larga, no visual da prévia
@@ -635,7 +635,6 @@ namespace NvsHunting
             y = 28;
             Func<string, int, Label> rd = (name, yy) => { Lbl(name, 12, yy + 2, 160, Theme.Sub); var l = new Label { Left = CW - 12 - 150, Width = 150, Height = 18, Top = yy + 2, TextAlign = ContentAlignment.TopRight, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) }; host.Controls.Add(l); return l; };
             lblRdPos = rd("Posição (minimapa)", y); y += 22;
-            lblRdSouls = rd("Almas (botão do pet)", y); y += 22;
             lblRdBeacon = rd("Addon NvsBeacon", y); y += 22;
             lblRdBuff = rd("Buff (F7 marca)", y); y += 22;
             lblRdPet = rd("Pet (F8 marca)", y); y += 22;
@@ -979,8 +978,6 @@ namespace NvsHunting
             Action<Label, string, Color> set = (l, t, c) => { if (l.Text != t) l.Text = t; if (l.ForeColor != c) l.ForeColor = c; };
             string ps = bot.PosStatus;
             set(lblRdPos, ps.Length == 0 ? "—" : ps.StartsWith("✔") ? "ok" : "não leio", ps.Length == 0 ? Theme.Muted : ps.StartsWith("✔") ? Theme.Fel : Theme.Red);
-            int sh = bot.Snap.Shards;
-            set(lblRdSouls, sh >= 0 ? sh + "/" + Bot.MaxShards : cfg.HasPetSlot || petKey ? "—" : "marque o pet (F8)", sh >= 0 ? Theme.Fel : Theme.Muted);
             set(lblRdBeacon, Beacon.Active ? "ok" : "não aparece", Beacon.Active ? Theme.Fel : Theme.Amber);
             set(lblRdBuff, !string.IsNullOrEmpty(cfg.BuffKey) ? "tecla " + cfg.BuffKey : cfg.HasBuffSlot ? "marcado" : "falta", !string.IsNullOrEmpty(cfg.BuffKey) || cfg.HasBuffSlot ? Theme.Fel : Theme.Amber);
             set(lblRdPet, petKey ? "tecla " + cfg.KeyPet : cfg.HasPetSlot ? "marcado" : "falta", petKey || cfg.HasPetSlot ? Theme.Fel : Theme.Amber);
@@ -1250,8 +1247,6 @@ namespace NvsHunting
             var parts = new List<string>();
             int rp = bot.RoutePoint; if (rp >= 0) parts.Add("Ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
             var el = bot.Elapsed;
-            if (bot.HuntStart != default(DateTime) && el.TotalSeconds >= 1) parts.Add((el.TotalHours >= 1 ? (int)el.TotalHours + "h" + el.Minutes.ToString("00") : el.Minutes + "min") + " de caçada");
-            if (bot.Xp > 0) parts.Add(((long)Math.Round(Anim.Ease("xp", bot.Xp, 5))).ToString("N0") + " EXP");
             if (bot.Copper > 0 || bot.Items > 0) parts.Add(History.Money(bot.Copper) + " · " + bot.Items + " it.");
             if (bot.Deaths > 0) parts.Add(bot.Deaths + (bot.Deaths == 1 ? " morte" : " mortes"));
             float sx = 24;
@@ -1325,19 +1320,20 @@ namespace NvsHunting
                 }
 
             // ---- números ----
-            float tw = (CW - 18) / 4f;
+            float tw = (CW - 24) / 5f;   // 3.01: TEMPO · MOBS · EXP · EXP/H · NÍVEL (almas saíram da tela a pedido)
             double hours = el.TotalHours;
             string cmp = "";
             if (hours > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / hours / avgXpH - 1) * 100); cmp = (pct >= 0 ? "▲" : "▼") + Math.Abs(pct) + "%"; }
-            int shn = sn.Shards;
             double lv = bot.LevelFill;
-            Tile(g, 0, tw, "MOBS", bot.Kills.ToString(), "", Theme.Text);
-            Tile(g, 1, tw, "EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", cmp, cmp.StartsWith("▼") ? Theme.Red : Theme.Fel);
-            Tile(g, 2, tw, "NÍVEL", lv >= 0 ? Eta(bot.LevelEtaHours) : "—", "", Theme.Text);
-            Tile(g, 3, tw, "ALMAS", shn >= 0 ? shn.ToString() : "—", shn >= 0 ? "/" + Bot.MaxShards : "", shn == 0 ? Theme.Red : Theme.Muted);
+            bool started = bot.HuntStart != default(DateTime);
+            Tile(g, 0, tw, "TEMPO", started ? string.Format("{0}:{1:00}", (int)el.TotalHours, el.Minutes) : "—", "", Theme.Text);
+            Tile(g, 1, tw, "MOBS", bot.Kills.ToString(), "", Theme.Text);
+            Tile(g, 2, tw, "EXP", bot.Xp > 0 ? Short(Anim.Ease("xp", bot.Xp, 5)) : "—", "", Theme.Text);
+            Tile(g, 3, tw, "EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", cmp, cmp.StartsWith("▼") ? Theme.Red : Theme.Fel);
+            Tile(g, 4, tw, "NÍVEL", lv >= 0 ? Eta(bot.LevelEtaHours) : "—", "", Theme.Text);
             if (lv >= 0)
             {
-                var bar = new RectangleF(14 + 2 * (tw + 6) + 8, TileTop + TileH - 11, tw - 16, 4);
+                var bar = new RectangleF(14 + 4 * (tw + 6) + 8, TileTop + TileH - 11, tw - 16, 4);
                 using (var p = Theme.Round(bar, 2)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
                 double ev = Anim.Ease("lv", lv, 4);
                 using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(4, (float)(bar.Width * ev)), bar.Height), 2)) using (var b = new SolidBrush(Theme.Purple)) g.FillPath(b, p);
@@ -1349,7 +1345,7 @@ namespace NvsHunting
                 float k = (float)(sinceXp / 2.5);
                 using (var f = Theme.F(8.5f + (k < 0.15f ? (0.15f - k) * 16 : 0), FontStyle.Bold))
                 using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
-                    g.DrawString("+" + bot.LastXpGain, f, b, 14 + tw + 6 + 30, TileTop + 2 - 10 * k);
+                    g.DrawString("+" + bot.LastXpGain, f, b, 14 + 2 * (tw + 6) + 24, TileTop + 2 - 10 * k);
             }
 
             // ---- ao vivo ----
@@ -1377,14 +1373,14 @@ namespace NvsHunting
             var r = new RectangleF(14 + i * (tw + 6), TileTop, tw, TileH);
             CardBg(g, r, 10);
             using (var f = Theme.F(6.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, f, b, r.X + 8, r.Y + 7);
-            using (var f = Theme.F(value.Length > 5 ? 11f : 13f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text))
+            using (var f = Theme.F(value.Length > 4 ? 10f : 12f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text))
             {
                 g.DrawString(value, f, b, r.X + 6, r.Y + 22);
                 if (extra.Length > 0)
                 {
                     float vw = g.MeasureString(value, f).Width;
                     using (var f2 = Theme.F(extra.StartsWith("/") ? 8.5f : 7f, FontStyle.Bold)) using (var b2 = new SolidBrush(extraColor))
-                        g.DrawString(extra, f2, b2, r.X + 4 + vw, r.Y + (extra.StartsWith("/") ? 30 : 32));
+                        g.DrawString(extra, f2, b2, r.X + 6, r.Y + 41);
                 }
             }
         }
@@ -1437,20 +1433,20 @@ namespace NvsHunting
             float rx = cOpenRect.X - 14;
             Action<string, string, Color> num = (label, val, c) =>
             {
-                using (var fl = Theme.F(6.5f, FontStyle.Bold)) using (var fv = Theme.F(11f, FontStyle.Bold))
+                using (var fl = Theme.F(6.25f, FontStyle.Bold)) using (var fv = Theme.F(9.5f, FontStyle.Bold))
                 {
                     float w = Math.Max(g.MeasureString(label, fl).Width, g.MeasureString(val, fv).Width);
                     rx -= w;
-                    using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, fl, b, rx, cy - 16);
-                    using (var b = new SolidBrush(c)) g.DrawString(val, fv, b, rx - 1, cy - 4);
-                    rx -= 16;
+                    using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, fl, b, rx, cy - 15);
+                    using (var b = new SolidBrush(c)) g.DrawString(val, fv, b, rx - 1, cy - 3);
+                    rx -= 12;
                 }
             };
-            int shn = sn.Shards;
-            num("ALMAS", shn >= 0 ? shn + "/" + Bot.MaxShards : "—", shn == 0 ? Theme.Red : Theme.Text);
             num("NÍVEL", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—", Theme.Text);
+            num("MOBS", bot.Kills.ToString(), Theme.Text);
             float expX = rx;
-            num("EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Text);
+            num("EXP", bot.Xp > 0 ? Short(bot.Xp) : "—", Theme.Text);
+            num("EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Fel);
             num("BUFF", sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted);
             {
                 bool fighting = st != RunState.Stopped && (sn.Combat || sn.TargetHp > 0), rl = fighting && bot.RiskLive;
@@ -1754,7 +1750,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.00";
+        public const string Version = "3.01";
         [STAThread]
         static void Main(string[] args)
         {
