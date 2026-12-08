@@ -52,6 +52,10 @@ namespace NvsHunting
         [DllImport("gdi32.dll")] public static extern int GetObject(IntPtr h, int size, out BITMAP bm);
         [DllImport("gdi32.dll")] public static extern int GetBitmapBits(IntPtr h, int count, byte[] bits);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
+        [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, int rop);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFOHEADER bi, int usage, out IntPtr bits, IntPtr section, int offset);
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BITMAPINFOHEADER { public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant; }
         // 1.72: janela com transparência por pixel (régua com bordas lisas) e cantos redondos do Windows 11 (painel)
         [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx, cy; }
         [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
@@ -120,6 +124,37 @@ namespace NvsHunting
             try { return Process.GetProcessById((int)pid).ProcessName; } catch { return "?"; }
         }
 
+        static readonly object capGate = new object();
+        static IntPtr capDc, capBmp, capBits; static int capW, capH; static bool fastFailed;
+        static Frame FastCapture(int w, int ht, int sx, int sy)
+        {
+            if (fastFailed) return null;
+            lock (capGate)
+            {
+                IntPtr screen = Native.GetDC(IntPtr.Zero);
+                try
+                {
+                    if (capDc == IntPtr.Zero || capW != w || capH != ht)
+                    {
+                        if (capBmp != IntPtr.Zero) Native.DeleteObject(capBmp);
+                        if (capDc != IntPtr.Zero) Native.DeleteDC(capDc);
+                        capDc = Native.CreateCompatibleDC(screen);
+                        var bi = new Native.BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -ht, biPlanes = 1, biBitCount = 32 };   // de cima para baixo
+                        capBmp = Native.CreateDIBSection(screen, ref bi, 0, out capBits, IntPtr.Zero, 0);
+                        if (capBmp == IntPtr.Zero || capBits == IntPtr.Zero) { fastFailed = true; return null; }
+                        Native.SelectObject(capDc, capBmp);
+                        capW = w; capH = ht;
+                    }
+                    if (!Native.BitBlt(capDc, 0, 0, w, ht, screen, sx, sy, 0x00CC0020)) return null;   // SRCCOPY
+                    var px = new int[w * ht];
+                    Marshal.Copy(capBits, px, 0, px.Length);
+                    for (int i = 0; i < px.Length; i++) px[i] |= unchecked((int)0xFF000000);   // o DIB vem com alfa 0
+                    return new Frame(w, ht, px, sx, sy);
+                }
+                finally { Native.ReleaseDC(IntPtr.Zero, screen); }
+            }
+        }
+
         public static Frame Capture(IntPtr h)
         {
             Native.RECT r;
@@ -128,6 +163,9 @@ namespace NvsHunting
             if (w < 640 || ht < 480) return null;
             var p = new Native.POINT();
             Native.ClientToScreen(h, ref p);
+            // 3.14: captura direta (BitBlt para uma imagem fixa reaproveitada + uma cópia só) — antes criava um Bitmap novo,
+            // um Graphics e copiava linha por linha a cada leitura da tela
+            try { var fr = FastCapture(w, ht, p.X, p.Y); if (fr != null) return fr; } catch { fastFailed = true; }
             using (var bmp = new Bitmap(w, ht, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
             {
                 using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(p.X, p.Y, 0, 0, new Size(w, ht));

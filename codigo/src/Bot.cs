@@ -114,6 +114,8 @@ namespace NvsHunting
         volatile Frame radarFrame; Thread radarThread;
         void FeedRadar(Frame f)
         {
+            return;   // 3.14: o radar saiu da tela (3.00) — não gasta mais uma leitura das plaquinhas a cada 0,4 s
+#pragma warning disable 162
             radarFrame = f;
             if (radarThread != null) return;
             radarThread = new Thread(() =>
@@ -125,6 +127,7 @@ namespace NvsHunting
                     if (fr != null && fr != done) { done = fr; nextRadar = DateTime.MinValue; UpdateRadar(fr); }
                     Thread.Sleep(400);
                 }
+#pragma warning restore 162
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "NvsRadar" };
             radarThread.Start();
         }
@@ -1882,8 +1885,10 @@ namespace NvsHunting
             WalkToWaypoint();   // mob ou ataque no caminho: luta e depois continua até o ponto
         }
 
+        DateTime engageAt = DateTime.MinValue;   // 3.14: para medir o tempo de reação (mob escolhido → 1º ataque)
         void Engage(Frame f, Nameplate np, bool far = false)
         {
+            engageAt = DateTime.Now;
             if (far)
             {
                 int need = learn.WalkMsFor(PlateDist(f, np));
@@ -1984,11 +1989,16 @@ namespace NvsHunting
             xpFillAtStart = Vision.XpLevelFill(f0);
             if (WinOcr.Available) chatBase = GameText.ChatInk(f0);
             rangeWalked = 0;
+            // 3.14: o nome do alvo (OCR, a parte lenta) é lido num fio de fundo enquanto ele mira/anda até o mob
+            string nameAsync = null; var nameDone = new ManualResetEvent(false);
+            var fName = f0;
+            ThreadPool.QueueUserWorkItem(_ => { try { nameAsync = GameText.ReadTargetName(fName); } catch { } finally { nameDone.Set(); } });
             bool near = Approach(ref plate, aggro);
             pullDist = -1;
             if (!near) return;
             // 1.83: que mob é esse? (nome no quadro do alvo) — se o que ele aprendeu diz que é ruim, nem puxa
-            fightName = GameText.ReadTargetName(Cap());
+            nameDone.WaitOne(600);
+            fightName = nameAsync;
             var ms = learn.Mob(fightName);
             if (!aggro && ms != null)
             {
@@ -2002,6 +2012,9 @@ namespace NvsHunting
             }
             Step = "Atacando";
             long xp0 = Xp; int k0 = Kills; var t0 = DateTime.Now; double mana0 = fightStart[1];
+            if (!aggro && engageAt != DateTime.MinValue && (DateTime.Now - engageAt).TotalSeconds < 30)
+                Log(string.Format("Reação: {0:0.0} s do mob escolhido até o 1º ataque", (DateTime.Now - engageAt).TotalSeconds), LogKind.Info);
+            engageAt = DateTime.MinValue;
             if (!Opener()) { fightName = null; return; }
             loopActiveAt = DateTime.MinValue;
             EnsureLoopOn();

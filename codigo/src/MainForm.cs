@@ -1808,11 +1808,13 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.13";
+        public const string Version = "3.14";
         [STAThread]
         static void Main(string[] args)
         {
             try { System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; } catch { }   // TLS 1.2 (GitHub)
+            // 3.14: cada leitura da tela é uma imagem de 8 MB — coleta de lixo sem pausas longas no meio da caçada
+            try { System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; } catch { }
             try { Native.timeBeginPeriod(1); } catch { }
             bool created;
             using (var mutex = new Mutex(true, "NvsHunting_single_instance", out created))
