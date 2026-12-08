@@ -705,7 +705,10 @@ namespace NvsHunting
                     // um erro passageiro (captura, OCR) não derruba a caçada: solta as teclas e segue
                     Input.ReleaseAll();
                     if ((DateTime.Now - errorWindow).TotalSeconds > 60) { errors = 0; errorWindow = DateTime.Now; }
-                    Log("Erro passageiro (" + e.Message + ") — continuando", LogKind.Warn);
+                    // 3.21: diz em que parte foi (print de 08/12: "Referência de objeto não definida", sem saber onde)
+                    string where = "";
+                    try { var fr = new System.Diagnostics.StackTrace(e).GetFrames(); if (fr != null) foreach (var x in fr) { var mt = x.GetMethod(); if (mt != null && mt.DeclaringType != null && mt.DeclaringType.Namespace == "NvsHunting") { where = " em " + mt.Name; break; } } } catch { }
+                    Log("Erro passageiro (" + e.Message + where + ") — continuando", LogKind.Warn);
                     Shot("erro");
                     if (++errors >= 5) throw;
                     Wait(1000);
@@ -2955,7 +2958,7 @@ namespace NvsHunting
 
         void LoadSpellSetup()
         {
-            buffList.Clear(); buffRetry.Clear(); keyCast.Clear(); finisherEvery = cfg.DrainSoulEvery; finisherName = "Drenar Alma";
+            buffList.Clear(); buffRetry.Clear(); keyCast.Clear(); finisherEvery = cfg.DrainSoulEvery; finisherName = "Drenar Alma"; lifeName = "Drenar Vida";
             if (!string.IsNullOrEmpty(Beacon.LastWowDir) && cfg.WowDir != Beacon.LastWowDir) { cfg.WowDir = Beacon.LastWowDir; cfg.Save(); }
             var game = SpellBook.Load(SpellBook.WowDirs(cfg));
             SpellBook.UpdateNeedIcons(cfg, game);
@@ -2964,6 +2967,16 @@ namespace NvsHunting
             ClassData cd;
             all.TryGetValue(cfg.ClassSel, out cd);
             if (cd == null) { Log("Classe e magias: ainda não li a lista do " + SpellBook.NameOf(cfg.ClassSel) + " (dê /reload no WoW com o addon NvsBeacon)", LogKind.Info); return; }
+            // 3.21: config antiga (os dois Drenar no "Fim do mob", só um valia): separa aqui, sem precisar abrir a caixa de magias
+            foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
+            {
+                if (kv.Value.Key != SpellRole.Finisher || kv.Value.Value.Length == 0) continue;
+                var e = SpellBook.Find(cd, kv.Key); if (e == null) continue;
+                bool isSoul = (e.Name ?? "").IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (isSoul && cfg.KeyDrainSoul != kv.Value.Value) { if (cfg.KeyDrainLife == "" || cfg.KeyDrainLife == cfg.KeyDrainSoul) cfg.KeyDrainLife = cfg.KeyDrainSoul; cfg.KeyDrainSoul = kv.Value.Value; }
+                if (!isSoul && cfg.KeyDrainLife.Length == 0 && cfg.KeyDrainSoul != kv.Value.Value) cfg.KeyDrainLife = kv.Value.Value;
+            }
+            if (cfg.KeyDrainLife == cfg.KeyDrainSoul) cfg.KeyDrainLife = "";
             var used = new List<string>();
             foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
             {
@@ -2980,11 +2993,15 @@ namespace NvsHunting
                     if (mine != null) buffList.Add(new BuffSpell { Name = e.Name, Key = key, Icon = mine, Cast = e.Top.Cast });
                     else Log("Buff " + e.Name + ": ainda não tenho o ícone — digite /nvs icones no WoW com o bot parado", LogKind.Warn);
                 }
-                if (kv.Value.Key == SpellRole.Finisher) finisherName = e.Name;
-                if (kv.Value.Key == SpellRole.Finisher && e.Name.IndexOf("alma", StringComparison.OrdinalIgnoreCase) < 0) finisherEvery = 1;
+                // 3.21: o nome vem da tecla certa (antes: o último "Fim do mob" da lista — Drenar Vida no nome com a tecla do
+                // Drenar Alma fazia o bot achar que não era alma e drenar sem olhar o máximo de 14)
+                if (kv.Value.Key == SpellRole.Finisher && key == cfg.KeyDrainSoul) finisherName = e.Name;
+                if (kv.Value.Key == SpellRole.Finisher && key == cfg.KeyDrainLife) lifeName = e.Name;
             }
+            if (finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) < 0) finisherEvery = 1;
             if (used.Count > 0) Log("Magias (" + SpellBook.NameOf(cfg.ClassSel) + "): " + string.Join(" · ", used.ToArray()), LogKind.Info);
         }
+        string lifeName = "Drenar Vida";
 
         int CastMs(string key) { int c; return keyCast.TryGetValue(key ?? "", out c) ? c : -1; }
 
@@ -3338,6 +3355,13 @@ namespace NvsHunting
                 HealPet(pet);
                 return true;
             }
+            // 3.21: Drenar Vida como cura (print de 08/12: 2 aranhas em cima, vida 18%, e ele não usava)
+            bool lifeOk = !string.IsNullOrEmpty(cfg.KeyDrainLife) && targetHp > 0.05 && DateTime.Now >= drainLifeNext;
+            if (lifeOk && cfg.DrainLifeHp > 0 && me >= 0 && me < cfg.DrainLifeHp / 100.0 && Vision.PlayerMana(f) >= 0.12)
+            {
+                DrainLife(me, false);
+                return true;
+            }
             if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < FinisherAt()
                 && SoulWanted() && (me < 0 || me > 0.30))
             {
@@ -3345,7 +3369,42 @@ namespace NvsHunting
                 DrainSoul();
                 return true;
             }
+            // almas cheias (ou sem Drenar Alma): o fim do mob vira Drenar Vida
+            if (lifeOk && !soulThisFight && targetHp < cfg.FinisherHp / 100.0 && Vision.PlayerMana(f) >= 0.08
+                && (me < 0 || me < 0.95))
+            {
+                soulThisFight = true;
+                DrainLife(me, true);
+                return true;
+            }
             return false;
+        }
+
+        DateTime drainLifeNext = DateTime.MinValue;
+        // Drenar Vida: canaliza até 5,5 s. Para se o mob morrer, a vida cair até a pedra ou não estiver pegando.
+        void DrainLife(double me0, bool finisher)
+        {
+            Step = lifeName;
+            Log(string.Format(finisher ? "Mob com menos de {1}% — {2} ({3})" : "Vida em {0:0}% — {2} para curar ({3})", me0 * 100, cfg.FinisherHp, lifeName, cfg.KeyDrainLife), LogKind.Action);
+            drainLifeNext = DateTime.Now.AddSeconds(4);
+            if (!WaitCc(cfg.KeyDrainLife)) return;
+            WaitGcd();
+            Key(cfg.KeyDrainLife); lastSpellAt = DateTime.Now;
+            var end = DateTime.Now.AddMilliseconds(5500);
+            double lastT = 2, best = me0; var lastProgress = DateTime.Now;
+            while (DateTime.Now < end)
+            {
+                Wait(200);
+                var g = Cap();
+                double t = Vision.TargetHp(g), me = Vision.PlayerHp(g);
+                if (t <= 0) break;
+                if (t < lastT - 0.004) { lastT = t; lastProgress = DateTime.Now; }
+                if (me > best + 0.004) { best = me; lastProgress = DateTime.Now; }
+                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext) break;   // a pedra vem primeiro
+                if ((DateTime.Now - lastProgress).TotalSeconds > 2.5) { Log("O " + lifeName + " não está pegando — volto ao " + cfg.KeyLoop, LogKind.Info); drainLifeNext = DateTime.Now.AddSeconds(15); break; }
+            }
+            loopActiveAt = DateTime.MinValue;
+            if (HostileAlive(Cap())) EnsureLoopOn();
         }
 
         // Funil de Vida: canaliza (o 1 desligaria) até o pet passar de 75%, a minha vida cair 10% abaixo do limite ou 9 s.

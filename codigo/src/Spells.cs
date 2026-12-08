@@ -345,7 +345,16 @@ namespace NvsHunting
             var bf = keys(SpellRole.Buff); if (bf.Count > 0) { cfg.BuffKey = bf[0]; msgs.Add("buff " + string.Join(",", bf.ToArray())); }
             var mn = keys(SpellRole.Mana); cfg.KeyLifeTap = mn.Count > 0 ? mn[0] : ""; if (mn.Count > 0) msgs.Add("mana " + mn[0]);
             var ph = keys(SpellRole.PetHeal); cfg.KeyFunnel = ph.Count > 0 ? ph[0] : ""; if (ph.Count > 0) msgs.Add("cura pet " + ph[0]);
-            var fn = keys(SpellRole.Finisher); cfg.KeyDrainSoul = fn.Count > 0 ? fn[0] : ""; if (fn.Count > 0) msgs.Add("fim do mob " + fn[0]);
+            // 3.21: print de 08/12 "não usa o Drenar Vida": os dois Drenar eram "Fim do mob" e só o 1º valia. Agora o
+            // Drenar Alma fica no fim do mob e o Drenar Vida tem tecla própria (cura em luta + fim do mob com almas cheias).
+            var fn = keys(SpellRole.Finisher);
+            Func<string, bool> isSoul = k => b.Any(kv => kv.Value.Key == SpellRole.Finisher && kv.Value.Value == k && data != null
+                && data.Spells.Any(e => e.Matches(kv.Key) && (e.Name ?? "").IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0));
+            var soulK = fn.Where(isSoul).ToList(); var lifeK = fn.Where(k => !isSoul(k)).ToList();
+            cfg.KeyDrainSoul = soulK.Count > 0 ? soulK[0] : fn.Count > 0 ? fn[0] : "";
+            cfg.KeyDrainLife = lifeK.Count > 0 && lifeK[0] != cfg.KeyDrainSoul ? lifeK[0] : "";
+            if (cfg.KeyDrainSoul.Length > 0) msgs.Add("fim do mob " + cfg.KeyDrainSoul);
+            if (cfg.KeyDrainLife.Length > 0) msgs.Add("drenar vida " + cfg.KeyDrainLife);
             var ms = keys(SpellRole.MakeStone); cfg.KeyMakeStone = ms.Count > 0 ? ms[0] : ""; if (ms.Count > 0) msgs.Add("criar pedra " + ms[0]);
             var pt = keys(SpellRole.Pet); cfg.KeyPet = pt.Count > 0 ? pt[0] : ""; if (pt.Count > 0) msgs.Add("pet " + pt[0]);
             var em = keys(SpellRole.Emergency); cfg.KeyEmerg = em.Count > 0 ? em[0] : ""; if (em.Count > 0) msgs.Add("emergência " + em[0]);

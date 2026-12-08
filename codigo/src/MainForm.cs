@@ -765,6 +765,7 @@ namespace NvsHunting
             boxLoop = KBox(cfg.KeyLoop, y, v => { cfg.KeyLoop = v; RebuildClassSoon(); });
             y += 28;
             Cycler("Fim do mob (Drenar)", y, new[] { 10, 15, 20, 25, 30 }, 1, () => cfg.FinisherHp, v => cfg.FinisherHp = v, v => "mob < " + v + "%");
+            y += 28; Cycler("Drenar Vida para curar", y, new[] { 0, 35, 40, 50, 60 }, 3, () => cfg.DrainLifeHp, v => cfg.DrainLifeHp = v, v => v == 0 ? "desligado" : "vida < " + v + "%");
             FitCard(c1);
 
             // quando usar
@@ -813,7 +814,10 @@ namespace NvsHunting
         {
             switch (r)
             {
-                case SpellRole.Finisher: return "mob < " + Math.Max(cfg.FinisherHp, name.Contains("Alma") ? 30 : 0) + "%" + (name.Contains("Alma") ? ", almas < " + Bot.MaxShards : "");
+                case SpellRole.Finisher:
+                    if (name.IndexOf("Vida", StringComparison.OrdinalIgnoreCase) >= 0 && cfg.KeyDrainLife.Length > 0)
+                        return "vida < " + cfg.DrainLifeHp + "% · mob < " + cfg.FinisherHp + "% (almas cheias)";
+                    return "mob < " + Math.Max(cfg.FinisherHp, name.Contains("Alma") ? 30 : 0) + "%" + (name.Contains("Alma") ? ", almas < " + Bot.MaxShards : "");
                 case SpellRole.PetHeal: return "pet < " + cfg.FunnelPetHp + "%";
                 case SpellRole.Mana: return "mana < " + cfg.LifeTapMaxMana + "%";
                 case SpellRole.Emergency: return "vida < " + cfg.StoneHp + "%";
@@ -1833,7 +1837,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.20";
+        public const string Version = "3.21";
         [STAThread]
         static void Main(string[] args)
         {
