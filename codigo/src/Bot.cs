@@ -641,6 +641,7 @@ namespace NvsHunting
                         {
                             if ((DateTime.Now - wpArrivedAt).TotalSeconds >= 1.5)
                             {
+                                if (GroupWait()) { Wait(800); continue; }
                                 if (!FitToTravel(f)) { Wait(500); continue; }
                                 // 2.06: bug de 07/12 (Ao vivo: pulava de ponto em ponto a cada 2 s sem andar) — sem ler a posição
                                 // ele achava que já estava no ponto. Agora: sem posição, não troca de ponto; espera conseguir ler.
@@ -655,6 +656,7 @@ namespace NvsHunting
                             }
                             Wait(300); continue;   // acabou de chegar: as plaquinhas aparecem em ~1 s
                         }
+                        if (GroupWait()) { Wait(800); continue; }
                         if (LookAround()) continue;
                     }
                     Step = cfg.OnlyDefend ? "Esperando algum mob atacar você ou o pet…" : "Esperando mob no alcance (respawn)…";
@@ -1368,6 +1370,24 @@ namespace NvsHunting
         // far = nenhum mob dentro da distância: aceita os que aparecem mais longe (até o bot calcular que anda
         // no máximo FarWalkMaxMs até ele) — pedido de 05/12: "não tem mob em volta, mas tem outros com a barra de vida".
         bool farPull;
+        // 2.10: mobs juntos vistos agora (pedido de 08/12: "estudar se não é melhor esperar eles separarem para pegar só um")
+        DateTime groupSeenAt = DateTime.MinValue, groupWaitSince = DateTime.MinValue;
+        bool GroupWait()
+        {
+            if ((DateTime.Now - groupSeenAt).TotalSeconds > 2) { groupWaitSince = DateTime.MinValue; return false; }
+            if (groupWaitSince == DateTime.MinValue)
+            {
+                groupWaitSince = DateTime.Now;
+                Log("Mobs juntos — não puxo o grupo; espero eles se separarem para pegar um sozinho (até 25 s)", LogKind.Info);
+            }
+            if ((DateTime.Now - groupWaitSince).TotalSeconds > 25)
+            {
+                if ((DateTime.Now - groupWaitSince).TotalSeconds < 26) Log("Continuam juntos — deixo esse grupo para lá", LogKind.Info);
+                return false;
+            }
+            Step = "Esperando os mobs se separarem";
+            return true;
+        }
         DateTime lastLevelSkipLog = DateTime.MinValue;
         DateTime leashCheckAt = DateTime.MinValue, leashLogAt = DateTime.MinValue;
         Nameplate PickNameplate(Frame f, bool far = false)
@@ -1400,8 +1420,16 @@ namespace NvsHunting
                     int need = learn.WalkMsFor(dist);
                     if (need > FarWalkMaxMs) continue;
                 }
-                // não puxa mob que está junto de outro (grupo): outra plaquinha perto dele na tela
-                if (plates.Any(o => o != np && Math.Abs(o.FullCx - np.FullCx) < f.L(260) && Math.Abs(o.Cy - np.Cy) < f.L(140))) continue;
+                // não puxa mob que está junto de outro (grupo): outra plaquinha perto dele na tela.
+                // 2.10 (bug de 08/12: "acabei de juntar 3 mobs"): a distância na tela depende da profundidade — mob perto
+                // (plaquinha mais baixa) fica mais espalhado na tela; o raio agora cresce com a altura da plaquinha (0,6×–1,8×)
+                // e qualquer plaquinha hostil que não seja ele, nesse raio, conta (inclusive mais perto de mim).
+                double gk = Math.Max(0.6, Math.Min(1.8, np.Cy / (f.H * 0.40)));
+                if (plates.Any(o => o != np && Math.Abs(o.FullCx - np.FullCx) < f.L(300) * gk && Math.Abs(o.Cy - np.Cy) < f.L(160) * gk))
+                {
+                    groupSeenAt = DateTime.Now;
+                    continue;
+                }
                 if (badSpots.Any(kv => Math.Abs(kv.Key.X - np.FullCx) < f.L(40) && Math.Abs(kv.Key.Y - np.Cy) < f.L(25))) continue;
                 // vida já caindo sem ter sido a gente = outro jogador está matando: não rouba
                 if (!RecentlyOurs && (np.X1 - np.X0 + 1) < f.L(Ref.NpWidth) * 0.97) continue;
@@ -2910,7 +2938,7 @@ namespace NvsHunting
         {
             bool soul = finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
             if (!soul) return true;
-            if (Shards >= MaxShards) { WarnOnce("shardsfull", "14 almas — não preciso de Drenar Alma agora", 600); return false; }
+            if (Shards >= MaxShards) { WarnOnce("shardsfull", "Li " + Shards + " almas (máx. 14) — não preciso de Drenar Alma agora", 600); return false; }
             if (Shards >= 0) return true;
             return killsSinceSoul >= finisherEvery - 1;
         }
@@ -2997,7 +3025,7 @@ namespace NvsHunting
                 HealPet(pet);
                 return true;
             }
-            if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < cfg.FinisherHp / 100.0
+            if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < FinisherAt()
                 && SoulWanted() && (me < 0 || me > 0.30))
             {
                 soulThisFight = true;
@@ -3034,11 +3062,19 @@ namespace NvsHunting
         }
 
         // Drenar Alma no fim do mob (fragmento de alma para invocar o pet de novo). Canaliza até o mob morrer (máx. 12 s).
+        // 2.10: bug de 08/12 "não está coletando alma com o Drenar Alma": a 15% o mob morria (varinha + pet) antes do bot ver
+        // e começar o canal. Drenar Alma entra a 30% (ou mais, se o "Fim do mob" for maior); Drenar Vida segue o ajuste.
+        double FinisherAt()
+        {
+            bool soul = finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
+            return (soul ? Math.Max(cfg.FinisherHp, 30) : cfg.FinisherHp) / 100.0;
+        }
+
         void DrainSoul()
         {
             Step = finisherName;
             bool soul = finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
-            Log(string.Format("Mob com menos de {0}% — {1} ({2}){3}", cfg.FinisherHp, finisherName, cfg.KeyDrainSoul, soul ? " para ganhar um fragmento" : ""), LogKind.Action);
+            Log(string.Format("Mob com menos de {0:0}% — {1} ({2}){3}", FinisherAt() * 100, finisherName, cfg.KeyDrainSoul, soul ? " para ganhar um fragmento" : ""), LogKind.Action);
             if (!WaitCc(cfg.KeyDrainSoul)) return;
             WaitGcd();
             Key(cfg.KeyDrainSoul); lastSpellAt = DateTime.Now;
