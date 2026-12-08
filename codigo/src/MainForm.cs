@@ -484,8 +484,17 @@ namespace NvsHunting
             {
                 // 3.00: cabe na tela; se não couber (Ajustes em tela baixa), o painel rola
                 int contentH = Math.Max(40, ContentBottom(panel) - panel.AutoScrollPosition.Y), maxH = wa.Height - Top0 - 34 - 2;
-                if (contentH > maxH) { panel.Height = maxH; panel.AutoScroll = true; }
-                else { panel.AutoScroll = false; panel.Height = contentH; }
+                if (contentH > maxH)
+                {
+                    // 3.03: só a barra de cima para baixo — o painel fica 17 px mais largo (cabe a barra) e a lateral é desligada
+                    int sbw = SystemInformation.VerticalScrollBarWidth;
+                    panel.Bounds = new Rectangle(W - 1 - CW - sbw, Top0, CW + sbw, maxH);
+                    panel.AutoScroll = false;
+                    panel.HorizontalScroll.Maximum = 0; panel.HorizontalScroll.Enabled = false; panel.HorizontalScroll.Visible = false;
+                    panel.VerticalScroll.Visible = true;
+                    panel.AutoScroll = true;
+                }
+                else { panel.AutoScroll = false; panel.Bounds = new Rectangle(14, Top0, CW, contentH); }
             }
             tabLive.Selected = tab == 0; tabSet.Selected = tab == 1; tabRoute.Selected = tab == 2; tabClass.Selected = tab == 3;
             foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Invalidate();
@@ -1750,7 +1759,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.02";
+        public const string Version = "3.03";
         [STAThread]
         static void Main(string[] args)
         {
