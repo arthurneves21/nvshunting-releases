@@ -600,6 +600,20 @@ namespace NvsHunting
             y += 24;
             Check("Caçar mob que aparecer no caminho", cfg.RouteHuntOnWay, 6, y, v => cfg.RouteHuntOnWay = v, 240);
             y += 24;
+            // 2.14: tempo máximo em cada ponto
+            Lbl("Fico no ponto", 6, y + 3, 90, Theme.Muted);
+            var rs = Lbl("", 98, y + 3, 150, Theme.Purple);
+            rs.Cursor = Cursors.Hand;
+            Action showRs = () => rs.Text = "◀ " + (cfg.RouteStayMin == 0 ? "sem limite" : "até " + cfg.RouteStayMin + " min") + " ▶";
+            showRs();
+            rs.MouseDown += (s2, e2) =>
+            {
+                int[] opts = { 1, 2, 3, 5, 10, 0 };
+                int i = Array.IndexOf(opts, cfg.RouteStayMin); if (i < 0) i = 2;
+                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                cfg.RouteStayMin = opts[i]; cfg.Save(); showRs();
+            };
+            y += 24;
             lblRoute = Lbl("", 8, y + 4, 92, Theme.Muted, 7.5f);
             var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(102, y, 88, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
             var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(194, y, 52, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
@@ -1651,7 +1665,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.13";
+        public const string Version = "2.14";
         [STAThread]
         static void Main(string[] args)
         {

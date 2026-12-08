@@ -628,6 +628,15 @@ namespace NvsHunting
                     // ele seguia para o próximo ponto com mobs atrás, puxava mais e morria
                     if (RouteActive && FightNearby(f)) { EngageNearby(f); continue; }
                     if (Idle(f)) continue;
+                    // 2.14: tempo máximo em cada ponto (pedido de 08/12: "está no mesmo waypoint faz 5 minutos") — com mob
+                    // nascendo sem parar ele não saía; passou do limite, segue a rota (descansado, sem briga por perto)
+                    if (RouteActive && routePts.Count >= 2 && cfg.RouteStayMin > 0 && wpArrivedAt != DateTime.MinValue
+                        && (DateTime.Now - wpArrivedAt).TotalMinutes >= cfg.RouteStayMin)
+                    {
+                        if (!FitToTravel(f)) { Wait(500); continue; }
+                        Log(string.Format("Fiquei {0} min no ponto {1} — sigo a rota", cfg.RouteStayMin, wpIdx + 1), LogKind.Info);
+                        NextWaypoint(); continue;
+                    }
                     CheckPlatesOff(f);
                     if (!cfg.OnlyDefend)
                     {
@@ -830,11 +839,19 @@ namespace NvsHunting
             if (DateTime.Now >= nextLabelBase) { nextLabelBase = DateTime.Now.AddSeconds(20); MeasureLabelBase(f); }
             if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available) { LootSweep(); return true; }
             lootPending = WinOcr.Available ? lootPending : 0;
-            if (cfg.ReturnHome && GoHome()) return true;
+            // 2.14: na rota, depois da luta DESCANSA ONDE ESTÁ antes de andar (pedido de 08/12: "só para pra descansar quando
+            // chega no waypoint; se lá tiver nascido mob, vai ter mais uma luta sem vida"); e não desfaz o caminho até onde
+            // puxou o mob — segue direto para o ponto pela coleira.
+            if (RouteActive)
+            {
+                journal.Clear();
+                if (!FitToTravel(f)) return false;
+            }
+            else if (cfg.ReturnHome && GoHome()) return true;
             // coleira: se as lutas/perseguições me levaram longe do ponto inicial, volta pelo mapa antes de puxar outro
             if ((cfg.ReturnHome || RouteActive) && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
             {
-                nextLeashCheck = DateTime.Now.AddSeconds(10);
+                nextLeashCheck = DateTime.Now.AddSeconds(RouteActive ? 3 : 10);
                 var p = GameText.ReadCoords(f);
                 // 06/12: coleira apertada — parado fora do ponto (mais que a tolerância + 0,25) volta pelo mapa antes de seguir
                 if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25) && p.Value.Dist(home.Value) < 30)

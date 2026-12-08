@@ -44,7 +44,8 @@ namespace NvsHunting
         public bool RouteOn = false, RouteBackForth = false;   // 1.98: rota (waypoints)
         public string Route = "";                // "x,y;x,y" (coordenadas do mapa, marcadas com F12)
         public int RouteLooks = 1;
-        public bool RouteHuntOnWay = true;        // 2.03: caça mob que aparecer no caminho entre os pontos
+        public bool RouteHuntOnWay = true;
+        public int RouteStayMin = 3;              // 2.14: tempo máximo em cada ponto (min; 0 = sem limite)        // 2.03: caça mob que aparecer no caminho entre os pontos
         public string Routes = "";                // 1.99: rotas com nome: "nome|x,y;x,y¦nome|…"
         public string RouteName = "";             // rota escolhida ("" = sem nome)
 
@@ -180,6 +181,7 @@ namespace NvsHunting
                 sb.AppendLine("Route=" + Route);
                 sb.AppendLine("RouteLooks=" + RouteLooks);
                 sb.AppendLine("RouteHuntOnWay=" + RouteHuntOnWay);
+                sb.AppendLine("RouteStayMin=" + RouteStayMin);
                 sb.AppendLine("Routes=" + Routes);
                 sb.AppendLine("RouteName=" + RouteName);
                 sb.AppendLine("OpenBag=" + OpenBag);
@@ -271,6 +273,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("Route", out v)) c.Route = v.Trim();
                 if (kv.TryGetValue("Routes", out v)) c.Routes = v.Trim();
                 if (kv.TryGetValue("RouteName", out v)) c.RouteName = v.Trim();
+                if (kv.TryGetValue("RouteStayMin", out v) && int.TryParse(v, out n)) c.RouteStayMin = Math.Max(0, Math.Min(30, n));
                 if (kv.TryGetValue("RouteHuntOnWay", out v) && bool.TryParse(v, out b)) c.RouteHuntOnWay = b;
                 if (kv.TryGetValue("RouteLooks", out v) && int.TryParse(v, out n)) c.RouteLooks = Math.Max(1, Math.Min(5, n));
                 if (kv.TryGetValue("OpenBag", out v) && bool.TryParse(v, out b)) c.OpenBag = b;
