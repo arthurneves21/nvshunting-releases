@@ -1,8 +1,8 @@
 1 24 "app.manifest"
 32512 ICON "icon.ico"
 1 VERSIONINFO
-FILEVERSION 3,11,0,0
-PRODUCTVERSION 3,11,0,0
+FILEVERSION 3,12,0,0
+PRODUCTVERSION 3,12,0,0
 FILEOS 0x4
 FILETYPE 0x1
 BEGIN
@@ -12,8 +12,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Nvs Hunting"
       VALUE "ProductName", "Nvs Hunting"
-      VALUE "FileVersion", "3.11.0"
-      VALUE "ProductVersion", "3.11.0"
+      VALUE "FileVersion", "3.12.0"
+      VALUE "ProductVersion", "3.12.0"
       VALUE "OriginalFilename", "NvsHunting.exe"
     END
   END

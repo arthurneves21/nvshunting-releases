@@ -367,7 +367,7 @@ namespace NvsHunting
                 var f = lastFrame;
                 if (f == null) return true;
                 double me = Vision.PlayerHp(f), pet = Vision.PetHp(f);
-                return (me >= 0 && me < 0.45) || (pet >= 0 && pet < 0.25);
+                return (me >= 0 && me < 0.60) || (pet >= 0 && pet < 0.25);   // 3.12: 45% → 60% (não fica pegando loot apanhando)
             }
         }
 
@@ -1424,7 +1424,25 @@ namespace NvsHunting
             Step = "Esperando os mobs se separarem";
             return true;
         }
-        DateTime lastLevelSkipLog = DateTime.MinValue;
+        DateTime lastLevelSkipLog = DateTime.MinValue, pathBlockedAt = DateTime.MinValue;
+        // 3.12: alguma plaquinha (que não é o alvo) mais perto de mim que o alvo e a menos de ~110 px (escala da profundidade)
+        // da linha entre o meu personagem e o alvo
+        static bool MobInPath(Frame f, List<Nameplate> plates, Nameplate tgt)
+        {
+            double cx = f.W / 2.0, cy = f.Y(Ref.CharY - Ref.PlateBodyDy);
+            double tx = tgt.FullCx, ty = tgt.Cy, vx = tx - cx, vy = ty - cy, len2 = vx * vx + vy * vy;
+            if (len2 < 1) return false;
+            foreach (var o in plates)
+            {
+                if (o == tgt || o.Cy <= tgt.Cy) continue;                // atrás do alvo (mais longe) não atrapalha
+                double t = ((o.FullCx - cx) * vx + (o.Cy - cy) * vy) / len2;
+                if (t <= 0.05 || t >= 0.95) continue;
+                double px = cx + t * vx - o.FullCx, py = cy + t * vy - o.Cy;
+                double gk = Math.Max(0.6, Math.Min(1.8, o.Cy / (f.H * 0.40)));
+                if (Math.Sqrt(px * px + py * py) < f.L(110) * gk) return true;
+            }
+            return false;
+        }
         DateTime leashCheckAt = DateTime.MinValue, leashLogAt = DateTime.MinValue;
         Nameplate PickNameplate(Frame f, bool far = false)
         {
@@ -1466,6 +1484,13 @@ namespace NvsHunting
                 {
                     groupSeenAt = DateTime.Now;
                     continue;
+                }
+                // 3.12 (morte de 08/12: "foi para o meio de 2 aranhas e puxou mais uma"): outro mob entre mim e o alvo,
+                // perto do caminho = vou passar do lado dele e puxar junto → não escolhe esse alvo
+                if (MobInPath(f, plates, np))
+                {
+                    if ((DateTime.Now - pathBlockedAt).TotalSeconds > 20) Log("Tem outro mob no caminho até o alvo — não puxo esse (passaria do lado e puxaria os dois)", LogKind.Info);
+                    pathBlockedAt = DateTime.Now; continue;
                 }
                 if (badSpots.Any(kv => Math.Abs(kv.Key.X - np.FullCx) < f.L(40) && Math.Abs(kv.Key.Y - np.Cy) < f.L(25))) continue;
                 // vida já caindo sem ter sido a gente = outro jogador está matando: não rouba
@@ -2587,10 +2612,13 @@ namespace NvsHunting
             walked = 0;
             StuckReset();
             double d0 = -1; int sinceD0 = 0, lost = 0, turnsInRow = 0;
+            var walkStart = DateTime.Now;
             while (true)
             {
                 var f = Cap();
                 if (!HostileAlive(f)) return false;
+                // 3.12 (pedido de 08/12: "andou com mob batendo"): levou dano andando até o mob = para e luta daqui
+                if (walked > 0 && HitSince(walkStart)) { Log("Levei dano andando até o mob — paro de andar e luto daqui", LogKind.Warn); return true; }
                 var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                 if (tp != null)
                 {
@@ -2631,6 +2659,13 @@ namespace NvsHunting
         {
             if (kind != "alcance") return false;
             NoteOutOfRange(f, Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget));
+            // 3.12: alvo longe e alguém me batendo agora = é outro mob → não anda até o alvo; larga e luta com quem bate
+            if (MeAttacked && (DateTime.Now - lastMeHit).TotalSeconds < 1.5)
+            {
+                Log("Alvo fora de alcance e outro mob me batendo — não ando com mob batendo: largo o alvo e luto com quem bate", LogKind.Warn);
+                ClearTarget();
+                return true;
+            }
             if (rangeWalked < RangeWalkMaxMs)
             {
                 if (rangeWalked == 0) Log("Fora de alcance — andando até o mob", LogKind.Action);
@@ -3131,10 +3166,19 @@ namespace NvsHunting
         {
             if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
             {
-                Key(cfg.KeyStone);
+                // 3.12 (morte de 08/12): a pedra divide a recarga com as magias — se acabou de lançar algo, o aperto não pega.
+                // Espera a recarga global e tenta até 3 vezes (2,4 s) antes de achar que não tem pedra.
+                WaitGcd();
                 Log(string.Format("Vida em {0:0}% — Pedra de Vida/poção ({1})", me * 100, cfg.KeyStone), LogKind.Action);
-                Wait(900);
-                double after = Vision.PlayerHp(Cap());
+                double after = -1;
+                for (int tries = 0; tries < 3; tries++)
+                {
+                    Key(cfg.KeyStone);
+                    Wait(800);
+                    after = Vision.PlayerHp(Cap());
+                    if (after >= 0 && after - me >= 0.06) break;
+                    if (tries < 2) Log("A pedra não pegou ainda (recarga?) — aperto de novo", LogKind.Info);
+                }
                 // 1.92: a pedra é de UM uso — usou (ou não curou = não tinha) → sem pedra até criar outra fora de luta
                 stoneHave = false;
                 if (after >= 0 && after - me >= 0.06) { stoneNext = DateTime.Now.AddMinutes(2); StonesUsed++; Log(string.Format("Curou: vida {0:0}%" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? "" : " — crio outra pedra quando a luta acabar"), after * 100), LogKind.Good); }

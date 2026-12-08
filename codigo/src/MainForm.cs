@@ -1538,7 +1538,7 @@ namespace NvsHunting
                 bool restLine = step.StartsWith("Descansando") || step.StartsWith("Aguardando o WoW");
                 var keys = bot.DebuffKeys;
                 if (sn.TargetHp > 0 && keys.Length > 0 && !restLine)
-                    step += " — " + string.Join(" ", keys.Select(k => DebuffName(k).Split(' ')[0] + (Array.IndexOf(bot.DebuffsOn, k) >= 0 ? " ✓" : " ✗")).ToArray());
+                    step += " — " + string.Join("  ", keys.Select(k => { string nm; return (keyNames.TryGetValue(k, out nm) ? nm.Split(' ')[0] : k) + (Array.IndexOf(bot.DebuffsOn, k) >= 0 ? " ✓" : " ✗"); }).ToArray());   // 3.12: sem nome = a tecla (antes saía "Tecla Tecla")
                 using (var f = Theme.F(10f, FontStyle.Bold)) using (var b = new SolidBrush(restLine ? Theme.Amber : Theme.Text))
                     g.DrawString(step, f, b, new RectangleF(area.X, cy - 17, area.Width, 18), nowrap);
                 float lx = area.X;
@@ -1791,7 +1791,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.11";
+        public const string Version = "3.12";
         [STAThread]
         static void Main(string[] args)
         {
