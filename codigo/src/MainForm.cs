@@ -316,16 +316,15 @@ namespace NvsHunting
         readonly Bot bot;
         readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 250 };
         readonly ListBox log = new SmoothList();
-        readonly Panel settings = new Panel(), routePanel = new Panel();   // 2.00: aba Rota separada dos Ajustes
+        readonly Panel settings = new Panel(), routePanel = new Panel(), classPanel = new Panel();   // 2.18: aba Classe   // 2.00: aba Rota separada dos Ajustes
         Panel host;   // onde os Lbl/Box/KBox/Check entram (Ajustes ou Rota)
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
-        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabHist = new FlatButton(), tabRoute = new FlatButton();
+        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabClass = new FlatButton(), tabRoute = new FlatButton();
         readonly RadarView radar = new RadarView();
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 15 };   // animações (~60 quadros/s; 1.69)
         bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
         double avgXpH = -1; DateTime lastLogAdded = DateTime.MinValue;
-        readonly ListBox hist = new SmoothList();
-        int tab;   // 0 ao vivo (com o radar embaixo), 1 ajustes, 3 histórico
+        int tab;   // 0 ao vivo (com o radar embaixo), 1 ajustes, 2 rota, 3 classe (2.18)
         Rectangle radarHdr;   // faixa "Radar" embaixo do Ao vivo: clique abre/minimiza
         readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
         Label lblBuffMark, lblPetMark, lblLearn;
@@ -367,10 +366,12 @@ namespace NvsHunting
 
             y = 208;
             // 1.94: aba Histórico tirada a pedido (07/12: "ele não precisa mais"); o arquivo continua só para a média de EXP/h do cartão
-            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 78, 24), (s, e) => { tab = 0; UpdateTabs(); });
-            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(97, y, 78, 24), (s, e) => { tab = 1; UpdateTabs(); });
-            Btn(tabRoute, "Rota", "", Theme.Purple, new Rectangle(182, y, 78, 24), (s, e) => { tab = 2; UpdateTabs(); });
-            foreach (var tb in new[] { tabLive, tabSet, tabRoute }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
+            // 2.18: 4 abas — Ao vivo · Rota · Classe · Ajustes
+            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 60, 24), (s, e) => { tab = 0; UpdateTabs(); });
+            Btn(tabRoute, "Rota", "", Theme.Purple, new Rectangle(75, y, 60, 24), (s, e) => { tab = 2; UpdateTabs(); });
+            Btn(tabClass, "Classe", "", Theme.Purple, new Rectangle(138, y, 60, 24), (s, e) => { tab = 3; UpdateTabs(); });
+            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(201, y, 59, 24), (s, e) => { tab = 1; UpdateTabs(); });
+            foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
             log.BorderStyle = BorderStyle.None;
@@ -405,15 +406,14 @@ namespace NvsHunting
             routePanel.Bounds = log.Bounds; routePanel.BackColor = Theme.Panel; routePanel.AutoScroll = false; routePanel.Visible = false;
             BuildRoute();
             Controls.Add(routePanel);
-            hist.Bounds = log.Bounds; hist.BorderStyle = BorderStyle.None; hist.BackColor = Theme.Panel; hist.ForeColor = Theme.Text;
-            hist.DrawMode = DrawMode.OwnerDrawFixed; hist.ItemHeight = 34; hist.Font = Theme.F(8.25f); hist.IntegralHeight = false; hist.Visible = false;
-            hist.DrawItem += DrawHist;
-            Controls.Add(hist);
+            classPanel.Bounds = log.Bounds; classPanel.BackColor = Theme.Panel; classPanel.AutoScroll = false; classPanel.Visible = false;
+            BuildClass();
+            Controls.Add(classPanel);
             radar.Bot = bot; radar.Bounds = new Rectangle(12, PanelTop + PanelH + RadarHdrH, W - 24, RadarH); radar.Visible = false;
             Controls.Add(radar);
             UpdateTabs();
             // 1.78: barra de rolagem escura (Windows 10/11) em vez da branca
-            foreach (var lb in new Control[] { log, hist })
+            foreach (var lb in new Control[] { log })
             {
                 var c0 = lb;
                 c0.HandleCreated += (s0, e0) => { try { Native.SetWindowTheme(c0.Handle, "DarkMode_Explorer", null); } catch { } };
@@ -449,11 +449,10 @@ namespace NvsHunting
         void UpdateTabs()
         {
             SetNoActivate(tab == 0);
-            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; hist.Visible = tab == 3 && !compact; radar.Visible = tab == 0 && cfg.RadarOpen && !compact;
-            if (tab == 3) FillHist();
-            var panel = tab == 1 ? settings : tab == 2 ? routePanel : null;
+            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; classPanel.Visible = tab == 3 && !compact; radar.Visible = tab == 0 && cfg.RadarOpen && !compact;
+            var panel = tab == 1 ? settings : tab == 2 ? routePanel : tab == 3 ? classPanel : null;
             int h = panel == null ? PanelH : Math.Max(PanelH, ContentBottom(panel));
-            foreach (var pnl in new Control[] { settings, routePanel })
+            foreach (var pnl in new Control[] { settings, routePanel, classPanel })
             {
                 ((Panel)pnl).AutoScroll = false;
                 pnl.Bounds = new Rectangle(12, PanelTop, W - 24, pnl == panel ? h : PanelH);
@@ -470,47 +469,8 @@ namespace NvsHunting
             tabLive.Accent = tab == 0 ? Theme.Purple : Theme.Muted;
             tabSet.Accent = tab == 1 ? Theme.Purple : Theme.Muted;
             tabRoute.Accent = tab == 2 ? Theme.Purple : Theme.Muted;
-            tabLive.Invalidate(); tabSet.Invalidate(); tabRoute.Invalidate();
-        }
-
-        // ---------------- histórico ----------------
-        void FillHist()
-        {
-            var list = History.Load();
-            var cur = bot.CurrentHunt();
-            if (cur != null && cur.Secs >= 30) { list.RemoveAll(x => History.Same(x, cur)); list.Add(cur); }
-            hist.BeginUpdate(); hist.Items.Clear();
-            if (list.Count == 0) hist.Items.Add(new Hunt { Secs = -1 });
-            else
-            {
-                var tot = new Hunt { Start = DateTime.MinValue, Secs = list.Sum(x => x.Secs), Kills = list.Sum(x => x.Kills), Xp = list.Sum(x => x.Xp),
-                                     Copper = list.Sum(x => x.Copper), Items = list.Sum(x => x.Items), Deaths = list.Sum(x => x.Deaths), Levels = list.Sum(x => x.Levels) };
-                hist.Items.Add(tot);
-                foreach (var h in list.OrderByDescending(x => x.Start)) hist.Items.Add(h);
-            }
-            hist.EndUpdate();
-        }
-
-        void DrawHist(object sender, DrawItemEventArgs e)
-        {
-            var g = e.Graphics;
-            using (var bg = new SolidBrush(Theme.Panel)) g.FillRectangle(bg, e.Bounds);
-            if (e.Index < 0) return;
-            var h = (Hunt)hist.Items[e.Index];
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            int x = e.Bounds.X + 6, y = e.Bounds.Y + 2;
-            if (h.Secs < 0)
-            {
-                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("Nenhuma caçada guardada ainda. Ela entra aqui a cada 2 min e ao parar.", hist.Font, b, new RectangleF(x, y, e.Bounds.Width - 12, 32));
-                return;
-            }
-            bool total = h.Start == DateTime.MinValue;
-            string top = total ? "TOTAL (" + (hist.Items.Count - 1) + " caçadas) · " + History.Dur(h.Secs)
-                               : h.Start.ToString("dd/MM HH:mm") + " → " + (h.End == default(DateTime) ? h.Start.AddSeconds(h.Secs) : h.End).ToString(h.End.Date != h.Start.Date && h.End != default(DateTime) ? "dd/MM HH:mm" : "HH:mm") + " · " + History.Dur(h.Secs) + (h.Deaths > 0 ? " · morreu" : "") + (h.Levels > 0 ? " · +" + h.Levels + " nível" : "");
-            string bottom = h.Kills + " mobs · " + h.XpHour.ToString("N0") + " EXP/h · " + History.Money(h.Copper) + " · " + h.Items + " itens";
-            using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(total ? Theme.Purple : Theme.Text)) g.DrawString(top, f, b, x, y);
-            using (var b = new SolidBrush(Theme.Muted)) g.DrawString(bottom, hist.Font, b, x, y + 15);
-            using (var p = new Pen(Theme.Line)) g.DrawLine(p, e.Bounds.X + 4, e.Bounds.Bottom - 1, e.Bounds.Right - 4, e.Bounds.Bottom - 1);
+            tabClass.Accent = tab == 3 ? Theme.Purple : Theme.Muted;
+            tabLive.Invalidate(); tabSet.Invalidate(); tabRoute.Invalidate(); tabClass.Invalidate();
         }
 
         Label Lbl(string t, int x, int y, int w, Color c, float size = 8.25f)
@@ -643,8 +603,8 @@ namespace NvsHunting
             host.Controls.Add(rUndo); host.Controls.Add(rClear);
             ShowRoute();
             y += 26;
-            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto mais perto e segue a ordem dali; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
-            y += 58;
+            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto mais perto e segue a ordem dali; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 66;
+            y += 68;
             // 2.08: de onde vem a posição (farol do addon / minimapa / nada), ao vivo
             lblPos = Lbl("", 6, y, 240, Theme.Muted, 7.5f); lblPos.Height = 30;
             y += 32;
@@ -655,140 +615,75 @@ namespace NvsHunting
             host = settings;
         }
 
+        // 2.18: título de seção (a pedido de 08/12: "dá uma organizada no app") — tudo que liga/desliga é chave (DarkCheck)
+        int Section(string title, int y)
+        {
+            if (y > 6) y += 8;
+            host.Controls.Add(new Label { Text = title.ToUpperInvariant(), Left = 6, Top = y, Width = 236, Height = 15, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(7.25f, FontStyle.Bold) });
+            host.Controls.Add(new Panel { Left = 6, Top = y + 16, Width = 236, Height = 1, BackColor = Theme.Line });
+            return y + 22;
+        }
+
+        // linha "Nome   ◀ valor ▶" (clique à direita sobe, à esquerda ou botão direito desce)
+        Label Cycler<T>(string label, int y, T[] opts, int defIdx, Func<T> get, Action<T> set, Func<T, string> fmt)
+        {
+            Lbl(label, 6, y + 3, 92, Theme.Muted);
+            var v = Lbl("", 98, y + 3, 148, Theme.Purple);
+            v.Cursor = Cursors.Hand;
+            Action show = () => v.Text = "◀ " + fmt(get()) + " ▶";
+            show();
+            v.MouseDown += (s2, e2) =>
+            {
+                int i = Array.IndexOf(opts, get()); if (i < 0) i = defIdx;
+                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                set(opts[i]); cfg.Save(); show();
+            };
+            return v;
+        }
+
         void BuildSettings()
         {
             host = settings;
             int y = 6;
-            Lbl("Ataques", 6, y + 3, 58, Theme.Muted);
-            boxOpener = Box(cfg.KeyOpener, 66, y, 40, v => cfg.KeyOpener = v);
-            Lbl("Loop", 124, y + 3, 40, Theme.Muted);
-            boxLoop = KBox(cfg.KeyLoop, 166, y, v => cfg.KeyLoop = v);
+            y = Section("Modo", y);
+            Check("Só se defender (desligado = caça)", cfg.OnlyDefend, 6, y, v => cfg.OnlyDefend = v, 240); y += 24;
+            Check("Descansar antes de puxar outro mob", cfg.RestBeforePull, 6, y, v => cfg.RestBeforePull = v, 240); y += 24;
+            Check("Voltar ao ponto de partida", cfg.ReturnHome, 6, y, v => cfg.ReturnHome = v, 240); y += 24;
+
+            y = Section("Caça", y);
+            Cycler("Caça com vida", y, new[] { 50, 60, 70, 80, 90 }, 2, () => cfg.RestHpPct, v => cfg.RestHpPct = v, v => v + "%"); y += 24;
+            Cycler("Raio do ponto", y, new[] { 0.8, 1.0, 1.5, 2.0, 3.0 }, 2, () => cfg.MaxRoam, v => cfg.MaxRoam = v, v => v.ToString("0.0") + " no mapa"); y += 24;
+            Cycler("Distância máx.", y, new[] { 1, 2, 3 }, 1, () => cfg.HuntRange, v => cfg.HuntRange = v, v => new[] { "", "Perto", "Média", "Longe" }[Math.Max(1, Math.Min(3, v))]); y += 24;
+            Cycler("Mobs (nível)", y, new[] { 1, 2, 3 }, 0, () => cfg.MobLevels, v => cfg.MobLevels = v, v => new[] { "", "Verde e amarelo", "Até laranja", "Todos" }[Math.Max(1, Math.Min(3, v))]); y += 24;
+            Lbl("Tecla da mana", 6, y + 3, 90, Theme.Muted);
+            KBox(cfg.RestKey, 98, y, v => cfg.RestKey = v.Trim());
+            Lbl("(opcional: beber)", 162, y + 3, 84, Theme.Muted, 7.5f);
             y += 26;
+
+            y = Section("Saque e bolsa", y);
+            Check("Pegar loot", cfg.AutoLoot, 6, y, v => cfg.AutoLoot = v, 240); y += 24;
+            Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 240); y += 24;
+            // 1.94: abrir mariscos/bolsinhas fora de luta (o addon liga a tecla no WoW; vale depois de /reload)
+            Check("Abrir mariscos e bolsinhas", cfg.OpenBag, 6, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }, 240); y += 24;
+            Lbl("Tecla p/ abrir", 6, y + 3, 90, Theme.Muted);
+            KBox(cfg.KeyOpenBag, 98, y, v => { cfg.KeyOpenBag = v.Trim(); if (cfg.OpenBag) Beacon.SetOpenKey(cfg.KeyOpenBag); });
+            y += 26;
+            Cycler("Abrir a cada", y, new[] { 5, 10, 15, 20, 30, 60 }, 2, () => cfg.OpenBagEveryMin, v => cfg.OpenBagEveryMin = v, v => v + " min (sem luta)"); y += 24;
+
+            y = Section("Teclas do WoW", y);
             Lbl("Interagir", 6, y + 3, 58, Theme.Muted);
             KBox(cfg.InteractKey, 66, y, v => cfg.InteractKey = v);
             Lbl("Último alvo", 124, y + 3, 76, Theme.Muted);
             KBox(cfg.LastTargetKey, 202, y, v => cfg.LastTargetKey = v);
-            y += 30;
-            var od = new DarkCheck { Text = "Só se defender (desmarcado = caça)", Checked = cfg.OnlyDefend, Left = 6, Top = y, Width = 240 };
-            od.CheckedChanged += (s2, e2) => { cfg.OnlyDefend = od.Checked; cfg.Save(); };
-            settings.Controls.Add(od);
-            y += 24;
-            var rb = new DarkCheck { Text = "Descansar antes de puxar", Checked = cfg.RestBeforePull, Left = 6, Top = y, Width = 240 };
-            rb.CheckedChanged += (s2, e2) => { cfg.RestBeforePull = rb.Checked; cfg.Save(); };
-            settings.Controls.Add(rb);
-            y += 26;
-            Lbl("Caça com vida", 6, y + 3, 90, Theme.Muted);
-            var rh = Lbl("", 98, y + 3, 148, Theme.Purple);
-            rh.Cursor = Cursors.Hand;
-            Action showRh = () => rh.Text = "◀ " + cfg.RestHpPct + "% ▶";
-            showRh();
-            rh.MouseDown += (s2, e2) =>
-            {
-                int[] opts = { 50, 60, 70, 80, 90 };
-                int i = Array.IndexOf(opts, cfg.RestHpPct); if (i < 0) i = 2;
-                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
-                cfg.RestHpPct = opts[i]; cfg.Save(); showRh();
-            };
-            y += 24;
-            Lbl("Raio do ponto", 6, y + 3, 90, Theme.Muted);
-            var rr = Lbl("", 98, y + 3, 148, Theme.Purple);
-            rr.Cursor = Cursors.Hand;
-            Action showRr = () => rr.Text = "◀ " + cfg.MaxRoam.ToString("0.0") + " no mapa ▶";
-            showRr();
-            rr.MouseDown += (s2, e2) =>
-            {
-                double[] opts = { 0.8, 1.0, 1.5, 2.0, 3.0 };
-                int i = Array.IndexOf(opts, cfg.MaxRoam); if (i < 0) i = 2;
-                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
-                cfg.MaxRoam = opts[i]; cfg.Save(); showRr();
-            };
-            y += 24;
-            Lbl("Tecla da mana", 6, y + 3, 90, Theme.Muted);
-            KBox(cfg.RestKey, 98, y, v => cfg.RestKey = v.Trim());
-            Lbl("(opcional: beber)", 126, y + 3, 120, Theme.Muted, 7.5f);
-            y += 26;
-            // 1.88: Classe e magias — a lista de magias vem do próprio WoW; cada uma com papel e tecla
-            Lbl("Classe", 6, y + 4, 58, Theme.Muted);
-            var cls = new FlatButton { Accent = Theme.Purple, Bounds = new Rectangle(66, y, 176, 24), Font = Theme.F(8.25f, FontStyle.Bold) };
-            Action showCls = () => cls.Text = (string.IsNullOrEmpty(cfg.ClassSel) ? "Escolher classe" : SpellBook.NameOf(cfg.ClassSel)) + "  ·  magias ▸";
-            showCls();
-            cls.Click += (s2, e2) => OpenSpells(showCls);
-            settings.Controls.Add(cls);
             y += 28;
-            lblSpells = Lbl("", 8, y, 236, Theme.Muted, 7.5f); lblSpells.Height = 28;
-            ShowSpellSummary();
-            y += 30;
-            Lbl("Pedra/poção", 6, y + 3, 76, Theme.Muted);
-            KBox(cfg.KeyStone, 98, y, v => cfg.KeyStone = v.Trim());
-            Lbl("vida < " + cfg.StoneHp + "% na luta", 126, y + 3, 120, Theme.Muted, 7.5f);
-            y += 28;
-            // 1.95: "Fim do mob" (Drenar Vida / Drenar Alma) com o mob abaixo de N% — pedido de 07/12: menos de 15%
-            Lbl("Fim do mob", 6, y + 3, 90, Theme.Muted);
-            var fm = Lbl("", 98, y + 3, 150, Theme.Purple);
-            fm.Cursor = Cursors.Hand;
-            Action showFm = () => fm.Text = "◀ mob < " + cfg.FinisherHp + "% ▶";
-            showFm();
-            fm.MouseDown += (s2, e2) =>
-            {
-                int[] opts = { 10, 15, 20, 25, 30 };
-                int i = Array.IndexOf(opts, cfg.FinisherHp); if (i < 0) i = 1;
-                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
-                cfg.FinisherHp = opts[i]; cfg.Save(); showFm();
-            };
-            y += 24;
-            Lbl("Distância máx.", 6, y + 3, 90, Theme.Muted);
-            var dist = Lbl("", 98, y + 3, 150, Theme.Purple);
-            dist.Cursor = Cursors.Hand;
-            Action showDist = () => dist.Text = new[] { "", "◀ Perto ▶", "◀ Média ▶", "◀ Longe ▶" }[cfg.HuntRange];
-            showDist();
-            dist.Click += (s2, e2) => { cfg.HuntRange = cfg.HuntRange % 3 + 1; cfg.Save(); showDist(); };
-            y += 24;
-            Lbl("Mobs (nível)", 6, y + 3, 90, Theme.Muted);
-            var lv = Lbl("", 98, y + 3, 148, Theme.Purple);
-            lv.Cursor = Cursors.Hand;
-            Action showLv = () => lv.Text = new[] { "", "◀ Verde e amarelo ▶", "◀ Até laranja ▶", "◀ Todos ▶" }[cfg.MobLevels];
-            showLv();
-            lv.Click += (s2, e2) => { cfg.MobLevels = cfg.MobLevels % 3 + 1; cfg.Save(); showLv(); };
-            y += 28;
-            Check("Manter buff", cfg.AutoBuff, 6, y, v => cfg.AutoBuff = v);
-            Check("Reviver pet", cfg.AutoPet, 124, y, v => cfg.AutoPet = v, 122);
-            y += 24;
-            Check("Pegar loot", cfg.AutoLoot, 6, y, v => cfg.AutoLoot = v);
-            Check("Voltar ao ponto", cfg.ReturnHome, 124, y, v => cfg.ReturnHome = v, 122);
-            y += 24;
-            Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 240);
-            y += 24;
-            // 1.94: abrir mariscos/bolsinhas fora de luta (o addon liga a tecla no WoW; vale depois de /reload)
-            Check("Abrir itens da bolsa (mariscos…)", cfg.OpenBag, 6, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }, 240);
-            y += 24;
-            Lbl("Tecla p/ abrir", 6, y + 3, 90, Theme.Muted);
-            KBox(cfg.KeyOpenBag, 98, y, v => { cfg.KeyOpenBag = v.Trim(); if (cfg.OpenBag) Beacon.SetOpenKey(cfg.KeyOpenBag); });
-            var ob = Lbl("", 170, y + 3, 80, Theme.Purple);
-            ob.Cursor = Cursors.Hand;
-            Action showOb = () => ob.Text = "◀ " + cfg.OpenBagEveryMin + " min ▶";
-            showOb();
-            ob.MouseDown += (s2, e2) =>
-            {
-                int[] opts = { 5, 10, 15, 20, 30, 60 };
-                int i = Array.IndexOf(opts, cfg.OpenBagEveryMin); if (i < 0) i = 2;
-                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
-                cfg.OpenBagEveryMin = opts[i]; cfg.Save(); showOb();
-            };
-            y += 26;
-            Lbl("Tecla do buff", 6, y + 4, 80, Theme.Muted);
-            boxBuff = KBox(cfg.BuffKey, 88, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
-            lblBuffMark = Lbl("", 116, y + 4, 130, Theme.Muted);
-            y += 22;
-            Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
-            lblPetMark = Lbl("", 176, y + 4, 70, Theme.Muted);
-            y += 24;
-            var al = new DarkCheck { Text = "Alarme se morrer ou desconectar", Checked = cfg.AlarmSound, Left = 6, Top = y, Width = 240 };
-            al.CheckedChanged += (s2, e2) => { cfg.AlarmSound = al.Checked; cfg.Save(); };
-            settings.Controls.Add(al);
-            y += 24;
+
+            y = Section("Avisos", y);
+            Check("Alarme se morrer ou desconectar", cfg.AlarmSound, 6, y, v => cfg.AlarmSound = v, 240); y += 24;
+
+            y = Section("Aprendizado", y);
             Lbl("O que ele já aprendeu jogando", 6, y + 3, 180, Theme.Text);
             var zr = new FlatButton { Text = "Zerar", Accent = Theme.Red, Bounds = new Rectangle(188, y, 54, 22), Font = Theme.F(8f, FontStyle.Bold) };
-            settings.Controls.Add(zr);
+            host.Controls.Add(zr);
             y += 24;
             lblLearn = Lbl("", 8, y, 234, Theme.Muted, 7.5f);
             lblLearn.Height = 44;
@@ -797,11 +692,54 @@ namespace NvsHunting
                 if (bot.State != RunState.Stopped) { AddLog("Pare o bot antes de zerar o aprendizado", LogKind.Warn); return; }
                 bot.ResetLearning(); lblLearn.Text = bot.LearnSummary; AddLog("Aprendizado zerado — ele recomeça a aprender na próxima caçada", LogKind.Good);
             };
-            y += 48;
+            y += 46;
             var up = new FlatButton { Text = "Procurar atualização", Accent = Theme.Fel, Bounds = new Rectangle(6, y, 136, 22), Font = Theme.F(8f, FontStyle.Bold) };
             up.Click += (s2, e2) => Background("Atualização", CheckUpdate);
-            settings.Controls.Add(up);
+            host.Controls.Add(up);
             Lbl("v" + Program.Version + " instalada", 148, y + 3, 96, Theme.Muted);
+        }
+
+        // 2.18: aba Classe — classe e magias (abre a caixa de magias), ataque, emergência, buff e pet
+        void BuildClass()
+        {
+            host = classPanel;
+            int y = 6;
+            y = Section("Classe e magias", y);
+            var cls = new FlatButton { Accent = Theme.Purple, Bounds = new Rectangle(6, y, 236, 26), Font = Theme.F(8.25f, FontStyle.Bold) };
+            Action showCls = () => cls.Text = (string.IsNullOrEmpty(cfg.ClassSel) ? "Escolher classe" : SpellBook.NameOf(cfg.ClassSel)) + "  ·  magias ▸";
+            showCls();
+            cls.Click += (s2, e2) => OpenSpells(showCls);
+            host.Controls.Add(cls);
+            y += 30;
+            lblSpells = Lbl("", 8, y, 236, Theme.Muted, 7.5f); lblSpells.Height = 30;
+            ShowSpellSummary();
+            y += 32;
+
+            y = Section("Ataque", y);
+            Lbl("Ataques", 6, y + 3, 58, Theme.Muted);
+            boxOpener = Box(cfg.KeyOpener, 66, y, 50, v => cfg.KeyOpener = v);
+            Lbl("Loop", 130, y + 3, 34, Theme.Muted);
+            boxLoop = KBox(cfg.KeyLoop, 166, y, v => cfg.KeyLoop = v);
+            y += 26;
+            // 1.95: "Fim do mob" (Drenar Vida / Drenar Alma) com o mob abaixo de N%
+            Cycler("Fim do mob", y, new[] { 10, 15, 20, 25, 30 }, 1, () => cfg.FinisherHp, v => cfg.FinisherHp = v, v => "mob < " + v + "%"); y += 24;
+
+            y = Section("Emergência", y);
+            Lbl("Pedra/poção", 6, y + 3, 76, Theme.Muted);
+            KBox(cfg.KeyStone, 98, y, v => cfg.KeyStone = v.Trim());
+            Lbl("vida < " + cfg.StoneHp + "%", 162, y + 3, 84, Theme.Muted, 7.5f);
+            y += 26;
+
+            y = Section("Buff e pet", y);
+            Check("Manter buff", cfg.AutoBuff, 6, y, v => cfg.AutoBuff = v, 240); y += 24;
+            Lbl("Tecla do buff", 6, y + 4, 90, Theme.Muted);
+            boxBuff = KBox(cfg.BuffKey, 98, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
+            lblBuffMark = Lbl("", 162, y + 4, 84, Theme.Muted, 7.5f);
+            y += 26;
+            Check("Reviver / chamar o pet", cfg.AutoPet, 6, y, v => cfg.AutoPet = v, 240); y += 24;
+            Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
+            lblPetMark = Lbl("", 176, y + 4, 70, Theme.Muted);
+            y += 24;
             UpdateMarks();
         }
 
@@ -1151,7 +1089,9 @@ namespace NvsHunting
             Card(g, new Rectangle(12, cy0, cw, ch), live ? "DESDE " + bot.HuntStart.ToString("HH:mm") : "TEMPO", string.Format("{0}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds), Theme.Text);
             Card(g, new Rectangle(75, cy0, cw, ch), "MOBS", bot.Kills.ToString(), Theme.Purple);
             Spark(g, new RectangleF(75 + 32, cy0 + 20, 22, 14), bot.KillTimes);
-            Card(g, new Rectangle(138, cy0, cw, ch), "EXP", ((long)Math.Round(Anim.Ease("xp", bot.Xp, 5))).ToString("N0"), Theme.Fel);   // o número conta até o valor novo
+            // 2.18: cartão ALMAS no lugar do EXP total (o EXP total continua na régua)
+            int shn = bot.Snap.Shards;
+            Card(g, new Rectangle(138, cy0, cw, ch), "ALMAS", shn >= 0 ? shn + "/" + Bot.MaxShards : "—", shn == 0 ? Theme.Red : shn >= Bot.MaxShards ? Theme.Amber : Theme.Purple);
             double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
             string xph = hours > 0.005 ? (bot.Xp / hours).ToString("N0") : "—";
             string cmp = "";
@@ -1162,7 +1102,7 @@ namespace NvsHunting
                 float k = (float)(sinceXp / 2.5);
                 using (var f = Theme.F(8.5f + (k < 0.15f ? (0.15f - k) * 16 : 0), FontStyle.Bold))
                 using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
-                    g.DrawString("+" + bot.LastXpGain, f, b, 160, cy0 + 2 - 8 * k);
+                    g.DrawString("+" + bot.LastXpGain, f, b, 222, cy0 + 2 - 8 * k);
             }
 
             // nível (barra roxa de EXP do WoW, com brilho correndo) + ouro / itens na mesma faixa
@@ -1368,6 +1308,8 @@ namespace NvsHunting
             else { txt(History.Money(bot.Copper), Theme.Amber, true); txt(bot.Items + " it.", Theme.Muted, false); }
             if (bot.Deaths > 0) txt(bot.Deaths + "✝", Theme.Red, true);
             sep();
+            int rp = bot.RoutePoint, rn = rp >= 0 ? Bot.ParseRoute(cfg.Route).Count : 0;   // 2.18: ponto da rota na régua
+            if (rp >= 0 && rn > 0) { txt("Ponto", Theme.Muted, false); txt((rp + 1) + "/" + rn, Theme.Fel, true); sep(); }
             if (sn.HomeDist >= 0) { txt("⌂", Theme.Fel, true); txt(sn.HomeDist.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), sn.HomeDist <= 0.4 ? Theme.Fel : Theme.Amber, false); sep(); }
             double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
             if (sinceXp < 2.5 && bot.LastXpGain > 0)   // "+139" pulando em cima do número de EXP
@@ -1468,7 +1410,7 @@ namespace NvsHunting
             else
             {
                 Bounds = normalBounds;
-                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet, tabRoute }) c.Visible = true;
+                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet, tabRoute, tabClass }) c.Visible = true;
                 UpdateTabs();
             }
             SetLayered(on);
@@ -1679,7 +1621,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.17";
+        public const string Version = "2.18";
         [STAThread]
         static void Main(string[] args)
         {
