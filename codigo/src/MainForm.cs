@@ -1469,28 +1469,13 @@ namespace NvsHunting
                     rx -= 12;
                 }
             };
-            num("NÍVEL", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—", Theme.Text);
+            num("UPA EM", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—", Theme.Purple);   // 3.07: tempo para subir de nível
             num("MOBS", bot.Kills.ToString(), Theme.Text);
             float expX = rx;
             num("EXP", bot.Xp > 0 ? Short(bot.Xp) : "—", Theme.Text);
             num("EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Fel);
             num("BUFF", sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted);
-            {
-                bool fighting = st != RunState.Stopped && (sn.Combat || sn.TargetHp > 0), rl = fighting && bot.RiskLive;
-                int risk = bot.Risk;
-                string rt = !fighting ? "—" : !rl ? "…" : risk >= 2 ? "Alto" : risk == 1 ? "Médio" : "Baixo";
-                Color rc = !rl ? Theme.Panel2 : risk >= 2 ? Theme.Red : risk == 1 ? Theme.Amber : Theme.Fel;
-                using (var fl = Theme.F(6.5f, FontStyle.Bold)) using (var fv = Theme.F(8f, FontStyle.Bold))
-                {
-                    float w = Math.Max(g.MeasureString("RISCO", fl).Width, g.MeasureString(rt, fv).Width + 12);
-                    rx -= w;
-                    using (var b = new SolidBrush(Theme.Muted)) g.DrawString("RISCO", fl, b, rx, cy - 16);
-                    var pr = new RectangleF(rx, cy - 3, g.MeasureString(rt, fv).Width + 12, 17);
-                    using (var p = Theme.Round(pr, 5)) using (var b = new SolidBrush(rc)) g.FillPath(b, p);
-                    using (var b = new SolidBrush(rl ? Theme.OnPill : Theme.Muted)) g.DrawString(rt, fv, b, pr.X + 6, pr.Y + 1);
-                    rx -= 14;
-                }
-            }
+            // 3.07: RISCO saiu da barra pequena (pedido); continua no cartão Luta da janela
             vsep(rx); rx -= 12;
 
             // barras
@@ -1777,7 +1762,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.06";
+        public const string Version = "3.07";
         [STAThread]
         static void Main(string[] args)
         {
