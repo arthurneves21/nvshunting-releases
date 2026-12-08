@@ -1257,6 +1257,23 @@ namespace NvsHunting
             using (var p = Theme.Round(r, rad)) using (var b = new SolidBrush(Theme.Panel)) using (var pen = new Pen(Theme.Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
         }
 
+        // 3.13 (pedido de 08/12: "a barra azul da mana indo e voltando"): o que a TELA mostra é a mediana do último 1 s
+        // (uma leitura errada solta não pisca a barra) e, se uma leitura falha, segura o último valor bom por até 2,5 s.
+        // Só visual — o bot continua decidindo com a leitura da hora.
+        readonly Dictionary<string, List<KeyValuePair<DateTime, double>>> steadyHist = new Dictionary<string, List<KeyValuePair<DateTime, double>>>();
+        double Steady(string key, double v)
+        {
+            List<KeyValuePair<DateTime, double>> h;
+            if (!steadyHist.TryGetValue(key, out h)) steadyHist[key] = h = new List<KeyValuePair<DateTime, double>>();
+            var now = DateTime.Now;
+            if (v >= 0) h.Add(new KeyValuePair<DateTime, double>(now, v));
+            h.RemoveAll(kv => (now - kv.Key).TotalSeconds > 2.5);
+            if (h.Count == 0) return v;
+            var recent = h.Where(kv => (now - kv.Key).TotalSeconds <= 1.0).Select(kv => kv.Value).OrderBy(x => x).ToList();
+            if (recent.Count == 0) return h[h.Count - 1].Value;          // leitura falhou agora: mostra a última boa
+            return recent[recent.Count / 2];
+        }
+
         static string Short(double v)
         {
             if (v >= 10000) return ((int)Math.Round(v / 1000)).ToString() + "k";
@@ -1325,7 +1342,7 @@ namespace NvsHunting
             }
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
             string[] names = { "Você", "Mana", "Pet", "Mob" };
-            double[] vals = { sn.Hp, sn.Mana, sn.PetHp, sn.TargetHp };
+            double[] vals = { Steady("hp", sn.Hp), Steady("mana", sn.Mana), Steady("pet", sn.PetHp), sn.TargetHp };
             Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
             using (var f = Theme.F(8f)) using (var fb = Theme.F(8f, FontStyle.Bold))
                 for (int i = 0; i < 4; i++)
@@ -1510,7 +1527,7 @@ namespace NvsHunting
             float barsW = 190, bx = rx - barsW;
             // 3.09: vida do mob saiu da barra pequena (pedido) — só Você, Mana e Pet
             string[] names = { "Você", "Mana", "Pet" };
-            double[] vals = { sn.Hp, sn.Mana, sn.PetHp };
+            double[] vals = { Steady("hp", sn.Hp), Steady("mana", sn.Mana), Steady("pet", sn.PetHp) };
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
             Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp) };
             float rowH = Math.Min(14, (H - 10) / 3f), y0 = cy - rowH * 1.5f;
@@ -1791,7 +1808,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.12";
+        public const string Version = "3.13";
         [STAThread]
         static void Main(string[] args)
         {
