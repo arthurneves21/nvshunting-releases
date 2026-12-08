@@ -2994,9 +2994,25 @@ namespace NvsHunting
         {
             bool soul = finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
             if (!soul) return true;
-            if (Shards >= MaxShards) { WarnOnce("shardsfull", "Li " + Shards + " almas (máx. 14) — não preciso de Drenar Alma agora", 600); return false; }
-            if (Shards >= 0) return true;
-            return killsSinceSoul >= finisherEvery - 1;
+            // 2.17: bug de 08/12 "não está respeitando o limite de 14 almas, temos 15": sem conseguir ler o número ele
+            // drenava a cada 3 mobs às cegas, e a última leitura podia estar velha. Agora lê de novo na hora (2 leituras
+            // iguais) e, sem leitura, NÃO drena.
+            int a = -1, b = -1;
+            if (cfg.HasPetSlot)
+            {
+                a = GameText.ReadButtonCount(Cap(), cfg.PetSlotX, cfg.PetSlotY);
+                b = GameText.ReadButtonCount(Cap(), cfg.PetSlotX, cfg.PetSlotY);
+            }
+            if (a >= 0 && a == b) Shards = a;
+            else if (a >= 0 && b >= 0) Shards = Math.Max(a, b);   // leituras diferentes: fica com a maior (mais seguro)
+            if (Shards < 0 || (a < 0 && b < 0))
+            {
+                WarnOnce("shardsunk", cfg.HasPetSlot ? "Não consegui ler quantas almas tenho (número em cima do botão do pet) — não uso Drenar Alma às cegas"
+                                                     : "Para o Drenar Alma respeitar o máximo de 14 almas, marque o botão do pet (mouse em cima + F8)", 300);
+                return false;
+            }
+            if (Shards >= MaxShards) { WarnOnce("shardsfull", "Li " + Shards + " almas (máx. 14) — não uso Drenar Alma agora", 600); return false; }
+            return true;
         }
         bool soulThisFight;
         public int LifeTapsUsed { get { return lifeTaps; } }
@@ -3183,7 +3199,7 @@ namespace NvsHunting
                 Wait(200);
                 var g = Cap();
                 double t = Vision.TargetHp(g);
-                if (t <= 0) { killsSinceSoul = -1; SoulsDrained++; return; }     // morreu canalizando (o kill conta no laço da luta)
+                if (t <= 0) { killsSinceSoul = -1; SoulsDrained++; if (Shards >= 0) Shards++; return; }     // morreu canalizando (o kill conta no laço da luta)
                 if (t < last - 0.004) { last = t; lastDrop = DateTime.Now; }
                 double me = Vision.PlayerHp(g);
                 if ((DateTime.Now - lastDrop).TotalSeconds > 4 || (me >= 0 && me < cfg.StoneHp / 100.0)) break;   // não está pegando / vida baixa

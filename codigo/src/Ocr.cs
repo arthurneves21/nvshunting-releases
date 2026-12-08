@@ -156,7 +156,7 @@ namespace NvsHunting
         {
             if (f == null || !WinOcr.Available || double.IsNaN(refX) || double.IsNaN(refY)) return -1;
             int cx = f.X(refX, Anchor.Center), cy = f.Y(refY), h = Math.Max(6, f.L(Ref.IconSize) / 2);
-            var r = Rectangle.FromLTRB(cx - h / 3, cy - 1, cx + h + 3, cy + h + 4);
+            var r = Rectangle.FromLTRB(cx - h / 2 - 2, cy - 1, cx + h + 3, cy + h + 4);   // 2.17: mais largo à esquerda — "15" (2 dígitos) no a-3, foto de 08/12
             r.Intersect(new Rectangle(0, 0, f.W, f.H));
             if (r.Width < 6 || r.Height < 6) return -1;
             foreach (int thr in new[] { 175, 135, 205 })
