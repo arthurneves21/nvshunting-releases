@@ -1377,7 +1377,7 @@ namespace NvsHunting
             if (home.HasValue && HasPos)
             {
                 if (DateTime.Now >= leashCheckAt) { leashCheckAt = DateTime.Now.AddSeconds(3); ReadPos(1); }
-                double hd = Snap.HomeDist;
+                double hd = LeashDist();   // 2.09: na rota, distância até o caminho entre os pontos
                 if (hd > cfg.MaxRoam) { if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.0} do ponto inicial (limite {1:0.0}) — não puxo nada até voltar", hd, cfg.MaxRoam), LogKind.Warn); } return null; }
                 if (far && hd > cfg.MaxRoam * 0.6) far = false;   // perto do limite: nada de ir buscar mob longe
                 // perto de onde já morreu (guardas/elites): não puxa nem anda para lá
@@ -1535,6 +1535,21 @@ namespace NvsHunting
         bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 1 && !cfg.OnlyDefend && HasPos; } }
         DateTime wpArrivedAt = DateTime.MinValue;
         bool routeWalking;   // andando de um ponto da rota para outro
+        MapPos? legFrom;     // 2.09: de onde saiu o trecho atual da rota (ponto anterior ou onde apertou Iniciar)
+
+        // 2.09: pedido de 08/12 "enquanto vai para o waypoint, vê um mob que dá para atacar, mata, depois continua".
+        // O limite de distância (Distância máx. do ponto) era medido até o ponto de DESTINO: no meio do caminho ele ficava
+        // "longe demais" e não puxava nada. Na rota, mede até o trecho (linha entre o ponto anterior e o próximo).
+        double LeashDist()
+        {
+            double hd = Snap.HomeDist;
+            if (!RouteActive || !legFrom.HasValue || !home.HasValue || !lastPos.HasValue) return hd;
+            var p = lastPos.Value; var a = legFrom.Value; var b = home.Value;
+            double vx = b.X - a.X, vy = b.Y - a.Y, len2 = vx * vx + vy * vy;
+            double t = len2 < 1e-9 ? 0 : Math.Max(0, Math.Min(1, ((p.X - a.X) * vx + (p.Y - a.Y) * vy) / len2));
+            double dx = p.X - (a.X + t * vx), dy = p.Y - (a.Y + t * vy);
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
 
         // 2.03: pedido de 07/12 "na ida para o ponto ele também pode verificar se aparece algum mob": andando entre os pontos,
         // um mob escolhível perto (mesmas regras de sempre: nível, ninguém batendo nele, raio) faz parar e caçar.
@@ -1683,6 +1698,7 @@ namespace NvsHunting
             int n = routePts.Count; if (n < 2) return;
             int next = cfg.RouteBackForth ? Math.Max(0, Math.Min(n - 1, wpIdx + wpDir)) : (wpIdx + 1) % n;
             if (cfg.RouteBackForth && (wpIdx + wpDir >= n || wpIdx + wpDir < 0)) { wpDir = -wpDir; next = wpIdx + wpDir; }
+            legFrom = routePts[wpIdx];
             wpIdx = next; home = routePts[next]; homeFacing = double.NaN; journal.Clear();
         }
         public int RoutePoint { get { return state != RunState.Stopped && RouteActive ? wpIdx : -1; } }   // 2.02: ponto atual (aba Rota)
@@ -1738,6 +1754,7 @@ namespace NvsHunting
             routePts.AddRange(pts);
             Log(string.Format((string.IsNullOrEmpty(cfg.RouteName) ? "Rota" : "Rota \"" + cfg.RouteName + "\"") + ": {0} ponto(s), {1} — caço em cada ponto; sem mob à vista, vou direto para o próximo", pts.Count,
                 pts.Count == 1 ? "fico no ponto 1" : cfg.RouteBackForth ? "bate e volta (volta pelos mesmos pontos ao contrário)" : "no último volto direto para o ponto 1"), LogKind.Good);
+            legFrom = home;   // trecho 1: de onde apertou Iniciar até o ponto 1
             wpIdx = 0; home = routePts[0]; homeFacing = double.NaN; journal.Clear();
             var s0 = Snap; s0.Home = home.Value.ToString();
             Step = "Indo para o ponto 1";
@@ -1759,6 +1776,7 @@ namespace NvsHunting
                 else if (next < 0) { wpDir = 1; next = 1; }
             }
             else next = (wpIdx + 1) % n;
+            legFrom = routePts[wpIdx];
             wpIdx = next; emptyLooks = 0;
             home = routePts[next]; homeFacing = double.NaN; journal.Clear();
             var s = Snap; s.Home = home.Value.ToString();
