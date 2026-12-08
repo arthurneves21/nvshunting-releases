@@ -537,7 +537,7 @@ namespace NvsHunting
             t.Left = r - t.Width;
             t.SizeChanged += (s, e) => t.Left = r - t.Width;
             t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
-            host.Controls.Add(t); return t;
+            host.Controls.Add(t); t.BringToFront(); return t;
         }
 
         // linha "nome .......... [chave]"
@@ -553,12 +553,14 @@ namespace NvsHunting
         // linha "nome ........ ◀ valor ▶" (clique na metade direita sobe; na esquerda ou botão direito desce)
         Label Cycler<T>(string label, int y, T[] opts, int defIdx, Func<T> get, Action<T> set, Func<T, string> fmt)
         {
-            RowLbl(label, y);
+            var name = RowLbl(label, y);
             var v = new Label { AutoSize = true, Top = y + 4, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold), Cursor = Cursors.Hand };
             int right = host.Width - 12;
-            v.SizeChanged += (s, e) => v.Left = right - v.Width;
-            Action show = () => { v.Text = "◀ " + fmt(get()) + " ▶"; v.Left = right - v.Width; };
-            host.Controls.Add(v);
+            // 3.04: o nome da linha não pode passar por cima do valor (o rótulo transparente cobria o começo do valor)
+            Action fitName = () => { v.Left = right - v.Width; name.Width = Math.Max(40, v.Left - 12 - 6); };
+            v.SizeChanged += (s, e) => fitName();
+            Action show = () => { v.Text = "◀ " + fmt(get()) + " ▶"; fitName(); };
+            host.Controls.Add(v); v.BringToFront();
             show();
             v.MouseDown += (s2, e2) =>
             {
@@ -1759,7 +1761,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.03";
+        public const string Version = "3.04";
         [STAThread]
         static void Main(string[] args)
         {
