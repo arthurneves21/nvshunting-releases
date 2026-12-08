@@ -617,6 +617,9 @@ namespace NvsHunting
             y += 26;
             Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto 1; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
             y += 58;
+            // 2.08: de onde vem a posição (farol do addon / minimapa / nada), ao vivo
+            lblPos = Lbl("", 6, y, 240, Theme.Muted, 7.5f); lblPos.Height = 30;
+            y += 32;
             // 2.02: lista dos pontos da rota (ver, subir/descer, apagar um)
             routeList = new Panel { Left = 0, Top = y, Width = W - 24, Height = 10, BackColor = Theme.Panel };
             host.Controls.Add(routeList);
@@ -776,7 +779,7 @@ namespace NvsHunting
 
         TextBox boxOpener, boxLoop, boxBuff; Label lblSpells, lblRoute; SpellsForm spellsForm;
 
-        Panel routeList; int routeShownAt = -2;
+        Panel routeList; int routeShownAt = -2; Label lblPos;
 
         void ShowRoute()
         {
@@ -907,6 +910,12 @@ namespace NvsHunting
         void Refresh2()
         {
             if (tab == 2 && routeList != null && bot.RoutePoint != routeShownAt) ShowRoute();   // 2.02: marca o ponto atual
+            if (tab == 2 && lblPos != null)
+            {
+                string ps = bot.PosStatus;
+                string t = "Posição agora: " + (ps.Length == 0 ? "— (deixe o WoW na frente)" : ps);
+                if (lblPos.Text != t) { lblPos.Text = t; lblPos.ForeColor = ps.StartsWith("✔ Farol") ? Theme.Fel : ps.StartsWith("✔") ? Theme.Amber : ps.Length == 0 ? Theme.Muted : Theme.Red; }
+            }
             if (lblLearn != null && DateTime.Now >= nextLearnShow)
             {
                 nextLearnShow = DateTime.Now.AddSeconds(3);
@@ -1642,7 +1651,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.07";
+        public const string Version = "2.08";
         [STAThread]
         static void Main(string[] args)
         {

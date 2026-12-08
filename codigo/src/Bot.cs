@@ -100,6 +100,7 @@ namespace NvsHunting
                         Hp = Vision.PlayerHp(f), Pos = old.Pos, Home = old.Home, HomeDist = old.HomeDist, WowFocused = true, Shards = Shards
                     };
                     if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(4); ReadShards(f); }
+                    if (DateTime.Now >= nextPosStatus) { nextPosStatus = DateTime.Now.AddSeconds(2); UpdatePosStatus(f); }
                     FeedRadar(f);
                 }
                 catch { }
@@ -1584,15 +1585,28 @@ namespace NvsHunting
             return false;
         }
 
+        // 2.08: de onde vem a posição agora (aba Rota mostra ao vivo) — o farol nunca foi visto no jogo do usuário
+        public volatile string PosStatus = "";
+        DateTime nextPosStatus = DateTime.MinValue;
+        void UpdatePosStatus(Frame f)
+        {
+            MapPos p; double fa;
+            if (Beacon.Read(f, out p, out fa)) { PosStatus = "✔ Farol do addon: " + p; return; }
+            var c = WinOcr.Available ? GameText.ReadCoords(f) : null;
+            if (c.HasValue) { PosStatus = "✔ Minimapa: " + c.Value + " (sem o farol do addon)"; return; }
+            PosStatus = Beacon.ColorsOff ? "✖ Farol com cores erradas (Gamma/Brilho do WoW)" : "✖ Sem posição: farol do addon não aparece e não li o minimapa";
+        }
+
         // 2.06: lê a posição com até 4 tentativas (a leitura do minimapa às vezes falha num quadro só)
         MapPos? PosNow()
         {
             for (int i = 0; i < 4; i++)
             {
                 MapPos p; double fa; var f = Cap();
-                if (Beacon.Read(f, out p, out fa)) return p;
+                if (Beacon.Read(f, out p, out fa)) { PosStatus = "✔ Farol do addon: " + p; return p; }
                 var c = WinOcr.Available ? GameText.ReadCoords(f) : null;
-                if (c.HasValue) return c;
+                if (c.HasValue) { PosStatus = "✔ Minimapa: " + c.Value + " (sem o farol do addon)"; return c; }
+                if (i == 3) UpdatePosStatus(f);
                 Wait(250);
             }
             return null;

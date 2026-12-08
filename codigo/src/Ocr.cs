@@ -207,10 +207,13 @@ namespace NvsHunting
             if (f == null || !WinOcr.Available) return null;
             var r = Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1));
             // 1.85: se a 1ª leitura falha, tenta outro corte de cor e outro tamanho (fundo claro do mapa atrapalha)
-            int[][] tries = { new[] { 70, 4 }, new[] { 110, 5 }, new[] { 50, 3 } };
+            // 2.08: 4ª tentativa com um corte mais justo (sem a borda de bronze do minimapa em cima: print de 07/12, texto em y 217–226)
+            var rTight = Rectangle.FromLTRB(r.Left, f.Y(Ref.CoordY0 + 4), r.Right, r.Bottom);
+            int[][] tries = { new[] { 70, 4, 0 }, new[] { 110, 5, 0 }, new[] { 50, 3, 0 }, new[] { 120, 6, 1 } };
             foreach (var t in tries)
             {
                 int thr = t[0];
+                if (t[2] == 1) r = rTight;
                 using (var bmp = WinOcr.Prepare(f, r, c =>
                 {
                     int mn = Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c)));
