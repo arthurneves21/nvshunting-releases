@@ -3246,8 +3246,10 @@ namespace NvsHunting
         double Need(int i)
         {
             var v = fightCosts.Select(c => c[i]).Where(x => !double.IsNaN(x)).ToList();
-            if (v.Count == 0) return ResDefault[i];
-            return Math.Max(0.25, Math.Min(0.95, v.Average() * 1.3 + ResMargin[i]));
+            double n = v.Count == 0 ? ResDefault[i] : Math.Max(0.25, Math.Min(0.95, v.Average() * 1.3 + ResMargin[i]));
+            // 3.10: piso de mana escolhido nos Ajustes ("Só caça com mana acima de"; 0 = Auto = só o aprendido)
+            if (i == 1 && cfg.RestManaPct > 0) n = Math.Max(n, cfg.RestManaPct / 100.0);
+            return n;
         }
 
         // true = pode puxar. false = descansando (Step mostra o porquê).

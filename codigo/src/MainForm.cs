@@ -622,6 +622,7 @@ namespace NvsHunting
             var c2 = OpenCard(outer, "Descanso e risco");
             y = 28;
             Cycler("Só caça com vida acima de", y, new[] { 50, 60, 70, 80, 90 }, 2, () => cfg.RestHpPct, v => cfg.RestHpPct = v, v => v + "%"); y += 26;
+            Cycler("Só caça com mana acima de", y, new[] { 0, 30, 40, 50, 60 }, 0, () => cfg.RestManaPct, v => cfg.RestManaPct = v, v => v == 0 ? "Auto" : v + "%"); y += 26;
             Toggle("Descansar antes de puxar outro mob", cfg.RestBeforePull, y, v => cfg.RestBeforePull = v); y += 26;
             RowLbl("Tecla de comer/beber (opcional)", y); KBox(cfg.RestKey, y, v => cfg.RestKey = v.Trim()); y += 26;
             RowLbl("Tecla da Pedra de Vida/poção", y); KBox(cfg.KeyStone, y, v => cfg.KeyStone = v.Trim()); y += 26;
@@ -1765,7 +1766,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.09";
+        public const string Version = "3.10";
         [STAThread]
         static void Main(string[] args)
         {
