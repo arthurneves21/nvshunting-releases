@@ -1391,15 +1391,16 @@ namespace NvsHunting
         DateTime groupSeenAt = DateTime.MinValue, groupWaitSince = DateTime.MinValue;
         bool GroupWait()
         {
+            if (!cfg.GroupAvoid) return false;   // 3.00: chave "Não puxar mob em grupo" desligada
             if ((DateTime.Now - groupSeenAt).TotalSeconds > 2) { groupWaitSince = DateTime.MinValue; return false; }
             if (groupWaitSince == DateTime.MinValue)
             {
                 groupWaitSince = DateTime.Now;
-                Log("Mobs juntos — não puxo o grupo; espero eles se separarem para pegar um sozinho (até 25 s)", LogKind.Info);
+                Log("Mobs juntos — não puxo o grupo; espero eles se separarem para pegar um sozinho (até " + cfg.GroupWaitSec + " s)", LogKind.Info);
             }
-            if ((DateTime.Now - groupWaitSince).TotalSeconds > 25)
+            if ((DateTime.Now - groupWaitSince).TotalSeconds > cfg.GroupWaitSec)
             {
-                if ((DateTime.Now - groupWaitSince).TotalSeconds < 26) Log("Continuam juntos — deixo esse grupo para lá", LogKind.Info);
+                if ((DateTime.Now - groupWaitSince).TotalSeconds < cfg.GroupWaitSec + 1) Log("Continuam juntos — deixo esse grupo para lá", LogKind.Info);
                 return false;
             }
             Step = "Esperando os mobs se separarem";
@@ -2703,7 +2704,7 @@ namespace NvsHunting
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
             reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false;
-            dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0;
+            dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             int iter = 0;
             while (true)
             {
@@ -3055,6 +3056,11 @@ namespace NvsHunting
         // de emergência deixam de esperar a vida chegar no limite (entram com vida < 60%).
         readonly List<KeyValuePair<DateTime, double>> meHistF = new List<KeyValuePair<DateTime, double>>(), mobHistF = new List<KeyValuePair<DateTime, double>>();
         bool dangerNow, dangerLogged;
+        public volatile int Risk;                               // 3.00: 0 baixo, 1 médio, 2 alto (vale se RiskAt for recente)
+        public volatile float TtdSec = float.NaN, TtkSec = float.NaN;   // segundos até eu cair / o mob cair (NaN = sem ritmo)
+        public DateTime RiskAt = DateTime.MinValue;
+        public bool RiskLive { get { return (DateTime.Now - RiskAt).TotalSeconds < 3; } }
+        public bool StoneReady { get { return !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext; } }
         int attackers; DateTime attackersAt = DateTime.MinValue;
         static double RatePerSec(List<KeyValuePair<DateTime, double>> h)
         {
@@ -3081,6 +3087,10 @@ namespace NvsHunting
             double ttd = rMe > 0.005 && me > 0 ? me / rMe : double.PositiveInfinity;
             double ttk = rMob > 0.003 ? mob / rMob : double.PositiveInfinity;
             dangerNow = me >= 0 && me < 0.85 && (ttd < ttk * 1.3 || (attackers >= 1 && rMe > 0.02));
+            // 3.00: para a tela (cartão Luta / régua): risco e os tempos estimados
+            TtdSec = double.IsInfinity(ttd) ? float.NaN : (float)ttd; TtkSec = double.IsInfinity(ttk) ? float.NaN : (float)ttk;
+            Risk = dangerNow ? 2 : (ttd < ttk * 2.2 || attackers >= 1 || (me >= 0 && me < 0.45)) ? 1 : 0;
+            RiskAt = now;
             if (dangerNow && !dangerLogged)
             {
                 dangerLogged = true;
@@ -3101,7 +3111,7 @@ namespace NvsHunting
         // pedra/poção é item: vale mesmo silenciado (atordoado não)
         bool UseStoneIfLow(double me)
         {
-            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < 0.60)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
+            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
             {
                 Key(cfg.KeyStone);
                 Log(string.Format("Vida em {0:0}% — Pedra de Vida/poção ({1})", me * 100, cfg.KeyStone), LogKind.Action);
@@ -3118,7 +3128,7 @@ namespace NvsHunting
 
         bool WarlockFight2(Frame f, double targetHp, double me, double pet)
         {
-            if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < 0.60)) && DateTime.Now >= emergNext)
+            if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= emergNext)
             {
                 // 1.88: cura da classe (Classe e magias → Emergência): conjura e espera o tempo dela
                 if (!WaitCc(cfg.KeyEmerg)) return true;

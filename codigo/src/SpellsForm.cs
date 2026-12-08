@@ -799,7 +799,7 @@ namespace NvsHunting
             if (f != null) { try { f.ActiveControl = null; Native.SetFocus(f.Handle); } catch { } }
         }
 
-        void Fit()
+        internal void Fit()
         {
             using (var g = CreateGraphics())
             {

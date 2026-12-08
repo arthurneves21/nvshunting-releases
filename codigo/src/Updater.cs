@@ -102,7 +102,7 @@ namespace NvsHunting
             string got = ExeVersion(exe);
             if (got != null && Compare(got, remote) < 0)
             {
-                log("O GitHub ainda entregou a versão antiga (v" + got + "). Tente de novo em 5 min (Avisos → Procurar atualização).", LogKind.Warn);
+                log("O GitHub ainda entregou a versão antiga (v" + got + "). Ele tenta de novo quando você abrir o app outra vez.", LogKind.Warn);
                 return false;
             }
 

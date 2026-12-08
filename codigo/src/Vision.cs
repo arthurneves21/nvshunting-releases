@@ -123,7 +123,7 @@ namespace NvsHunting
         // faixas de ~190 px, ~60 px uma da outra). Procura numa área larga em volta do centro; tamanhos em pixels de referência.
         public const int LocX0 = 560, LocX1 = 1360, LocY0 = 140, LocY1 = 780, LocMinLine = 140, LocGapMin = 35, LocGapMax = 120;
         // Faixa compacta do app (1.65, uma linha só — régua): à direita do rastreador de objetivos (print de 06/12: termina em x≈265, y≈70) e à esquerda de BuffX0.
-        public const int CompactX1 = 1490, CompactY0 = 2, CompactH = 46;
+        public const int CompactX1 = 1490, CompactY0 = 2, CompactH = 60;   // 3.00: barra mais alta (agora + 3 linhas do Ao vivo)
         public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
         // "EXP: 139" roxo grande que sobe em cima do personagem quando o mob morre (prints de 06/12: x 877..1055,
         // y 484..525 em referência; sobe com o tempo — a área vai bem para cima). Cor ~ (145, 0, 125).

@@ -11,17 +11,29 @@ namespace NvsHunting
 {
     static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(20, 18, 28);
-        public static readonly Color Panel = Color.FromArgb(30, 26, 43);
-        public static readonly Color Panel2 = Color.FromArgb(39, 34, 56);
-        public static readonly Color Line = Color.FromArgb(52, 46, 74);
-        public static readonly Color Text = Color.FromArgb(234, 231, 243);
-        public static readonly Color Muted = Color.FromArgb(142, 136, 166);
-        public static readonly Color Purple = Color.FromArgb(155, 107, 255);
-        public static readonly Color Fel = Color.FromArgb(132, 226, 102);
-        public static readonly Color Amber = Color.FromArgb(245, 185, 66);
-        public static readonly Color Red = Color.FromArgb(255, 92, 108);
-        public static readonly Color Blue = Color.FromArgb(110, 168, 255);
+        // 3.00: cores da prévia (Nvs Hunting 3.0)
+        public static readonly Color Bg = Color.FromArgb(0x13, 0x11, 0x1b);
+        public static readonly Color Panel = Color.FromArgb(0x1a, 0x17, 0x25);
+        public static readonly Color Panel2 = Color.FromArgb(0x26, 0x22, 0x36);
+        public static readonly Color Line = Color.FromArgb(0x2a, 0x26, 0x38);
+        public static readonly Color Line2 = Color.FromArgb(0x22, 0x1f, 0x2e);
+        public static readonly Color Nav = Color.FromArgb(0x10, 0x0e, 0x17);
+        public static readonly Color Text = Color.FromArgb(0xec, 0xe9, 0xf5);
+        public static readonly Color Sub = Color.FromArgb(0xb8, 0xb2, 0xcc);
+        public static readonly Color Muted = Color.FromArgb(0x8d, 0x87, 0xa3);
+        public static readonly Color Dim = Color.FromArgb(0x6f, 0x69, 0x87);
+        public static readonly Color Purple = Color.FromArgb(0xa7, 0x8b, 0xfa);
+        public static readonly Color Sel = Color.FromArgb(0x2a, 0x23, 0x42);
+        public static readonly Color SelText = Color.FromArgb(0xe5, 0xdc, 0xff);
+        public static readonly Color Fel = Color.FromArgb(0x3d, 0xdc, 0x84);
+        public static readonly Color Amber = Color.FromArgb(0xf5, 0xb9, 0x42);
+        public static readonly Color Red = Color.FromArgb(0xef, 0x5a, 0x5a);
+        public static readonly Color Blue = Color.FromArgb(0x5b, 0x8c, 0xff);
+        public static readonly Color OnPill = Color.FromArgb(0x1a, 0x13, 0x00);
+        public static readonly Color WarnBg = Color.FromArgb(0x2a, 0x22, 0x13), WarnText = Color.FromArgb(0xf7, 0xd5, 0x8a);
+        public static readonly Color ErrBg = Color.FromArgb(0x2e, 0x17, 0x1c);
+        public static readonly Color MissBg = Color.FromArgb(0x2b, 0x20, 0x33), MissText = Color.FromArgb(0xf0, 0xa6, 0xc0);
+        public static readonly Color MapBg = Color.FromArgb(0x15, 0x13, 0x20), HereBg = Color.FromArgb(0x16, 0x2e, 0x22);
         // 1.69: fontes guardadas (antes cada quadro criava e destruía dezenas de Font — pesado a 60 quadros/s).
         // O "using (var f = Theme.F(..))" continua valendo: FontRef.Dispose não faz nada.
         static readonly Dictionary<string, FontRef> fonts = new Dictionary<string, FontRef>();
@@ -147,166 +159,177 @@ namespace NvsHunting
     sealed class DarkCheck : Control
     {
         bool on;
+        public bool SwitchRight;   // 3.00: texto à esquerda, chave na ponta direita (linhas dos cartões)
         public bool Checked { get { return on; } set { on = value; Invalidate(); } }
         public event EventHandler CheckedChanged;
         public DarkCheck()
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.Transparent; Cursor = Cursors.Hand; Font = Theme.F(8.5f); Height = 22;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent; Cursor = Cursors.Hand; Font = Theme.F(8.25f); Height = 24;
         }
         protected override void OnClick(EventArgs e) { Checked = !on; var h = CheckedChanged; if (h != null) h(this, e); base.OnClick(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            var track = new RectangleF(1, 4, 28, 14);
-            using (var p = Theme.Round(track, 7)) using (var b = new SolidBrush(on ? Theme.Fel : Theme.Line)) g.FillPath(b, p);
-            float kx = on ? track.Right - 12 : track.X + 2;
-            using (var b = new SolidBrush(on ? Theme.Bg : Theme.Muted)) g.FillEllipse(b, kx, track.Y + 2, 10, 10);
-            using (var b = new SolidBrush(Theme.Text)) g.DrawString(Text, Font, b, 36, 3);
+            var track = SwitchRight ? new RectangleF(Width - 34, 4, 32, 16) : new RectangleF(1, 4, 30, 16);
+            using (var p = Theme.Round(track, 8)) using (var b = new SolidBrush(on ? Theme.Fel : Theme.Line)) g.FillPath(b, p);
+            float kx = on ? track.Right - 14 : track.X + 2;
+            using (var b = new SolidBrush(on ? Theme.Bg : Theme.Muted)) g.FillEllipse(b, kx, track.Y + 2, 12, 12);
+            var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
+            var tr = SwitchRight ? new RectangleF(0, 0, Width - 42, Height) : new RectangleF(38, 0, Width - 38, Height);
+            using (var b = new SolidBrush(SwitchRight ? Theme.Sub : Theme.Text)) g.DrawString(Text, Font, b, tr, sf);
         }
     }
 
-    // Aba Radar (1.62): os mobs que o bot enxerga em volta, com o feixe girando. Você no centro, para frente = para cima.
-    sealed class RadarView : Control
+    // 3.00: abas e botões "segmentados" no estilo da prévia (selecionado = fundo roxo escuro)
+    sealed class TabBtn : Control
     {
-        public Bot Bot;
-        public RadarView()
+        public bool Selected; public string Sub = "";
+        bool hover;
+        public TabBtn()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            Cursor = Cursors.Hand; BackColor = Color.Transparent; Font = Theme.F(9f, FontStyle.Bold);
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            Color fill = Selected ? Theme.Sel : hover ? Color.FromArgb(30, Theme.Purple) : Color.Transparent;
+            using (var p = Theme.Round(r, 8))
+            {
+                if (fill.A > 0) using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (Sub.Length > 0) using (var pen = new Pen(Selected ? Color.FromArgb(150, Theme.Purple) : Theme.Line)) g.DrawPath(pen, p);
+            }
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            using (var b = new SolidBrush(Selected ? Theme.SelText : Theme.Muted))
+            {
+                if (Sub.Length == 0) g.DrawString(Text, Font, b, new RectangleF(2, 0, Width - 4, Height), sf);
+                else
+                {
+                    g.DrawString(Text, Font, b, new RectangleF(2, Height / 2f - 16, Width - 4, 18), sf);
+                    using (var f = Theme.F(7.5f)) using (var b2 = new SolidBrush(Theme.Muted)) g.DrawString(Sub, f, b2, new RectangleF(2, Height / 2f + 1, Width - 4, 16), sf);
+                }
+            }
+        }
+    }
+
+    // 3.00: cartão (fundo arredondado com borda) — cada seção das abas é um cartão
+    sealed class CardPanel : Panel
+    {
+        public string Title = "", Right = "";
+        public CardPanel()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Panel;
         }
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            using (var b = new SolidBrush(Parent != null ? Parent.BackColor : Theme.Bg)) g.FillRectangle(b, ClientRectangle);
+            using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 10))
+            using (var b = new SolidBrush(Theme.Panel)) using (var pen = new Pen(Theme.Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+            if (Title.Length > 0)
+                using (var f = Theme.F(7.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(Title.ToUpperInvariant(), f, b, 11, 9);
+            if (Right.Length > 0)
+                using (var f = Theme.F(7.25f)) using (var b = new SolidBrush(Theme.Dim))
+                {
+                    var sz = g.MeasureString(Right, f);
+                    g.DrawString(Right, f, b, Width - 11 - sz.Width, 9);
+                }
+        }
+        protected override void OnPaint(PaintEventArgs e) { }
+    }
+
+    // 3.00: mapinho da rota (pontos marcados com F12, o caminho entre eles e onde você está)
+    sealed class RouteMap : Control
+    {
+        public Bot Bot; public Config Cfg;
+        public string Status = ""; public Color StatusColor = Theme.Muted;
+        public RouteMap()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Bg;
+        }
+        static bool ParsePos(string s, out MapPos p)
+        {
+            p = new MapPos(0, 0);
+            if (string.IsNullOrEmpty(s)) return false;
+            var a = s.Split(',');
+            double x, y;
+            if (a.Length != 2 || !double.TryParse(a[0].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)
+                || !double.TryParse(a[1].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out y)) return false;
+            p = new MapPos(x, y); return true;
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.Clear(Theme.Panel);
-            float d = Math.Min(Height - 12, Width - 96), cx = 6 + d / 2, cy = Height / 2f, R = d / 2;
-            var dots = Draw(g, Bot, new RectangleF(cx - R, cy - R, d, d), false);
-            bool running = Bot != null && Bot.State == RunState.Running;
-            float lx = cx + R + 10; float ly = 4;
-            using (var f = Theme.F(7.5f))
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var p = Theme.Round(box, 10)) using (var b = new SolidBrush(Theme.MapBg)) using (var pen = new Pen(Theme.Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+            using (var pen = new Pen(Color.FromArgb(22, 255, 255, 255)))
+                for (int i = 1; i < 6; i++) { float gx = Width * i / 6f, gy = Height * i / 6f; g.DrawLine(pen, gx, 26, gx, Height - 4); g.DrawLine(pen, 4, gy, Width - 4, gy); }
+            using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(StatusColor))
+                g.DrawString("● " + (Status.Length == 0 ? "Posição: — (deixe o WoW na frente)" : Status), f, b, new RectangleF(10, 7, Width - 20, 16), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+            if (Bot == null || Cfg == null) return;
+            var pts = Bot.ParseRoute(Cfg.Route);
+            MapPos me; bool hasMe = ParsePos(Bot.Snap.Pos, out me);
+            if (pts.Count == 0)
             {
-                Action<Color, string> leg = (col, t) =>
-                {
-                    using (var b = new SolidBrush(col)) g.FillEllipse(b, lx, ly + 4, 7, 7);
-                    using (var b = new SolidBrush(Theme.Text)) g.DrawString(t, f, b, lx + 10, ly);
-                    ly += 14;
-                };
-                leg(Theme.Purple, "você"); leg(Theme.Red, "alvo"); leg(Theme.Fel, "verde"); leg(Theme.Amber, "amarelo");
-                leg(Color.FromArgb(255, 140, 60), "forte"); leg(Theme.Muted, "cinza");
-                ly += 4;
-                using (var b = new SolidBrush(Theme.Muted))
-                {
-                    g.DrawString("tracejado =", f, b, lx, ly); ly += 12;
-                    g.DrawString("limite de caça", f, b, lx, ly); ly += 16;
-                    g.DrawString(dots.Length + " mob(s) à vista", f, b, lx, ly);
-                }
+                using (var f = Theme.F(8.25f)) using (var b = new SolidBrush(Theme.Muted))
+                    g.DrawString("Sem pontos ainda — no WoW, aperte F12 onde quer passar", f, b, new RectangleF(10, 26, Width - 20, Height - 30), new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                return;
             }
-            if (!running) using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString("parado", f, b, new RectangleF(cx - R, cy + R / 2, d, 16), new StringFormat { Alignment = StringAlignment.Center });
+            double x0 = pts.Min(q => q.X), x1 = pts.Max(q => q.X), y0 = pts.Min(q => q.Y), y1 = pts.Max(q => q.Y);
+            if (hasMe && me.Dist(pts[0]) < 15) { x0 = Math.Min(x0, me.X); x1 = Math.Max(x1, me.X); y0 = Math.Min(y0, me.Y); y1 = Math.Max(y1, me.Y); }
+            double span = Math.Max(0.6, Math.Max(x1 - x0, y1 - y0));
+            double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            var area = new RectangleF(22, 32, Width - 44, Height - 50);
+            float scale = (float)(Math.Min(area.Width, area.Height) / span);
+            Func<MapPos, PointF> P = q => new PointF(area.X + area.Width / 2 + (float)((q.X - cx) * scale), area.Y + area.Height / 2 + (float)((q.Y - cy) * scale));
+            if (pts.Count >= 2)
+                using (var pen = new Pen(Color.FromArgb(150, Theme.Purple), 1.6f) { DashStyle = DashStyle.Dash })
+                {
+                    for (int i = 0; i + 1 < pts.Count; i++) g.DrawLine(pen, P(pts[i]), P(pts[i + 1]));
+                    if (!Cfg.RouteBackForth && pts.Count >= 3) g.DrawLine(pen, P(pts[pts.Count - 1]), P(pts[0]));
+                }
+            int cur = Bot.RoutePoint;
+            using (var f = Theme.F(7f, FontStyle.Bold))
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    var c = P(pts[i]); bool here = i == cur;
+                    var r = new RectangleF(c.X - 9, c.Y - 9, 18, 18);
+                    using (var b = new SolidBrush(here ? Theme.Fel : Theme.Panel)) g.FillEllipse(b, r);
+                    using (var pen = new Pen(here ? Theme.Fel : Theme.Purple, 1.4f)) g.DrawEllipse(pen, r);
+                    using (var b = new SolidBrush(here ? Theme.Bg : Theme.Text))
+                        g.DrawString((i + 1).ToString(), f, b, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                }
+            if (hasMe && me.Dist(new MapPos(cx, cy)) < span * 1.5 + 2)
+            {
+                var c = P(me);
+                c.X = Math.Max(6, Math.Min(Width - 6, c.X)); c.Y = Math.Max(28, Math.Min(Height - 6, c.Y));
+                using (var b = new SolidBrush(Theme.Fel)) g.FillPolygon(b, new[] { new PointF(c.X, c.Y - 7), new PointF(c.X + 6, c.Y + 5), new PointF(c.X - 6, c.Y + 5) });
+            }
+            using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Dim))
+                g.DrawString("▲ você   ○ ponto   ● ponto atual", f, b, 10, Height - 16);
         }
+    }
 
-        // 1.69: os mobs do radar deslizam até a posição nova (a leitura vem a cada 400 ms) em vez de pular; mob novo aparece aos poucos.
-        static readonly Dictionary<bool, List<double[]>> shown = new Dictionary<bool, List<double[]>>();
-        static readonly Dictionary<bool, double> shownT = new Dictionary<bool, double>();
-        static List<double[]> Glide(bool key, Bot.RadarDot[] dots)
+    // 3.00: linha do Ao vivo (com categoria para os filtros Luta / Rota / Avisos)
+    sealed class LogLine
+    {
+        public string Time, Msg; public LogKind Kind; public int Cat;   // Cat: 1 luta, 2 rota, 4 aviso
+        public string Full { get { return Time + "  " + Msg; } }
+        static readonly string[] fight = { "luta", "Luta", "mob", "Mob", "alvo", "Alvo", "Drenar", "aque", "EXP", "taque", "varinha", "Pedra", "morr", "Matando", "Puxando", "puxo", "debuff", "Corrup", "Funil", "Convers", "pet", "Pet", "Perigo", "Saque", "loot", "Loot", "alma" };
+        static readonly string[] route = { "ponto", "Ponto", "Rota", "rota", "caminho", "Indo ", "osição", "coleira", "Voltando", "volto", "mapa" };
+        public LogLine(string time, string msg, LogKind k)
         {
-            List<double[]> prev; if (!shown.TryGetValue(key, out prev)) prev = new List<double[]>();
-            double t = Anim.T, last; if (!shownT.TryGetValue(key, out last)) last = t;
-            double dt = Math.Min(0.25, (t - last) / 1000.0); shownT[key] = t;
-            double a = 1 - Math.Exp(-8 * dt);
-            var used = new bool[prev.Count]; var next = new List<double[]>();
-            foreach (var d in dots)
-            {
-                int best = -1; double bd = 0.18 * 0.18;
-                for (int i = 0; i < prev.Count; i++)
-                {
-                    if (used[i]) continue;
-                    double ex = prev[i][2] - d.X, ey = prev[i][3] - d.Y, dd = ex * ex + ey * ey;   // compara com o alvo anterior
-                    if (dd < bd) { bd = dd; best = i; }
-                }
-                double[] p;
-                if (best >= 0) { used[best] = true; var o = prev[best]; p = new[] { o[0] + (d.X - o[0]) * a, o[1] + (d.Y - o[1]) * a, d.X, d.Y, Math.Min(1, o[4] + dt * 4) }; }
-                else p = new[] { d.X, d.Y, d.X, d.Y, 0.0 };
-                if (Math.Abs(p[0] - d.X) + Math.Abs(p[1] - d.Y) > 0.002 || p[4] < 1) Anim.Moving = true;
-                next.Add(p);
-            }
-            shown[key] = next;
-            return next;
-        }
-
-        // Desenha o radar (círculo, varredura, mobs, você) dentro de circ; devolve os mobs desenhados. small = versão da faixa compacta.
-        public static Bot.RadarDot[] Draw(Graphics g, Bot bot, RectangleF circ, bool small)
-        {
-            float d = circ.Width, R = d / 2, cx = circ.X + R, cy = circ.Y + R;
-            using (var b = new SolidBrush(Color.FromArgb(15, 26, 18))) g.FillEllipse(b, circ);
-            float lim = bot == null ? 0.4f : Math.Max(0.1f, bot.RadarLimit);
-            // 1.74: escala em raiz quadrada — mob perto sai de baixo do "você" e fica visível; o limite fica a ~79% do raio
-            float span = lim * 1.6f;
-            float me = small ? 2.5f : 4.5f;                      // "você" bem menor (antes cobria o mob perto)
-            float minR = me + (small ? 3.5f : 6f), edge = small ? R - 3 : R - 5;
-            Func<double, float> radial = dd => (float)Math.Min(edge, minR + (R - minR) * Math.Sqrt(Math.Max(0, dd) / span));
-            using (var pen = new Pen(Color.FromArgb(35, 64, 42)))
-            {
-                g.DrawEllipse(pen, circ); g.DrawEllipse(pen, cx - R / 3, cy - R / 3, R * 2 / 3, R * 2 / 3);
-                g.DrawLine(pen, cx - R, cy, cx + R, cy); g.DrawLine(pen, cx, cy - R, cx, cy + R);
-            }
-            using (var pen = new Pen(Color.FromArgb(70, 120, 70)) { DashStyle = DashStyle.Dash })
-            {
-                float lr = radial(lim);
-                g.DrawEllipse(pen, cx - lr, cy - lr, 2 * lr, 2 * lr);
-            }
-            bool running = bot != null && bot.State == RunState.Running;
-            int now = Anim.Now;
-            // varredura igual ao desenho B: gira uma volta a cada 3 s, borda clara na frente e rastro de 60° sumindo (sempre gira; parado fica mais fraca)
-            {
-                float a = (now % 3000) / 3000f * 360f - 90f;
-                int top = running ? 82 : 34;
-                using (var clip = new GraphicsPath())
-                {
-                    clip.AddEllipse(circ); var old = g.Clip; g.SetClip(clip, CombineMode.Intersect);
-                    for (int i = 0; i < 30; i++)
-                        using (var b = new SolidBrush(Color.FromArgb((int)(top * (1 - i / 30f)), 122, 224, 108)))
-                            g.FillPie(b, circ.X, circ.Y, circ.Width, circ.Height, a - (i + 1) * 2f, 2.2f);
-                    using (var pen = new Pen(Color.FromArgb(running ? 150 : 60, 122, 224, 108), 1.2f))
-                        g.DrawLine(pen, cx, cy, cx + R * (float)Math.Cos(a * Math.PI / 180), cy + R * (float)Math.Sin(a * Math.PI / 180));
-                    g.Clip = old;
-                }
-            }
-            var dots = bot == null ? new Bot.RadarDot[0] : bot.Radar;
-            var pos = Glide(small, dots);
-            int k = 0;
-            foreach (var dt in dots)
-            {
-                var gp = pos[k];
-                k++;
-                double dd = Math.Sqrt(gp[0] * gp[0] + gp[1] * gp[1]);
-                float rr = radial(dd);
-                double ux = dd > 1e-6 ? gp[0] / dd : 0, uy = dd > 1e-6 ? gp[1] / dd : 1;   // bem em cima de você → aparece logo à frente
-                float x = cx + (float)(ux * rr), y = cy - (float)(uy * rr);
-                Color c = dt.Target ? Color.FromArgb(224, 82, 79) : dt.Diff == Vision.Difficulty.Green ? Color.FromArgb(122, 224, 108) : dt.Diff == Vision.Difficulty.Grey ? Color.FromArgb(141, 134, 166)
-                        : dt.Diff == Vision.Difficulty.Orange || dt.Diff == Vision.Difficulty.Red ? Color.FromArgb(255, 140, 60) : Color.FromArgb(255, 207, 106);
-                if (dt.Target)
-                {
-                    // linha tracejada andando até o alvo + anel que cresce e some (1,8 s)
-                    using (var pen = new Pen(Color.FromArgb(255, 207, 106), 2f) { DashPattern = new float[] { 2.5f, 2.5f }, DashOffset = -(now % 1000) / 1000f * 5f })
-                        g.DrawLine(pen, cx, cy, x, y);
-                    float ph = (now % 1800) / 1800f, rs = (small ? 5 : 8) * (0.3f + 1.3f * (1 - (1 - ph) * (1 - ph)));
-                    using (var pen = new Pen(Color.FromArgb((int)(205 * (1 - ph)), c), 2f)) g.DrawEllipse(pen, x - rs, y - rs, 2 * rs, 2 * rs);
-                    using (var b = new SolidBrush(c)) g.FillEllipse(b, x - (small ? 3.5f : 5), y - (small ? 3.5f : 5), small ? 7 : 10, small ? 7 : 10);
-                }
-                else
-                {
-                    // "blip": pulsa tamanho e brilho, cada mob num tempo diferente
-                    double ph = ((now + k * 600) % 1800) / 1800.0, ez = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
-                    float sz = (float)((small ? 6 : 9) * (0.8 + 0.45 * ez)); int al = (int)(255 * (0.35 + 0.65 * ez));
-                    al = (int)(al * gp[4]);
-                    using (var b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, x - sz / 2, y - sz / 2, sz, sz);
-                    if (dt.Hurt) using (var pen = new Pen(Color.FromArgb(224, 82, 79))) g.DrawEllipse(pen, x - 7, y - 7, 14, 14);
-                }
-            }
-            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, cx - me, cy - me, 2 * me, 2 * me);
-            using (var pen = new Pen(Theme.Text, small ? 1.2f : 1.5f)) g.DrawEllipse(pen, cx - me, cy - me, 2 * me, 2 * me);
-            return dots;
+            Time = time; Msg = msg; Kind = k;
+            if (k == LogKind.Warn || k == LogKind.Error) Cat |= 4;
+            if (k == LogKind.Action || fight.Any(w => msg.Contains(w))) Cat |= 1;
+            if (route.Any(w => msg.Contains(w))) Cat |= 2;
         }
     }
 
@@ -316,23 +339,26 @@ namespace NvsHunting
         readonly Bot bot;
         readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 250 };
         readonly ListBox log = new SmoothList();
-        readonly Panel settings = new Panel(), routePanel = new Panel(), classPanel = new Panel();   // 2.18: aba Classe   // 2.00: aba Rota separada dos Ajustes
-        Panel host;   // onde os Lbl/Box/KBox/Check entram (Ajustes ou Rota)
+        readonly Panel settings = new Panel(), routePanel = new Panel(), classPanel = new Panel();
+        Panel host;   // onde os Lbl/Box/KBox/Check entram (o cartão aberto agora)
         readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
-        readonly FlatButton tabLive = new FlatButton(), tabSet = new FlatButton(), tabClass = new FlatButton(), tabRoute = new FlatButton();
-        readonly RadarView radar = new RadarView();
+        readonly TabBtn tabLive = new TabBtn(), tabSet = new TabBtn(), tabClass = new TabBtn(), tabRoute = new TabBtn();
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 15 };   // animações (~60 quadros/s; 1.69)
         bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
         double avgXpH = -1; DateTime lastLogAdded = DateTime.MinValue;
-        int tab;   // 0 ao vivo (com o radar embaixo), 1 ajustes, 2 rota, 3 classe (2.18)
-        Rectangle radarHdr;   // faixa "Radar" embaixo do Ao vivo: clique abre/minimiza
+        int tab;   // 0 caçada, 1 ajustes, 2 rota, 3 classe
         readonly List<KeyValuePair<string, LogKind>> pending = new List<KeyValuePair<string, LogKind>>();
-        Label lblBuffMark, lblPetMark, lblLearn;
+        readonly List<LogLine> allLog = new List<LogLine>();
+        int logFilter; int unseenWarn;           // 0 tudo, 1 luta, 2 rota, 4 avisos
+        readonly Rectangle[] filterRects = new Rectangle[4];
         Rectangle pinRect, minRect, closeRect;
+        Label lblRdPos, lblRdSouls, lblRdBeacon, lblRdBuff, lblRdPet, lblBuffMark, lblPetMark;
+        RouteMap routeMap;
 
-        const int W = 272, HeaderH = 32;   // 1.64: janela mais fina e mais baixa
-        // F7 marca buff, F8 marca pet, F9 iniciar/pausar, F10 parar
-        static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75, 0x7A, 0x7B };   // F7 F8 F9 F10 F6 F11 (1.88: radar) F12 (1.98: ponto da rota)
+        // 3.00: janela mais larga, no visual da prévia
+        const int W = 380, HeaderH = 48, NavY = 48, NavH = 42, Top0 = 100, CW = 352, LiveH = 720;
+        // F7 marca buff, F8 marca pet, F9 iniciar/pausar, F10 parar, F6 print, F11 barra minimizada, F12 ponto da rota
+        static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75, 0x7A, 0x7B };
         readonly bool[] hotRegistered = new bool[7], hotWasDown = new bool[7];
 
         public MainForm(Config c)
@@ -345,7 +371,7 @@ namespace NvsHunting
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             BackColor = Theme.Bg; ForeColor = Theme.Text;
-            ClientSize = new Size(W, BaseH);
+            ClientSize = new Size(W, LiveH);
             DoubleBuffered = true;
             Font = Theme.F(9f);
             TopMost = false;   // 1.70: fica por cima SÓ do WoW (KeepOverWow), não de todas as janelas
@@ -353,75 +379,65 @@ namespace NvsHunting
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             var wa = Screen.PrimaryScreen.WorkingArea;
             Location = cfg.WindowX >= 0 && cfg.WindowY >= 0 && SystemInformation.VirtualScreen.Contains(cfg.WindowX + 20, cfg.WindowY + 20)
-                ? new Point(cfg.WindowX, cfg.WindowY) : new Point(wa.Left + 8, wa.Top + 140);
+                ? new Point(cfg.WindowX, cfg.WindowY) : new Point(wa.Left + 8, wa.Top + 120);
 
-            int y = 154;
-            Btn(btnStart, "Iniciar", "", Theme.Fel, new Rectangle(12, y, 78, 26), (s, e) => { bot.Avoid = Bounds; bot.Start(); });
-            Btn(btnPause, "Pausar", "", Theme.Amber, new Rectangle(97, y, 78, 26), (s, e) =>
+            // abas
+            int tw = (W - 20 - 12) / 4;
+            Tab(tabLive, "Caçada", 0, 10);
+            Tab(tabRoute, "Rota", 2, 10 + (tw + 4));
+            Tab(tabClass, "Classe", 3, 10 + 2 * (tw + 4));
+            Tab(tabSet, "Ajustes", 1, 10 + 3 * (tw + 4));
+
+            // Iniciar / Pausar / Parar dentro do cartão de estado
+            int bw = (CW - 24 - 12) / 3, by = Top0 + 74;
+            Btn(btnStart, "Iniciar", "", Theme.Fel, new Rectangle(26, by, bw, 28), (s, e) => { bot.Avoid = Bounds; bot.Start(); });
+            Btn(btnPause, "Pausar", "", Theme.Amber, new Rectangle(26 + bw + 6, by, bw, 28), (s, e) =>
             {
                 if (bot.State == RunState.Running) bot.Pause(); else if (bot.State == RunState.Paused) bot.Resume();
             });
-            Btn(btnStop, "Parar", "", Theme.Red, new Rectangle(182, y, 78, 26), (s, e) => bot.Stop());
+            Btn(btnStop, "Parar", "", Theme.Red, new Rectangle(26 + 2 * (bw + 6), by, bw, 28), (s, e) => bot.Stop());
             foreach (var bb in new[] { btnStart, btnPause, btnStop }) bb.Font = Theme.F(8.5f, FontStyle.Bold);
 
-            y = 208;
-            // 1.94: aba Histórico tirada a pedido (07/12: "ele não precisa mais"); o arquivo continua só para a média de EXP/h do cartão
-            // 2.18: 4 abas — Ao vivo · Rota · Classe · Ajustes
-            Btn(tabLive, "Ao vivo", "", Theme.Purple, new Rectangle(12, y, 60, 24), (s, e) => { tab = 0; UpdateTabs(); });
-            Btn(tabRoute, "Rota", "", Theme.Purple, new Rectangle(75, y, 60, 24), (s, e) => { tab = 2; UpdateTabs(); });
-            Btn(tabClass, "Classe", "", Theme.Purple, new Rectangle(138, y, 60, 24), (s, e) => { tab = 3; UpdateTabs(); });
-            Btn(tabSet, "Ajustes", "", Theme.Purple, new Rectangle(201, y, 59, 24), (s, e) => { tab = 1; UpdateTabs(); });
-            foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Font = Theme.F(8.25f, FontStyle.Bold);
-
-            log.Bounds = new Rectangle(12, PanelTop, W - 24, PanelH);
+            log.Bounds = new Rectangle(16, LogTop + 36, CW - 4, LiveH - 30 - (LogTop + 36) - 4);
             log.BorderStyle = BorderStyle.None;
             log.BackColor = Theme.Panel; log.ForeColor = Theme.Text;
             log.DrawMode = DrawMode.OwnerDrawVariable; log.Font = Theme.F(8.25f);
             log.MeasureItem += (s, e) =>
             {
-                var it = (KeyValuePair<string, LogKind>)log.Items[e.Index];
-                string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
-                // largura fixa: com a aba Ajustes aberta a lista fica escondida e a largura dela pode vir errada
-                var sz = e.Graphics.MeasureString(msg, log.Font, W - 24 - 63 - SystemInformation.VerticalScrollBarWidth);
-                e.ItemHeight = Math.Min(120, Math.Max(17, (int)Math.Ceiling(sz.Height) + 2));
+                var it = (LogLine)log.Items[e.Index];
+                var sz = e.Graphics.MeasureString(it.Msg, log.Font, LogTextW);
+                e.ItemHeight = Math.Min(120, Math.Max(20, (int)Math.Ceiling(sz.Height) + 6));
             };
             log.IntegralHeight = false;
             log.DrawItem += DrawLog;
             // 1.81: botão direito no Ao vivo copia tudo (para colar na conversa e eu ver o que aconteceu)
             log.MouseUp += (s0, e0) =>
             {
-                if (e0.Button != MouseButtons.Right || log.Items.Count == 0) return;
+                if (e0.Button != MouseButtons.Right || allLog.Count == 0) return;
                 var sb = new System.Text.StringBuilder();
                 sb.AppendLine("Nvs Hunting v" + Program.Version + " — Ao vivo");
-                foreach (var o in log.Items) sb.AppendLine(((KeyValuePair<string, LogKind>)o).Key);
-                try { Clipboard.SetText(sb.ToString()); AddLog("Ao vivo copiado (" + log.Items.Count + " linhas) — é só colar (Ctrl+V) na conversa", LogKind.Good); }
+                foreach (var o in allLog) sb.AppendLine(o.Full);
+                try { Clipboard.SetText(sb.ToString()); AddLog("Ao vivo copiado (" + allLog.Count + " linhas) — é só colar (Ctrl+V) na conversa", LogKind.Good); }
                 catch { AddLog("Não consegui copiar o Ao vivo agora — tente de novo", LogKind.Warn); }
             };
             Controls.Add(log);
 
-            cfg.RadarOpen = false;   // 1.88: o radar sempre abre minimizado (F11 ou clique em "Radar" abre)
-            settings.Bounds = log.Bounds; settings.BackColor = Theme.Panel; settings.AutoScroll = false; settings.Visible = false;
-            BuildSettings();
-            Controls.Add(settings);
-            routePanel.Bounds = log.Bounds; routePanel.BackColor = Theme.Panel; routePanel.AutoScroll = false; routePanel.Visible = false;
-            BuildRoute();
-            Controls.Add(routePanel);
-            classPanel.Bounds = log.Bounds; classPanel.BackColor = Theme.Panel; classPanel.AutoScroll = false; classPanel.Visible = false;
-            BuildClass();
-            Controls.Add(classPanel);
-            radar.Bot = bot; radar.Bounds = new Rectangle(12, PanelTop + PanelH + RadarHdrH, W - 24, RadarH); radar.Visible = false;
-            Controls.Add(radar);
-            UpdateTabs();
-            // 1.78: barra de rolagem escura (Windows 10/11) em vez da branca
-            foreach (var lb in new Control[] { log })
+            foreach (var pnl in new[] { settings, routePanel, classPanel })
             {
-                var c0 = lb;
-                c0.HandleCreated += (s0, e0) => { try { Native.SetWindowTheme(c0.Handle, "DarkMode_Explorer", null); } catch { } };
-                if (c0.IsHandleCreated) try { Native.SetWindowTheme(c0.Handle, "DarkMode_Explorer", null); } catch { }
+                pnl.Bounds = new Rectangle(14, Top0, CW, 200); pnl.BackColor = Theme.Bg; pnl.AutoScroll = false; pnl.Visible = false;
+                var pp = pnl;
+                pp.HandleCreated += (s0, e0) => { try { Native.SetWindowTheme(pp.Handle, "DarkMode_Explorer", null); } catch { } };
+                Controls.Add(pnl);
             }
+            BuildSettings();
+            BuildRoute();
+            BuildClass();
+            UpdateTabs();
+            log.HandleCreated += (s0, e0) => { try { Native.SetWindowTheme(log.Handle, "DarkMode_Explorer", null); } catch { } };
+            if (log.IsHandleCreated) try { Native.SetWindowTheme(log.Handle, "DarkMode_Explorer", null); } catch { }
 
             bot.OnAlarm += Alarm;
-            Background("Atualização", CheckUpdate);
+            Background("Atualização", CheckUpdate);   // procura atualização sozinho ao abrir (o botão saiu da tela a pedido)
             tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); };
             tick.Start();
             anim.Tick += (s, e) => { try { KeepOverWow(); } catch { } Animate(); };
@@ -431,47 +447,60 @@ namespace NvsHunting
             if (!cfg.HasPetSlot && string.IsNullOrEmpty(cfg.KeyPet)) AddLog("Marque o pet: no WoW, ponha o mouse em cima do ícone de invocar o pet e aperte F8.", LogKind.Warn);
         }
 
+        const int StatusTop = Top0, StatusH = 112, FightTop = StatusTop + StatusH + 10, FightH = 152, TileTop = FightTop + FightH + 10, TileH = 58, LogTop = TileTop + TileH + 10;
+        static int LogTextW { get { return CW - 4 - 58 - 10 - SystemInformation.VerticalScrollBarWidth; } }
+
+        void Tab(TabBtn b, string text, int idx, int x)
+        {
+            int tw = (W - 20 - 12) / 4;
+            b.Text = text; b.Bounds = new Rectangle(x, NavY + 6, tw, 30);
+            b.Click += (s, e) => { tab = idx; UpdateTabs(); };
+            Controls.Add(b);
+        }
+
         void Btn(FlatButton b, string text, string glyph, Color accent, Rectangle r, EventHandler click)
         {
             b.Text = text; b.Glyph = glyph; b.Accent = accent; b.Bounds = r; b.Click += click; Controls.Add(b);
         }
 
-        const int BaseH = 424, PanelTop = 236, PanelH = 170, RadarHdrH = 24, RadarH = 150;
-
-        // Ajustes e Avisos sem barra de rolagem: a janela cresce até caber tudo (e volta ao tamanho normal no Ao vivo).
+        // altura do conteúdo de um painel (para a janela crescer até caber tudo, sem barra de rolagem)
         static int ContentBottom(Control p)
         {
             int b = 0;
             foreach (Control c in p.Controls) if (c.Visible || !p.Visible) b = Math.Max(b, c.Bottom);
-            return b + 8;
+            return b;
         }
 
         void UpdateTabs()
         {
             SetNoActivate(tab == 0);
-            log.Visible = tab == 0 && !compact; settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; classPanel.Visible = tab == 3 && !compact; radar.Visible = tab == 0 && cfg.RadarOpen && !compact;
+            bool live = tab == 0 && !compact;
+            log.Visible = live;
+            foreach (var bb in new Control[] { btnStart, btnPause, btnStop }) bb.Visible = live;
+            settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; classPanel.Visible = tab == 3 && !compact;
             var panel = tab == 1 ? settings : tab == 2 ? routePanel : tab == 3 ? classPanel : null;
-            int h = panel == null ? PanelH : Math.Max(PanelH, ContentBottom(panel));
-            foreach (var pnl in new Control[] { settings, routePanel, classPanel })
+            var wa = Screen.FromControl(this).WorkingArea;
+            if (panel != null)
             {
-                ((Panel)pnl).AutoScroll = false;
-                pnl.Bounds = new Rectangle(12, PanelTop, W - 24, pnl == panel ? h : PanelH);
+                // 3.00: cabe na tela; se não couber (Ajustes em tela baixa), o painel rola
+                int contentH = Math.Max(40, ContentBottom(panel) - panel.AutoScrollPosition.Y), maxH = wa.Height - Top0 - 34 - 2;
+                if (contentH > maxH) { panel.Height = maxH; panel.AutoScroll = true; }
+                else { panel.AutoScroll = false; panel.Height = contentH; }
             }
+            tabLive.Selected = tab == 0; tabSet.Selected = tab == 1; tabRoute.Selected = tab == 2; tabClass.Selected = tab == 3;
+            foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Invalidate();
             if (compact) return;
-            int newH = BaseH + (h - PanelH) + (tab == 0 ? RadarHdrH + (cfg.RadarOpen ? RadarH : 0) : 0);
+            int newH = panel == null ? LiveH : Math.Max(420, Top0 + panel.Height + 34);
+            newH = Math.Min(newH, wa.Height);
             if (ClientSize.Height != newH)
             {
                 ClientSize = new Size(W, newH);
-                var wa = Screen.FromControl(this).WorkingArea;
                 if (Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
-                Invalidate();
             }
-            tabLive.Accent = tab == 0 ? Theme.Purple : Theme.Muted;
-            tabSet.Accent = tab == 1 ? Theme.Purple : Theme.Muted;
-            tabRoute.Accent = tab == 2 ? Theme.Purple : Theme.Muted;
-            tabClass.Accent = tab == 3 ? Theme.Purple : Theme.Muted;
-            tabLive.Invalidate(); tabSet.Invalidate(); tabRoute.Invalidate(); tabClass.Invalidate();
+            Invalidate();
         }
+
+        // ---------------- peças das abas ----------------
 
         Label Lbl(string t, int x, int y, int w, Color c, float size = 8.25f)
         {
@@ -490,47 +519,299 @@ namespace NvsHunting
             host.Controls.Add(t); return t;
         }
 
-        // 1.90: caixa de atalho (clica, aperta a tecla — ALT+3 vale — e ela sai sozinha)
-        TextBox KBox(string val, int x, int y, Action<string> set)
+        // 1.90: caixa de atalho (clica, aperta a tecla — ALT+3 vale — e ela sai sozinha). 3.00: encostada à direita do cartão.
+        TextBox KBox(string val, int y, Action<string> set, int right = -1)
         {
-            var t = new KeyBox { Left = x, Top = y, Font = Theme.F(8.5f, FontStyle.Bold), Text = val ?? "", MaxW = 58 };
+            int r = right < 0 ? host.Width - 12 : right;
+            var t = new KeyBox { Top = y, Font = Theme.F(8.5f, FontStyle.Bold), Text = val ?? "", MaxW = 70, MinW = 34 };
+            t.Fit();
+            t.Left = r - t.Width;
+            t.SizeChanged += (s, e) => t.Left = r - t.Width;
             t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
             host.Controls.Add(t); return t;
         }
 
-        void Check(string text, bool val, int x, int y, Action<bool> set, int width = 128)
+        // linha "nome .......... [chave]"
+        DarkCheck Toggle(string text, bool val, int y, Action<bool> set)
         {
-            var c = new DarkCheck { Text = text, Checked = val, Left = x, Top = y, Width = width };
+            var c = new DarkCheck { Text = text, Checked = val, Left = 12, Top = y, Width = host.Width - 24, SwitchRight = true };
             c.CheckedChanged += (s, e) => { set(c.Checked); cfg.Save(); };
-            host.Controls.Add(c);
+            host.Controls.Add(c); return c;
         }
 
-        // 2.00: aba Rota (pedido de 07/12: "ajustes já está muito grande, tem que criar outra aba para waypoints")
+        Label RowLbl(string text, int y) { return Lbl(text, 12, y + 4, host.Width - 110, Theme.Sub); }
+
+        // linha "nome ........ ◀ valor ▶" (clique na metade direita sobe; na esquerda ou botão direito desce)
+        Label Cycler<T>(string label, int y, T[] opts, int defIdx, Func<T> get, Action<T> set, Func<T, string> fmt)
+        {
+            RowLbl(label, y);
+            var v = new Label { AutoSize = true, Top = y + 4, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold), Cursor = Cursors.Hand };
+            int right = host.Width - 12;
+            v.SizeChanged += (s, e) => v.Left = right - v.Width;
+            Action show = () => { v.Text = "◀ " + fmt(get()) + " ▶"; v.Left = right - v.Width; };
+            host.Controls.Add(v);
+            show();
+            v.MouseDown += (s2, e2) =>
+            {
+                int i = Array.IndexOf(opts, get()); if (i < 0) i = defIdx;
+                i = e2.Button == MouseButtons.Right || e2.X < v.Width / 2 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                set(opts[i]); cfg.Save(); show();
+            };
+            return v;
+        }
+
+        // cartão de seção: abre (host = cartão) e fecha (altura pelo conteúdo, empilha no painel)
+        CardPanel OpenCard(Panel outer, string title)
+        {
+            var c = new CardPanel { Title = title, Left = 0, Top = ContentBottom(outer) + (outer.Controls.Count > 0 ? 10 : 0), Width = CW, Height = 40 };
+            outer.Controls.Add(c);
+            host = c; return c;
+        }
+        static void FitCard(CardPanel c) { c.Height = Math.Max(36, ContentBottom(c) + 10); }
+        static void Restack(Panel outer)
+        {
+            int y = 0;
+            foreach (Control c in outer.Controls) { if (!c.Visible && outer.Visible) continue; c.Top = y; y = c.Bottom + 10; }
+        }
+
+        // ---------------- aba Ajustes ----------------
+        // 3.00: em cartões; todo liga/desliga é chave. Saíram (a pedido): radar, tecla de abrir a bolsa, aprendizado e atualização.
+        void BuildSettings()
+        {
+            var outer = settings;
+            // modo
+            var mode = new Panel { Left = 0, Top = 0, Width = CW, Height = 48, BackColor = Theme.Bg };
+            outer.Controls.Add(mode);
+            int mw = (CW - 6) / 2;
+            var mHunt = new TabBtn { Text = "Caçar sozinho", Sub = "puxa mob isolado", Bounds = new Rectangle(0, 0, mw, 46) };
+            var mDef = new TabBtn { Text = "Só me defender", Sub = "ataca quem bater", Bounds = new Rectangle(mw + 6, 0, mw, 46) };
+            Action showMode = () => { mHunt.Selected = !cfg.OnlyDefend; mDef.Selected = cfg.OnlyDefend; mHunt.Invalidate(); mDef.Invalidate(); };
+            mHunt.Click += (s, e) => { cfg.OnlyDefend = false; cfg.Save(); showMode(); };
+            mDef.Click += (s, e) => { cfg.OnlyDefend = true; cfg.Save(); showMode(); };
+            mode.Controls.Add(mHunt); mode.Controls.Add(mDef); showMode();
+
+            var c1 = OpenCard(outer, "Caça");
+            int y = 28;
+            Cycler("Distância para puxar", y, new[] { 1, 2, 3 }, 1, () => cfg.HuntRange, v => cfg.HuntRange = v, v => new[] { "", "Perto", "Média", "Longe" }[Math.Max(1, Math.Min(3, v))]); y += 26;
+            Cycler("Mobs aceitos", y, new[] { 1, 2, 3 }, 0, () => cfg.MobLevels, v => cfg.MobLevels = v, v => new[] { "", "Verde · amarelo", "Até laranja", "Todos" }[Math.Max(1, Math.Min(3, v))]); y += 26;
+            Toggle("Não puxar mob em grupo", cfg.GroupAvoid, y, v => cfg.GroupAvoid = v); y += 26;
+            Cycler("Espera o grupo separar", y, new[] { 10, 25, 45, 60 }, 1, () => cfg.GroupWaitSec, v => cfg.GroupWaitSec = v, v => "até " + v + " s"); y += 26;
+            Cycler("Longe do ponto, no máximo", y, new[] { 0.8, 1.0, 1.5, 2.0, 3.0 }, 2, () => cfg.MaxRoam, v => cfg.MaxRoam = v, v => v.ToString("0.0")); y += 26;
+            Toggle("Voltar ao ponto de partida", cfg.ReturnHome, y, v => cfg.ReturnHome = v);
+            FitCard(c1);
+
+            var c2 = OpenCard(outer, "Descanso e risco");
+            y = 28;
+            Cycler("Só caça com vida acima de", y, new[] { 50, 60, 70, 80, 90 }, 2, () => cfg.RestHpPct, v => cfg.RestHpPct = v, v => v + "%"); y += 26;
+            Toggle("Descansar antes de puxar outro mob", cfg.RestBeforePull, y, v => cfg.RestBeforePull = v); y += 26;
+            RowLbl("Tecla de comer/beber (opcional)", y); KBox(cfg.RestKey, y, v => cfg.RestKey = v.Trim()); y += 26;
+            RowLbl("Tecla da Pedra de Vida/poção", y); KBox(cfg.KeyStone, y, v => cfg.KeyStone = v.Trim()); y += 26;
+            Cycler("Usa a pedra com vida abaixo de", y, new[] { 20, 25, 30, 35, 40, 50 }, 3, () => cfg.StoneHp, v => cfg.StoneHp = v, v => v + "%"); y += 26;
+            Cycler("Em perigo, usa mais cedo", y, new[] { 0, 50, 60, 70 }, 2, () => cfg.DangerHp, v => cfg.DangerHp = v, v => v == 0 ? "não" : v + "%");
+            FitCard(c2);
+
+            var c3 = OpenCard(outer, "Saque e bolsa");
+            y = 28;
+            Toggle("Pegar saque (G + F)", cfg.AutoLoot, y, v => cfg.AutoLoot = v); y += 26;
+            Toggle("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, y, v => cfg.ClickMoveLoot = v); y += 26;
+            // 1.94: abrir mariscos/bolsinhas fora de luta (o addon liga a tecla no WoW; vale depois de /reload)
+            Toggle("Abrir mariscos e bolsinhas", cfg.OpenBag, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }); y += 26;
+            Cycler("Abrir a cada", y, new[] { 5, 10, 15, 20, 30, 60 }, 2, () => cfg.OpenBagEveryMin, v => cfg.OpenBagEveryMin = v, v => v + " min (sem luta)");
+            FitCard(c3);
+
+            var c4 = OpenCard(outer, "Teclas do jogo");
+            y = 28;
+            Lbl("Interagir", 12, y + 4, 70, Theme.Sub); KBox(cfg.InteractKey, y, v => cfg.InteractKey = v, 150);
+            Lbl("Último alvo", 180, y + 4, 90, Theme.Sub); KBox(cfg.LastTargetKey, y, v => cfg.LastTargetKey = v);
+            y += 26;
+            Lbl("As magias, a ordem do ataque, o buff e o pet ficam na aba Classe.", 12, y + 2, CW - 24, Theme.Dim, 7.5f);
+            FitCard(c4);
+
+            var c5 = OpenCard(outer, "Avisos");
+            Toggle("Alarme se morrer ou desconectar", cfg.AlarmSound, 28, v => cfg.AlarmSound = v);
+            FitCard(c5);
+
+            var c6 = OpenCard(outer, "Leitura da tela");
+            y = 28;
+            Func<string, int, Label> rd = (name, yy) => { Lbl(name, 12, yy + 2, 160, Theme.Sub); var l = new Label { Left = CW - 12 - 150, Width = 150, Height = 18, Top = yy + 2, TextAlign = ContentAlignment.TopRight, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) }; host.Controls.Add(l); return l; };
+            lblRdPos = rd("Posição (minimapa)", y); y += 22;
+            lblRdSouls = rd("Almas (botão do pet)", y); y += 22;
+            lblRdBeacon = rd("Addon NvsBeacon", y); y += 22;
+            lblRdBuff = rd("Buff (F7 marca)", y); y += 22;
+            lblRdPet = rd("Pet (F8 marca)", y); y += 22;
+            FitCard(c6);
+            host = settings;
+            UpdateMarks();
+        }
+
+        // ---------------- aba Classe ----------------
+        TextBox boxOpener, boxLoop, boxBuff; SpellsForm spellsForm;
+
+        // tecla → nome da magia (do que foi escolhido na caixa de magias)
+        Dictionary<string, string> KeyNames()
+        {
+            var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(cfg.ClassSel)) return d;
+            try { foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel)) if (kv.Value.Value.Length > 0 && !d.ContainsKey(kv.Value.Value)) d[kv.Value.Value] = kv.Key; } catch { }
+            return d;
+        }
+        Dictionary<string, string> keyNames = new Dictionary<string, string>();
+
+        void BuildClass()
+        {
+            var outer = classPanel;
+            foreach (Control old in outer.Controls.Cast<Control>().ToList()) { outer.Controls.Remove(old); old.Dispose(); }
+            keyNames = KeyNames();
+            var binds = string.IsNullOrEmpty(cfg.ClassSel) ? new Dictionary<string, KeyValuePair<SpellRole, string>>() : SpellBook.Binds(cfg, cfg.ClassSel);
+
+            // cabeçalho
+            var c0 = OpenCard(outer, "");
+            string cname = string.IsNullOrEmpty(cfg.ClassSel) ? "Escolha a classe" : SpellBook.NameOf(cfg.ClassSel);
+            var av = new TabBtn { Text = cname.Substring(0, 1).ToUpperInvariant(), Selected = true, Bounds = new Rectangle(12, 12, 38, 38), Font = Theme.F(12f, FontStyle.Bold) };
+            av.Click += (s, e) => OpenSpells();
+            host.Controls.Add(av);
+            Lbl(cname, 60, 12, 270, Theme.Text, 11f).Height = 22;
+            int nk = binds.Count(kv => kv.Value.Value.Length > 0 && kv.Value.Key != SpellRole.None);
+            Lbl(string.IsNullOrEmpty(cfg.ClassSel) ? "Clique em \"Escolher e organizar magias\" lá embaixo" : nk + " magias com tecla" + (binds.Any(kv => kv.Value.Key == SpellRole.Pet) ? " · usa pet" : ""), 60, 34, 280, Theme.Muted, 7.75f);
+            FitCard(c0);
+
+            // ordem do ataque
+            var c1 = OpenCard(outer, "Ordem do ataque"); c1.Right = "muda na caixa de magias";
+            int y = 28, n = 0;
+            foreach (var k in (cfg.KeyOpener ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                n++;
+                string key = k.Trim(), nm;
+                if (!keyNames.TryGetValue(key, out nm)) nm = "Tecla " + key;
+                Lbl(n.ToString(), 12, y + 3, 18, Theme.Purple).Font = Theme.F(8.25f, FontStyle.Bold);
+                Lbl(nm, 32, y + 3, 250, Theme.Text);
+                KeyChip(key, y + 1);
+                y += 24;
+            }
+            if (n == 0) { Lbl("Sem ataques ainda — escreva as teclas abaixo ou use a caixa de magias.", 12, y + 2, CW - 24, Theme.Muted, 7.75f); y += 22; }
+            if (!string.IsNullOrEmpty(cfg.KeyLoop))
+            {
+                string nm; if (!keyNames.TryGetValue(cfg.KeyLoop, out nm)) nm = "loop";
+                Lbl("↻  Depois: " + nm + " até o fim", 12, y + 3, 270, Theme.Purple);
+                KeyChip(cfg.KeyLoop, y + 1);
+                y += 24;
+            }
+            y += 4;
+            Lbl("Teclas (ordem)", 12, y + 4, 92, Theme.Muted, 7.75f);
+            boxOpener = Box(cfg.KeyOpener, 104, y, 70, v => cfg.KeyOpener = v);
+            boxOpener.Leave += (s, e) => RebuildClassSoon();
+            Lbl("Loop", 216, y + 4, 40, Theme.Muted, 7.75f);
+            boxLoop = KBox(cfg.KeyLoop, y, v => { cfg.KeyLoop = v; RebuildClassSoon(); });
+            y += 28;
+            Cycler("Fim do mob (Drenar)", y, new[] { 10, 15, 20, 25, 30 }, 1, () => cfg.FinisherHp, v => cfg.FinisherHp = v, v => "mob < " + v + "%");
+            FitCard(c1);
+
+            // quando usar
+            var c2 = OpenCard(outer, "Quando usar");
+            y = 28;
+            string buffName = binds.Where(kv => kv.Value.Key == SpellRole.Buff).Select(kv => kv.Key).FirstOrDefault();
+            string petName = binds.Where(kv => kv.Value.Key == SpellRole.Pet).Select(kv => kv.Key).FirstOrDefault();
+            Toggle("Manter buff" + (buffName != null ? " · " + buffName : ""), cfg.AutoBuff, y, v => cfg.AutoBuff = v); y += 26;
+            Lbl("Tecla do buff", 30, y + 4, 90, Theme.Muted, 7.75f);
+            lblBuffMark = Lbl("", 120, y + 4, 150, Theme.Muted, 7.75f);
+            boxBuff = KBox(cfg.BuffKey, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
+            y += 28;
+            Toggle("Reviver / chamar o pet" + (petName != null ? " · " + petName : ""), cfg.AutoPet, y, v => cfg.AutoPet = v); y += 26;
+            Lbl("Botão do pet (mouse em cima + F8)", 30, y + 4, 210, Theme.Muted, 7.75f);
+            lblPetMark = Lbl("", 250, y + 4, 90, Theme.Muted, 7.75f);
+            y += 26;
+            foreach (var kv in binds.Where(kv => kv.Value.Value.Length > 0 && (kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.PetHeal || kv.Value.Key == SpellRole.Mana || kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.MakeStone)))
+            {
+                Lbl(kv.Key + " · " + When(kv.Key, kv.Value.Key), 12, y + 3, 280, Theme.Text).Font = Theme.F(8f);
+                KeyChip(kv.Value.Value, y + 1);
+                y += 24;
+            }
+            FitCard(c2);
+
+            host = outer;
+            var sp = new FlatButton { Text = "Escolher e organizar magias", Accent = Theme.Purple, Left = 0, Top = ContentBottom(outer) + 10, Width = CW, Height = 34, Font = Theme.F(9f, FontStyle.Bold) };
+            sp.Click += (s, e) => OpenSpells();
+            outer.Controls.Add(sp);
+            var cap = new Label { Text = "Abre a caixa com todas as magias, os graus e as teclas", Left = 0, Top = sp.Bottom + 4, Width = CW, Height = 16, ForeColor = Theme.Dim, BackColor = Color.Transparent, Font = Theme.F(7.5f), TextAlign = ContentAlignment.MiddleCenter };
+            outer.Controls.Add(cap);
+            host = settings;
+            if (lblRdPos != null) UpdateMarks();
+        }
+
+        string When(string name, SpellRole r)
+        {
+            switch (r)
+            {
+                case SpellRole.Finisher: return "mob < " + Math.Max(cfg.FinisherHp, name.Contains("Alma") ? 30 : 0) + "%" + (name.Contains("Alma") ? ", almas < " + Bot.MaxShards : "");
+                case SpellRole.PetHeal: return "pet < " + cfg.FunnelPetHp + "%";
+                case SpellRole.Mana: return "mana < " + cfg.LifeTapMaxMana + "%";
+                case SpellRole.Emergency: return "vida < " + cfg.StoneHp + "%";
+                case SpellRole.MakeStone: return "fora de luta, sem pedra";
+            }
+            return SpellBook.RoleNames[(int)r];
+        }
+
+        void KeyChip(string key, int y)
+        {
+            var l = new Label { Text = key, AutoSize = true, Top = y + 2, ForeColor = Theme.Text, BackColor = Theme.Panel2, Font = Theme.F(8f, FontStyle.Bold), Padding = new Padding(4, 1, 4, 1) };
+            host.Controls.Add(l);
+            l.Left = CW - 12 - l.Width;
+            l.SizeChanged += (s, e) => l.Left = CW - 12 - l.Width;
+        }
+
+        bool rebuildClassPending;
+        void RebuildClassSoon()
+        {
+            if (rebuildClassPending || IsDisposed) return;
+            rebuildClassPending = true;
+            BeginInvoke(new Action(() =>
+            {
+                rebuildClassPending = false;
+                if (classPanel.ContainsFocus) return;   // ainda digitando: refaz quando sair da caixa
+                BuildClass(); if (tab == 3) UpdateTabs();
+            }));
+        }
+
+        void OpenSpells()
+        {
+            if (spellsForm != null && !spellsForm.IsDisposed) { spellsForm.Activate(); return; }
+            spellsForm = new SpellsForm(cfg);
+            spellsForm.IconsSaved = () => bot.IconsSaved;
+            spellsForm.Changed += () =>
+            {
+                BuildClass(); if (tab == 3) UpdateTabs();
+                UpdateMarks();
+                if (bot.State != RunState.Stopped) AddLog("Magias mudaram — valem a partir do próximo Iniciar (Parar → Iniciar)", LogKind.Info);
+            };
+            spellsForm.Show();
+        }
+
+        // ---------------- aba Rota ----------------
+        Panel routeList; CardPanel routeCard; int routeShownAt = -2;
+
         void BuildRoute()
         {
-            host = routePanel;
-            int y = 6;
-            // 1.98: rota (waypoints) — F12 dentro do WoW marca o ponto onde o personagem está
+            var outer = routePanel;
             // 1.99: rotas com nome (ficam no config.ini; escolhe com ◀ ▶, salva com nome, exclui)
-            Lbl("Rota", 6, y + 3, 40, Theme.Muted);
-            var rsel = Lbl("", 46, y + 3, 140, Theme.Purple);
-            rsel.Cursor = Cursors.Hand;
-            var rDel = new FlatButton { Text = "Excluir", Accent = Theme.Red, Bounds = new Rectangle(188, y, 56, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            var c0 = OpenCard(outer, "");
+            Lbl("Rota", 12, 13, 40, Theme.Muted);
+            var rsel = new Label { AutoSize = true, Left = 52, Top = 13, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.5f, FontStyle.Bold), Cursor = Cursors.Hand };
+            host.Controls.Add(rsel);
+            var rDel = new FlatButton { Text = "Excluir", Accent = Theme.Red, Bounds = new Rectangle(CW - 12 - 64, 9, 64, 24), Font = Theme.F(7.5f, FontStyle.Bold) };
             host.Controls.Add(rDel);
-            y += 26;
-            var rName = new TextBox { Left = 6, Top = y, Width = 140, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), Text = cfg.RouteName };
+            var rName = new TextBox { Left = 12, Top = 42, Width = CW - 24 - 124, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), Text = cfg.RouteName };
             host.Controls.Add(rName);
-            var rSave = new FlatButton { Text = "Salvar com nome", Accent = Theme.Fel, Bounds = new Rectangle(150, y, 94, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            var rSave = new FlatButton { Text = "Salvar com nome", Accent = Theme.Fel, Bounds = new Rectangle(CW - 12 - 118, 41, 118, 25), Font = Theme.F(7.5f, FontStyle.Bold) };
             host.Controls.Add(rSave);
+            FitCard(c0);
             Action showSel = () =>
             {
                 string nm = string.IsNullOrEmpty(cfg.RouteName) ? "(sem nome)" : cfg.RouteName;
-                if (nm.Length > 16) nm = nm.Substring(0, 15) + "…";
+                if (nm.Length > 24) nm = nm.Substring(0, 23) + "…";
                 rsel.Text = "◀ " + nm + " ▶";
                 rName.Text = cfg.RouteName;
                 ShowRoute();
             };
-            showSel();
             rsel.MouseDown += (s2, e2) =>
             {
                 var names = new List<string> { "" };
@@ -553,44 +834,33 @@ namespace NvsHunting
                 string nm = cfg.RouteName; cfg.DeleteRoute(nm); showSel();
                 AddLog("Rota \"" + nm + "\" excluída", LogKind.Info);
             };
-            y += 28;
-            Check("Andar pela rota (pontos com F12)", cfg.RouteOn, 6, y, v => cfg.RouteOn = v, 240);
-            y += 24;
-            Check("Bate e volta (volta ao contrário)", cfg.RouteBackForth, 6, y, v => cfg.RouteBackForth = v, 240);
-            y += 24;
-            Check("Caçar mob que aparecer no caminho", cfg.RouteHuntOnWay, 6, y, v => cfg.RouteHuntOnWay = v, 240);
-            y += 24;
-            // 2.14: tempo máximo em cada ponto
-            Lbl("Fico no ponto", 6, y + 3, 90, Theme.Muted);
-            var rs = Lbl("", 98, y + 3, 150, Theme.Purple);
-            rs.Cursor = Cursors.Hand;
-            Action showRs = () => rs.Text = "◀ " + (cfg.RouteStayMin == 0 ? "sem limite" : "até " + cfg.RouteStayMin + " min") + " ▶";
-            showRs();
-            rs.MouseDown += (s2, e2) =>
-            {
-                int[] opts = { 1, 2, 3, 5, 10, 0 };
-                int i = Array.IndexOf(opts, cfg.RouteStayMin); if (i < 0) i = 2;
-                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
-                cfg.RouteStayMin = opts[i]; cfg.Save(); showRs();
-            };
-            y += 24;
-            // 2.15: raio de chegada no ponto
-            Lbl("Chegada", 6, y + 3, 90, Theme.Muted);
-            var rr = Lbl("", 98, y + 3, 150, Theme.Purple);
-            rr.Cursor = Cursors.Hand;
-            Action showRr = () => rr.Text = "◀ a " + cfg.RouteReach.ToString("0.0") + " do ponto ▶";
-            showRr();
-            rr.MouseDown += (s2, e2) =>
-            {
-                double[] opts = { 0.3, 0.6, 1.0, 1.5, 2.0 };
-                int i = Array.IndexOf(opts, cfg.RouteReach); if (i < 0) i = 1;
-                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
-                cfg.RouteReach = opts[i]; cfg.Save(); showRr();
-            };
-            y += 24;
-            lblRoute = Lbl("", 8, y + 4, 92, Theme.Muted, 7.5f);
-            var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(102, y, 88, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
-            var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(194, y, 52, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+
+            // mapinho
+            routeMap = new RouteMap { Bot = bot, Cfg = cfg, Left = 0, Top = ContentBottom(outer) + 10, Width = CW, Height = 190 };
+            outer.Controls.Add(routeMap);
+
+            // como andar
+            var c1 = OpenCard(outer, "");
+            int y = 10;
+            Toggle("Andar pela rota", cfg.RouteOn, y, v => { cfg.RouteOn = v; routeMap.Invalidate(); }); y += 30;
+            int sw = (CW - 24 - 6) / 2;
+            var sCirc = new TabBtn { Text = "Em círculo", Bounds = new Rectangle(12, y, sw, 28) };
+            var sBack = new TabBtn { Text = "Bate e volta", Bounds = new Rectangle(12 + sw + 6, y, sw, 28) };
+            Action showSeg = () => { sCirc.Selected = !cfg.RouteBackForth; sBack.Selected = cfg.RouteBackForth; sCirc.Invalidate(); sBack.Invalidate(); routeMap.Invalidate(); };
+            sCirc.Click += (s, e) => { cfg.RouteBackForth = false; cfg.Save(); showSeg(); };
+            sBack.Click += (s, e) => { cfg.RouteBackForth = true; cfg.Save(); showSeg(); };
+            host.Controls.Add(sCirc); host.Controls.Add(sBack); showSeg();
+            y += 36;
+            Toggle("Caçar mob que aparecer no caminho", cfg.RouteHuntOnWay, y, v => cfg.RouteHuntOnWay = v); y += 28;
+            // 2.14: tempo máximo em cada ponto · 2.15: raio de chegada no ponto
+            Cycler("Tempo máx. em cada ponto", y, new[] { 1, 2, 3, 5, 10, 0 }, 2, () => cfg.RouteStayMin, v => cfg.RouteStayMin = v, v => v == 0 ? "sem limite" : v + " min"); y += 28;
+            Cycler("Conta como chegou a", y, new[] { 0.3, 0.6, 1.0, 1.5, 2.0 }, 1, () => cfg.RouteReach, v => cfg.RouteReach = v, v => v.ToString("0.0") + " do ponto");
+            FitCard(c1);
+
+            // pontos
+            routeCard = OpenCard(outer, "Pontos");
+            var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(CW - 12 - 64 - 6 - 96, 6, 96, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+            var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(CW - 12 - 64, 6, 64, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
             rUndo.Click += (s2, e2) =>
             {
                 var l = Bot.ParseRoute(cfg.Route);
@@ -601,177 +871,38 @@ namespace NvsHunting
             };
             rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.SyncNamedRoute(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
             host.Controls.Add(rUndo); host.Controls.Add(rClear);
-            ShowRoute();
-            y += 26;
-            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto mais perto e segue a ordem dali; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 66;
-            y += 68;
-            // 2.08: de onde vem a posição (farol do addon / minimapa / nada), ao vivo
-            lblPos = Lbl("", 6, y, 240, Theme.Muted, 7.5f); lblPos.Height = 30;
-            y += 32;
-            // 2.02: lista dos pontos da rota (ver, subir/descer, apagar um)
-            routeList = new Panel { Left = 0, Top = y, Width = W - 24, Height = 10, BackColor = Theme.Panel };
+            routeList = new Panel { Left = 1, Top = 34, Width = CW - 2, Height = 10, BackColor = Theme.Panel };
             host.Controls.Add(routeList);
-            ShowRoute();
             host = settings;
+            showSel();
         }
-
-        // 2.18: título de seção (a pedido de 08/12: "dá uma organizada no app") — tudo que liga/desliga é chave (DarkCheck)
-        int Section(string title, int y)
-        {
-            if (y > 6) y += 8;
-            host.Controls.Add(new Label { Text = title.ToUpperInvariant(), Left = 6, Top = y, Width = 236, Height = 15, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(7.25f, FontStyle.Bold) });
-            host.Controls.Add(new Panel { Left = 6, Top = y + 16, Width = 236, Height = 1, BackColor = Theme.Line });
-            return y + 22;
-        }
-
-        // linha "Nome   ◀ valor ▶" (clique à direita sobe, à esquerda ou botão direito desce)
-        Label Cycler<T>(string label, int y, T[] opts, int defIdx, Func<T> get, Action<T> set, Func<T, string> fmt)
-        {
-            Lbl(label, 6, y + 3, 92, Theme.Muted);
-            var v = Lbl("", 98, y + 3, 148, Theme.Purple);
-            v.Cursor = Cursors.Hand;
-            Action show = () => v.Text = "◀ " + fmt(get()) + " ▶";
-            show();
-            v.MouseDown += (s2, e2) =>
-            {
-                int i = Array.IndexOf(opts, get()); if (i < 0) i = defIdx;
-                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
-                set(opts[i]); cfg.Save(); show();
-            };
-            return v;
-        }
-
-        void BuildSettings()
-        {
-            host = settings;
-            int y = 6;
-            y = Section("Modo", y);
-            Check("Só se defender (desligado = caça)", cfg.OnlyDefend, 6, y, v => cfg.OnlyDefend = v, 240); y += 24;
-            Check("Descansar antes de puxar outro mob", cfg.RestBeforePull, 6, y, v => cfg.RestBeforePull = v, 240); y += 24;
-            Check("Voltar ao ponto de partida", cfg.ReturnHome, 6, y, v => cfg.ReturnHome = v, 240); y += 24;
-
-            y = Section("Caça", y);
-            Cycler("Caça com vida", y, new[] { 50, 60, 70, 80, 90 }, 2, () => cfg.RestHpPct, v => cfg.RestHpPct = v, v => v + "%"); y += 24;
-            Cycler("Raio do ponto", y, new[] { 0.8, 1.0, 1.5, 2.0, 3.0 }, 2, () => cfg.MaxRoam, v => cfg.MaxRoam = v, v => v.ToString("0.0") + " no mapa"); y += 24;
-            Cycler("Distância máx.", y, new[] { 1, 2, 3 }, 1, () => cfg.HuntRange, v => cfg.HuntRange = v, v => new[] { "", "Perto", "Média", "Longe" }[Math.Max(1, Math.Min(3, v))]); y += 24;
-            Cycler("Mobs (nível)", y, new[] { 1, 2, 3 }, 0, () => cfg.MobLevels, v => cfg.MobLevels = v, v => new[] { "", "Verde e amarelo", "Até laranja", "Todos" }[Math.Max(1, Math.Min(3, v))]); y += 24;
-            Lbl("Tecla da mana", 6, y + 3, 90, Theme.Muted);
-            KBox(cfg.RestKey, 98, y, v => cfg.RestKey = v.Trim());
-            Lbl("(opcional: beber)", 162, y + 3, 84, Theme.Muted, 7.5f);
-            y += 26;
-
-            y = Section("Saque e bolsa", y);
-            Check("Pegar loot", cfg.AutoLoot, 6, y, v => cfg.AutoLoot = v, 240); y += 24;
-            Check("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, 6, y, v => cfg.ClickMoveLoot = v, 240); y += 24;
-            // 1.94: abrir mariscos/bolsinhas fora de luta (o addon liga a tecla no WoW; vale depois de /reload)
-            Check("Abrir mariscos e bolsinhas", cfg.OpenBag, 6, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }, 240); y += 24;
-            Lbl("Tecla p/ abrir", 6, y + 3, 90, Theme.Muted);
-            KBox(cfg.KeyOpenBag, 98, y, v => { cfg.KeyOpenBag = v.Trim(); if (cfg.OpenBag) Beacon.SetOpenKey(cfg.KeyOpenBag); });
-            y += 26;
-            Cycler("Abrir a cada", y, new[] { 5, 10, 15, 20, 30, 60 }, 2, () => cfg.OpenBagEveryMin, v => cfg.OpenBagEveryMin = v, v => v + " min (sem luta)"); y += 24;
-
-            y = Section("Teclas do WoW", y);
-            Lbl("Interagir", 6, y + 3, 58, Theme.Muted);
-            KBox(cfg.InteractKey, 66, y, v => cfg.InteractKey = v);
-            Lbl("Último alvo", 124, y + 3, 76, Theme.Muted);
-            KBox(cfg.LastTargetKey, 202, y, v => cfg.LastTargetKey = v);
-            y += 28;
-
-            y = Section("Avisos", y);
-            Check("Alarme se morrer ou desconectar", cfg.AlarmSound, 6, y, v => cfg.AlarmSound = v, 240); y += 24;
-
-            y = Section("Aprendizado", y);
-            Lbl("O que ele já aprendeu jogando", 6, y + 3, 180, Theme.Text);
-            var zr = new FlatButton { Text = "Zerar", Accent = Theme.Red, Bounds = new Rectangle(188, y, 54, 22), Font = Theme.F(8f, FontStyle.Bold) };
-            host.Controls.Add(zr);
-            y += 24;
-            lblLearn = Lbl("", 8, y, 234, Theme.Muted, 7.5f);
-            lblLearn.Height = 44;
-            zr.Click += (s2, e2) =>
-            {
-                if (bot.State != RunState.Stopped) { AddLog("Pare o bot antes de zerar o aprendizado", LogKind.Warn); return; }
-                bot.ResetLearning(); lblLearn.Text = bot.LearnSummary; AddLog("Aprendizado zerado — ele recomeça a aprender na próxima caçada", LogKind.Good);
-            };
-            y += 46;
-            var up = new FlatButton { Text = "Procurar atualização", Accent = Theme.Fel, Bounds = new Rectangle(6, y, 136, 22), Font = Theme.F(8f, FontStyle.Bold) };
-            up.Click += (s2, e2) => Background("Atualização", CheckUpdate);
-            host.Controls.Add(up);
-            Lbl("v" + Program.Version + " instalada", 148, y + 3, 96, Theme.Muted);
-        }
-
-        // 2.18: aba Classe — classe e magias (abre a caixa de magias), ataque, emergência, buff e pet
-        void BuildClass()
-        {
-            host = classPanel;
-            int y = 6;
-            y = Section("Classe e magias", y);
-            var cls = new FlatButton { Accent = Theme.Purple, Bounds = new Rectangle(6, y, 236, 26), Font = Theme.F(8.25f, FontStyle.Bold) };
-            Action showCls = () => cls.Text = (string.IsNullOrEmpty(cfg.ClassSel) ? "Escolher classe" : SpellBook.NameOf(cfg.ClassSel)) + "  ·  magias ▸";
-            showCls();
-            cls.Click += (s2, e2) => OpenSpells(showCls);
-            host.Controls.Add(cls);
-            y += 30;
-            lblSpells = Lbl("", 8, y, 236, Theme.Muted, 7.5f); lblSpells.Height = 30;
-            ShowSpellSummary();
-            y += 32;
-
-            y = Section("Ataque", y);
-            Lbl("Ataques", 6, y + 3, 58, Theme.Muted);
-            boxOpener = Box(cfg.KeyOpener, 66, y, 50, v => cfg.KeyOpener = v);
-            Lbl("Loop", 130, y + 3, 34, Theme.Muted);
-            boxLoop = KBox(cfg.KeyLoop, 166, y, v => cfg.KeyLoop = v);
-            y += 26;
-            // 1.95: "Fim do mob" (Drenar Vida / Drenar Alma) com o mob abaixo de N%
-            Cycler("Fim do mob", y, new[] { 10, 15, 20, 25, 30 }, 1, () => cfg.FinisherHp, v => cfg.FinisherHp = v, v => "mob < " + v + "%"); y += 24;
-
-            y = Section("Emergência", y);
-            Lbl("Pedra/poção", 6, y + 3, 76, Theme.Muted);
-            KBox(cfg.KeyStone, 98, y, v => cfg.KeyStone = v.Trim());
-            Lbl("vida < " + cfg.StoneHp + "%", 162, y + 3, 84, Theme.Muted, 7.5f);
-            y += 26;
-
-            y = Section("Buff e pet", y);
-            Check("Manter buff", cfg.AutoBuff, 6, y, v => cfg.AutoBuff = v, 240); y += 24;
-            Lbl("Tecla do buff", 6, y + 4, 90, Theme.Muted);
-            boxBuff = KBox(cfg.BuffKey, 98, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
-            lblBuffMark = Lbl("", 162, y + 4, 84, Theme.Muted, 7.5f);
-            y += 26;
-            Check("Reviver / chamar o pet", cfg.AutoPet, 6, y, v => cfg.AutoPet = v, 240); y += 24;
-            Lbl("Mouse no ícone do PET + F8", 6, y + 4, 168, Theme.Text);
-            lblPetMark = Lbl("", 176, y + 4, 70, Theme.Muted);
-            y += 24;
-            UpdateMarks();
-        }
-
-        TextBox boxOpener, boxLoop, boxBuff; Label lblSpells, lblRoute; SpellsForm spellsForm;
-
-        Panel routeList; int routeShownAt = -2; Label lblPos;
 
         void ShowRoute()
         {
-            if (lblRoute == null) return;
+            if (routeList == null) return;
             var pts = Bot.ParseRoute(cfg.Route);
             int n = pts.Count;
-            lblRoute.Text = n == 0 ? "Sem pontos (F12)" : n + (n == 1 ? " ponto" : " pontos") + " (F12 +1)";
-            if (routeList == null) return;
+            routeCard.Title = n == 0 ? "Pontos · F12 marca" : n + (n == 1 ? " ponto" : " pontos") + " · F12 marca";
+            routeCard.Invalidate();
             int cur = bot.RoutePoint; routeShownAt = cur;
             routeList.SuspendLayout();
             foreach (Control c in routeList.Controls.Cast<Control>().ToList()) { routeList.Controls.Remove(c); c.Dispose(); }
             int y = 0;
             if (n == 0)
             {
-                routeList.Controls.Add(new Label { Text = "Nenhum ponto ainda.", Left = 6, Top = 2, Width = 230, Height = 18, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8f) });
-                y = 22;
+                routeList.Controls.Add(new Label { Text = "Nenhum ponto ainda. No WoW, aperte F12 onde quer passar.", Left = 11, Top = 2, Width = CW - 24, Height = 18, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8f) });
+                y = 24;
             }
             for (int i = 0; i < n; i++)
             {
                 int idx = i;
                 bool here = idx == cur;
-                var num = new Label { Text = (idx + 1) + ".", Left = 6, Top = y + 3, Width = 24, Height = 18, ForeColor = here ? Theme.Fel : Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) };
-                var pos = new Label { Text = pts[idx] + (here ? "  ◀ aqui" : ""), Left = 30, Top = y + 3, Width = 128, Height = 18, ForeColor = here ? Theme.Fel : Theme.Text, BackColor = Color.Transparent, Font = Theme.F(8.25f) };
-                var up = new FlatButton { Text = "▲", Accent = Theme.Muted, Bounds = new Rectangle(160, y, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx > 0 };
-                var dn = new FlatButton { Text = "▼", Accent = Theme.Muted, Bounds = new Rectangle(188, y, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx < n - 1 };
-                var del = new FlatButton { Text = "✕", Accent = Theme.Red, Bounds = new Rectangle(216, y, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
+                if (here) routeList.Controls.Add(new Panel { Left = 4, Top = y, Width = CW - 10, Height = 26, BackColor = Theme.HereBg });
+                var num = new Label { Text = (idx + 1).ToString(), Left = 11, Top = y + 4, Width = 22, Height = 18, ForeColor = here ? Theme.Fel : Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) };
+                var pos = new Label { Text = pts[idx] + (here ? "  — você está indo aqui" : ""), Left = 34, Top = y + 4, Width = 210, Height = 18, ForeColor = here ? Theme.Fel : Theme.Text, BackColor = Color.Transparent, Font = Theme.F(8.25f) };
+                var up = new FlatButton { Text = "▲", Accent = Theme.Muted, Bounds = new Rectangle(CW - 12 - 3 * 26 - 4, y + 2, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx > 0 };
+                var dn = new FlatButton { Text = "▼", Accent = Theme.Muted, Bounds = new Rectangle(CW - 12 - 2 * 26 - 2, y + 2, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx < n - 1 };
+                var del = new FlatButton { Text = "✕", Accent = Theme.Red, Bounds = new Rectangle(CW - 12 - 26, y + 2, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
                 up.Click += (s2, e2) => MoveRoutePoint(idx, -1);
                 dn.Click += (s2, e2) => MoveRoutePoint(idx, 1);
                 del.Click += (s2, e2) =>
@@ -781,10 +912,13 @@ namespace NvsHunting
                     AddLog("Rota: ponto " + (idx + 1) + " apagado (" + l.Count + " restantes)" + (bot.State != RunState.Stopped ? " — vale no próximo Iniciar" : ""), LogKind.Info);
                 };
                 routeList.Controls.Add(num); routeList.Controls.Add(pos); routeList.Controls.Add(up); routeList.Controls.Add(dn); routeList.Controls.Add(del);
-                y += 26;
+                if (here) { num.BackColor = Theme.HereBg; pos.BackColor = Theme.HereBg; num.BringToFront(); pos.BringToFront(); up.BringToFront(); dn.BringToFront(); del.BringToFront(); }
+                y += 28;
             }
-            routeList.Height = y + 4;
+            routeList.Height = y + 2;
             routeList.ResumeLayout();
+            FitCard(routeCard);
+            if (routeMap != null) routeMap.Invalidate();
             if (tab == 2) UpdateTabs();
         }
 
@@ -794,32 +928,6 @@ namespace NvsHunting
             int j = idx + d; if (idx < 0 || idx >= l.Count || j < 0 || j >= l.Count) return;
             var t = l[idx]; l[idx] = l[j]; l[j] = t;
             cfg.Route = Bot.RouteText(l); cfg.SyncNamedRoute(); ShowRoute();
-        }
-
-        void ShowSpellSummary()
-        {
-            if (lblSpells == null) return;
-            if (string.IsNullOrEmpty(cfg.ClassSel)) { lblSpells.Text = "Escolha a classe para ver as magias (lidas do WoW) e pôr as teclas."; return; }
-            var b = SpellBook.Binds(cfg, cfg.ClassSel).Where(kv => kv.Value.Value.Length > 0 && kv.Value.Key != SpellRole.None).ToList();
-            lblSpells.Text = b.Count == 0 ? "Nenhuma magia com tecla ainda — o bot usa Ataques/Loop/Buff acima."
-                : string.Join(" · ", b.Select(kv => kv.Value.Value + " " + kv.Key).ToArray());
-        }
-
-        void OpenSpells(Action refresh)
-        {
-            if (spellsForm != null && !spellsForm.IsDisposed) { spellsForm.Activate(); return; }
-            spellsForm = new SpellsForm(cfg);
-            spellsForm.IconsSaved = () => bot.IconsSaved;
-            spellsForm.Changed += () =>
-            {
-                refresh(); ShowSpellSummary(); UpdateMarks();
-                // os campos que o bot usa mudaram pela lista: mostra aqui (sem disparar de novo o salvar)
-                if (boxOpener != null && boxOpener.Text != cfg.KeyOpener) boxOpener.Text = cfg.KeyOpener;
-                if (boxLoop != null && boxLoop.Text != cfg.KeyLoop) boxLoop.Text = cfg.KeyLoop;
-                if (boxBuff != null && boxBuff.Text != cfg.BuffKey) boxBuff.Text = cfg.BuffKey;
-                if (bot.State != RunState.Stopped) AddLog("Magias mudaram — valem a partir do próximo Iniciar (Parar → Iniciar)", LogKind.Info);
-            };
-            spellsForm.Show();
         }
 
         void Background(string what, Action work)
@@ -852,15 +960,30 @@ namespace NvsHunting
         }
 
 
+
         void UpdateMarks()
         {
-            bool byKey = !string.IsNullOrEmpty(cfg.BuffKey);
-            lblBuffMark.Text = byKey ? "✔ aperta a tecla" : (cfg.HasBuffSlot ? "vazio: clica (F7 ✔)" : "vazio: clica (F7)");
-            lblBuffMark.ForeColor = byKey || cfg.HasBuffSlot ? Theme.Fel : Theme.Muted;
+            if (lblBuffMark != null)
+            {
+                bool byKey = !string.IsNullOrEmpty(cfg.BuffKey);
+                lblBuffMark.Text = byKey ? "✔ aperta a tecla" : (cfg.HasBuffSlot ? "sem tecla: clica (F7 ✔)" : "sem tecla: clica (F7)");
+                lblBuffMark.ForeColor = byKey || cfg.HasBuffSlot ? Theme.Fel : Theme.Muted;
+            }
             bool petKey = !string.IsNullOrEmpty(cfg.KeyPet);
-            lblPetMark.Text = petKey ? "✔ tecla " + cfg.KeyPet : cfg.HasPetSlot ? "✔ marcado" : "✖ falta";
-            lblPetMark.ForeColor = petKey || cfg.HasPetSlot ? Theme.Fel : Theme.Amber;
-            if (lblLearn != null) { string ls = bot.LearnSummary; if (lblLearn.Text != ls) lblLearn.Text = ls; }
+            if (lblPetMark != null)
+            {
+                lblPetMark.Text = petKey ? "✔ tecla " + cfg.KeyPet : cfg.HasPetSlot ? "✔ marcado" : "✖ falta";
+                lblPetMark.ForeColor = petKey || cfg.HasPetSlot ? Theme.Fel : Theme.Amber;
+            }
+            if (lblRdPos == null) return;
+            Action<Label, string, Color> set = (l, t, c) => { if (l.Text != t) l.Text = t; if (l.ForeColor != c) l.ForeColor = c; };
+            string ps = bot.PosStatus;
+            set(lblRdPos, ps.Length == 0 ? "—" : ps.StartsWith("✔") ? "ok" : "não leio", ps.Length == 0 ? Theme.Muted : ps.StartsWith("✔") ? Theme.Fel : Theme.Red);
+            int sh = bot.Snap.Shards;
+            set(lblRdSouls, sh >= 0 ? sh + "/" + Bot.MaxShards : cfg.HasPetSlot || petKey ? "—" : "marque o pet (F8)", sh >= 0 ? Theme.Fel : Theme.Muted);
+            set(lblRdBeacon, Beacon.Active ? "ok" : "não aparece", Beacon.Active ? Theme.Fel : Theme.Amber);
+            set(lblRdBuff, !string.IsNullOrEmpty(cfg.BuffKey) ? "tecla " + cfg.BuffKey : cfg.HasBuffSlot ? "marcado" : "falta", !string.IsNullOrEmpty(cfg.BuffKey) || cfg.HasBuffSlot ? Theme.Fel : Theme.Amber);
+            set(lblRdPet, petKey ? "tecla " + cfg.KeyPet : cfg.HasPetSlot ? "marcado" : "falta", petKey || cfg.HasPetSlot ? Theme.Fel : Theme.Amber);
         }
 
         void AddLog(string m, LogKind k)
@@ -872,35 +995,57 @@ namespace NvsHunting
             lock (pending) pending.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + m, k));
         }
 
-        DateTime nextLearnShow = DateTime.MinValue;
+        bool PassFilter(LogLine l) { return logFilter == 0 || (l.Cat & logFilter) != 0; }
+
+        void SetFilter(int f)
+        {
+            logFilter = f;
+            if (f == 4) unseenWarn = 0;
+            log.BeginUpdate(); log.Items.Clear();
+            foreach (var l in allLog) if (PassFilter(l)) log.Items.Add(l);
+            log.EndUpdate();
+            ScrollLogEnd();
+            Invalidate(new Rectangle(14, LogTop, CW, 36));
+        }
+
+        void ScrollLogEnd()
+        {
+            // rola até a última linha ficar INTEIRA à vista (as linhas têm alturas diferentes)
+            int top = log.Items.Count - 1, used = 0;
+            while (top >= 0 && used + log.GetItemHeight(top) <= log.ClientSize.Height) { used += log.GetItemHeight(top); top--; }
+            if (log.Items.Count > 0) log.TopIndex = Math.Max(0, Math.Min(log.Items.Count - 1, top + 1));
+            log.Invalidate();
+        }
+
         void Refresh2()
         {
-            if (tab == 2 && routeList != null && bot.RoutePoint != routeShownAt) ShowRoute();   // 2.02: marca o ponto atual
-            if (tab == 2 && lblPos != null)
+            if (tab == 2 && bot.RoutePoint != routeShownAt) ShowRoute();   // 2.02: marca o ponto atual
+            if (tab == 2 && routeMap != null)
             {
                 string ps = bot.PosStatus;
-                string t = "Posição agora: " + (ps.Length == 0 ? "— (deixe o WoW na frente)" : ps);
-                if (lblPos.Text != t) { lblPos.Text = t; lblPos.ForeColor = ps.StartsWith("✔ Farol") ? Theme.Fel : ps.StartsWith("✔") ? Theme.Amber : ps.Length == 0 ? Theme.Muted : Theme.Red; }
-            }
-            if (lblLearn != null && DateTime.Now >= nextLearnShow)
-            {
-                nextLearnShow = DateTime.Now.AddSeconds(3);
-                string ls = bot.LearnSummary; if (lblLearn.Text != ls) lblLearn.Text = ls;
+                string t = ps.Length == 0 ? "Posição: — (deixe o WoW na frente)" : "Posição: " + ps;
+                Color c = ps.StartsWith("✔ Farol") ? Theme.Fel : ps.StartsWith("✔") ? Theme.Amber : ps.Length == 0 ? Theme.Muted : Theme.Red;
+                routeMap.Status = t; routeMap.StatusColor = c; routeMap.Invalidate();
             }
             List<KeyValuePair<string, LogKind>> items;
             lock (pending) { items = new List<KeyValuePair<string, LogKind>>(pending); pending.Clear(); }
             if (items.Count > 0)
             {
                 log.BeginUpdate();
-                foreach (var it in items) log.Items.Add(it);
+                foreach (var it in items)
+                {
+                    string time = it.Key.Length >= 8 ? it.Key.Substring(0, 8) : "";
+                    string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
+                    var ll = new LogLine(time, msg, it.Value);
+                    allLog.Add(ll);
+                    if (PassFilter(ll)) log.Items.Add(ll);
+                    if ((ll.Cat & 4) != 0 && logFilter != 4) unseenWarn++;
+                }
                 lastLogAdded = DateTime.Now;
+                while (allLog.Count > 400) allLog.RemoveAt(0);
                 while (log.Items.Count > 300) log.Items.RemoveAt(0);
                 log.EndUpdate();
-                // rola até a última linha ficar INTEIRA à vista (as linhas têm alturas diferentes)
-                int top = log.Items.Count - 1, used = 0;
-                while (top >= 0 && used + log.GetItemHeight(top) <= log.ClientSize.Height) { used += log.GetItemHeight(top); top--; }
-                log.TopIndex = Math.Max(0, Math.Min(log.Items.Count - 1, top + 1));
-                log.Invalidate();
+                ScrollLogEnd();
             }
             bot.Avoid = WindowState == FormWindowState.Minimized ? Rectangle.Empty : Bounds;
             var st = bot.State;
@@ -908,39 +1053,34 @@ namespace NvsHunting
             btnStart.Text = st == RunState.Paused ? "Continuar" : "Iniciar";
             btnPause.Enabled = st != RunState.Stopped;
             btnPause.Text = st == RunState.Paused ? "Continuar" : "Pausar";
-            btnPause.Glyph = st == RunState.Paused ? "" : "";
+            btnPause.Glyph = st == RunState.Paused ? "" : "";
             btnStop.Enabled = st != RunState.Stopped;
             btnStart.Invalidate(); btnPause.Invalidate();
-            if (lblPetMark != null) UpdateMarks();
+            if (tab == 1) UpdateMarks(); else if (tab == 3 && lblPetMark != null) UpdateMarks();
             if (compact) Invalidate();
-            else { Invalidate(new Rectangle(0, 0, W, 208)); if (!radarHdr.IsEmpty) Invalidate(radarHdr); }
+            else if (tab == 0) Invalidate(new Rectangle(0, 0, W, LogTop + 36));
+            else Invalidate(new Rectangle(0, 0, W, Top0));
         }
 
         void DrawLog(object sender, DrawItemEventArgs e)
         {
-            e.Graphics.FillRectangle(new SolidBrush(Theme.Panel), e.Bounds);
-            if (e.Index < 0) return;
+            var g = e.Graphics;
+            using (var bg = new SolidBrush(Theme.Panel)) g.FillRectangle(bg, e.Bounds);
+            if (e.Index < 0 || e.Index >= log.Items.Count) return;
+            var it = (LogLine)log.Items[e.Index];
+            g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var row = new RectangleF(e.Bounds.X + 2, e.Bounds.Y + 1, e.Bounds.Width - 4, e.Bounds.Height - 2);
+            bool warn = it.Kind == LogKind.Warn, err = it.Kind == LogKind.Error;
+            if (warn || err) using (var p = Theme.Round(row, 6)) using (var b = new SolidBrush(err ? Theme.ErrBg : Theme.WarnBg)) g.FillPath(b, p);
             double age = (DateTime.Now - lastLogAdded).TotalSeconds;
             if (e.Index == log.Items.Count - 1 && age < 1.2)
-                using (var hb = new SolidBrush(Color.FromArgb((int)(70 * (1 - age / 1.2)), Theme.Purple))) e.Graphics.FillRectangle(hb, e.Bounds);
-            var it = (KeyValuePair<string, LogKind>)log.Items[e.Index];
-            Color c = it.Value == LogKind.Good ? Theme.Fel : it.Value == LogKind.Warn ? Theme.Amber : it.Value == LogKind.Error ? Theme.Red
-                    : it.Value == LogKind.Action ? Theme.Blue : Theme.Text;
-            string time = it.Key.Length > 8 ? it.Key.Substring(0, 8) : "";
-            string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
-            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            using (var mb = new SolidBrush(Theme.Muted)) e.Graphics.DrawString(time, log.Font, mb, e.Bounds.X + 4, e.Bounds.Y + 1);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var ib = new SolidBrush(c))
-            {
-                float dy = e.Bounds.Y + e.Bounds.Height / 2f, dx0 = e.Bounds.X + 54;
-                e.Graphics.FillPolygon(ib, new[] { new PointF(dx0, dy - 3f), new PointF(dx0 + 3f, dy), new PointF(dx0, dy + 3f), new PointF(dx0 - 3f, dy) });
-            }
-            using (var b = new SolidBrush(c))
-            {
-                var r = new RectangleF(e.Bounds.X + 61, e.Bounds.Y + 1, W - 24 - 63 - SystemInformation.VerticalScrollBarWidth, e.Bounds.Height);
-                e.Graphics.DrawString(msg, log.Font, b, r);
-            }
+                using (var p = Theme.Round(row, 6)) using (var hb = new SolidBrush(Color.FromArgb((int)(60 * (1 - age / 1.2)), Theme.Purple))) g.FillPath(hb, p);
+            Color dot = it.Kind == LogKind.Good ? Theme.Fel : warn ? Theme.Amber : err ? Theme.Red : it.Kind == LogKind.Action ? Theme.Blue : Theme.Purple;
+            Color fg = warn ? Theme.WarnText : err ? Theme.Red : Theme.Text;
+            string time = it.Time.Length >= 5 ? it.Time.Substring(0, 5) : it.Time;
+            using (var mb = new SolidBrush(Theme.Dim)) g.DrawString(time, log.Font, mb, e.Bounds.X + 6, e.Bounds.Y + 3);
+            using (var b = new SolidBrush(dot)) g.FillEllipse(b, e.Bounds.X + 47, e.Bounds.Y + 8, 6, 6);
+            using (var b = new SolidBrush(fg)) g.DrawString(it.Msg, log.Font, b, new RectangleF(e.Bounds.X + 58, e.Bounds.Y + 3, LogTextW, e.Bounds.Height));
         }
 
         // ---------------- painting ----------------
@@ -1024,371 +1164,366 @@ namespace NvsHunting
             }
         }
 
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             if (compact) { PaintCompact(g); return; }
             if (!dwmRound) using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), WinRadius - 0.5f)) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
-            // header
-            using (var hb = new LinearGradientBrush(new Rectangle(0, 0, W, HeaderH), Color.FromArgb(44, 32, 74), Theme.Bg, 0f)) g.FillRectangle(hb, 1, 1, W - 2, HeaderH);
-            DrawLogo(g, 11, 6, 20);
-            using (var f = Theme.F(11f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString("Nvs", f, b, 36, 6);
-            using (var f = Theme.F(11f)) using (var b = new SolidBrush(Theme.Fel)) g.DrawString("Hunting", f, b, 68, 6);
-            using (var f = Theme.F(7.5f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("v" + Program.Version, f, b, 133, 11);
-            compactRect = new Rectangle(W - 114, 4, 26, 24);
-            pinRect = new Rectangle(W - 86, 4, 26, 24); minRect = new Rectangle(W - 58, 4, 26, 24); closeRect = new Rectangle(W - 30, 4, 26, 24);
-            using (var f = Theme.Icons(10f))
+            // título
+            DrawLogo(g, 14, 13, 22);
+            float tx = 42;
+            using (var f = Theme.F(12f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) { g.DrawString("Nvs Hunting", f, b, tx, 11); tx += g.MeasureString("Nvs Hunting", f).Width + 2; }
+            using (var f = Theme.F(7.5f))
+            {
+                string v = Program.Version; var sz = g.MeasureString(v, f);
+                var vr = new RectangleF(tx, 15, sz.Width + 6, 18);
+                using (var p = Theme.Round(vr, 6)) using (var b = new SolidBrush(Theme.Panel2)) g.FillPath(b, p);
+                using (var b = new SolidBrush(Theme.Muted)) g.DrawString(v, f, b, vr.X + 3, vr.Y + 2);
+            }
+            closeRect = new Rectangle(W - 14 - 28, 10, 28, 28); minRect = new Rectangle(closeRect.X - 34, 10, 28, 28);
+            pinRect = new Rectangle(minRect.X - 34, 10, 28, 28); compactRect = new Rectangle(pinRect.X - 34, 10, 28, 28);
+            using (var f = Theme.Icons(9.5f))
             {
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                using (var b = new SolidBrush(cfg.TopMost ? Theme.Fel : Theme.Muted)) g.DrawString(cfg.TopMost ? "" : "", f, b, pinRect, sf);
-                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("\uE73F", f, b, compactRect, sf);   // modo compacto (faixa em cima)
-                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, minRect, sf);
-                using (var b = new SolidBrush(Theme.Muted)) g.DrawString("", f, b, closeRect, sf);
+                foreach (var r in new[] { compactRect, pinRect, minRect, closeRect })
+                    using (var p = Theme.Round(r, 8)) using (var b = new SolidBrush(Theme.Panel2)) g.FillPath(b, p);
+                using (var b = new SolidBrush(cfg.TopMost ? Theme.Fel : Theme.Sub)) g.DrawString(cfg.TopMost ? "" : "", f, b, pinRect, sf);
+                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, compactRect, sf);   // barra minimizada
+                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, minRect, sf);
+                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, closeRect, sf);
             }
+            using (var pen = new Pen(Theme.Line2)) g.DrawLine(pen, 1, HeaderH, W - 2, HeaderH);
+            using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 1, NavY + 1, W - 2, NavH);
+            if (tab == 0) PaintHunt(g);
+            string foot = tab == 2 ? "F12 dentro do WoW marca onde você está como próximo ponto" : "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
+            using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Dim))
+                g.DrawString(foot, f, b, new RectangleF(0, Height - 22, W, 16), new StringFormat { Alignment = StringAlignment.Center });
+        }
 
-            // status: bolinha pulsando + o que está fazendo; 2ª linha: vida do alvo e ✓ do 3 e do 2 em cima dele
-            var st = bot.State;
+        static void CardBg(Graphics g, RectangleF r, float rad = 12)
+        {
+            using (var p = Theme.Round(r, rad)) using (var b = new SolidBrush(Theme.Panel)) using (var pen = new Pen(Theme.Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+        }
+
+        static string Short(double v)
+        {
+            if (v >= 10000) return ((int)Math.Round(v / 1000)).ToString() + "k";
+            if (v >= 1000) return (v / 1000).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture).Replace('.', ',') + "k";
+            return ((int)Math.Round(v)).ToString();
+        }
+
+        static string Eta(double h) { return double.IsNaN(h) ? "—" : h >= 99 ? "muito" : h < 1 ? "~" + Math.Max(1, (int)(h * 60)) + "min" : "~" + (int)h + "h" + (h % 1 >= 0.1 ? ((int)((h % 1) * 60)).ToString("00") : ""); }
+
+        string DebuffName(string key)
+        {
+            string nm; return keyNames.TryGetValue(key, out nm) ? nm : "Tecla " + key;
+        }
+
+        string StateLine(RunState st)
+        {
+            if (st == RunState.Stopped) return "Parado";
+            string s = st == RunState.Paused ? "Pausado" : "Caçando";
+            if (bot.RoutePoint >= 0) return s + " · rota \"" + (string.IsNullOrEmpty(cfg.RouteName) ? "sem nome" : cfg.RouteName) + "\"";
+            return s + (cfg.OnlyDefend ? " · só me defendendo" : " · caçando sozinho");
+        }
+
+        void PaintHunt(Graphics g)
+        {
+            var st = bot.State; var sn = bot.Snap;
             Color sc = st == RunState.Running ? Theme.Fel : st == RunState.Paused ? Theme.Amber : Theme.Red;
-            string stText = st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado";
-            var pill = new RectangleF(12, 36, W - 24, 34);
-            using (var p = Theme.Round(pill, 10)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
+            var nowrap = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+
+            // ---- estado ----
+            CardBg(g, new RectangleF(14, StatusTop, CW, StatusH));
+            float dx = 30, dy = StatusTop + 17;
             if (st == RunState.Running)
             {
                 float ph = (Anim.Now % 1600) / 1600f;
-                using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 24.5f - 4.5f - 6 * ph, 45.5f - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
+                using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, dx - 4 - 5 * ph, dy - 4 - 5 * ph, 8 + 10 * ph, 8 + 10 * ph);
             }
-            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 20, 41, 9, 9);
-            using (var f = Theme.F(8.5f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(stText, f, b, 33, 37);
-            using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString(st == RunState.Stopped ? "pronto para iniciar" : bot.Step, f, b, new RectangleF(92, 38, W - 108, 15), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-            {
-                var sn = bot.Snap;
-                using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("Alvo", f, b, 20, 53);
-                var tb = new RectangleF(48, 57, 124, 5);
-                using (var p = Theme.Round(tb, 2.5f)) using (var b = new SolidBrush(Color.FromArgb(52, 30, 38))) g.FillPath(b, p);
-                if (sn.TargetHp > 0)
-                    using (var p = Theme.Round(new RectangleF(tb.X, tb.Y, Math.Max(5, tb.Width * (float)Anim.Ease("tgt", sn.TargetHp)), tb.Height), 2.5f)) using (var b = new SolidBrush(Theme.Red)) g.FillPath(b, p);
-                int dx = 182;
-                var keys = bot.DebuffKeys; var on = bot.DebuffsOn;
-                using (var f = Theme.F(7.5f, FontStyle.Bold))
-                    foreach (var k in keys)
-                    {
-                        bool ok = sn.TargetHp > 0 && Array.IndexOf(on, k) >= 0;
-                        using (var b = new SolidBrush(sn.TargetHp <= 0 ? Theme.Muted : ok ? Theme.Amber : Theme.Red))
-                            g.DrawString(k + (sn.TargetHp <= 0 ? " ·" : ok ? " ✓" : " ✗"), f, b, dx, 51);
-                        dx += 32;
-                    }
-            }
-
-            // 4 cartões numa linha só (1.64)
+            using (var b = new SolidBrush(sc)) g.FillEllipse(b, dx - 4, dy - 4, 8, 8);
+            using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(StateLine(st), f, b, new RectangleF(38, StatusTop + 9, CW - 40, 16), nowrap);
+            string big = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
+            using (var f = Theme.F(12f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(big, f, b, new RectangleF(24, StatusTop + 26, CW - 20, 24), nowrap);
+            var parts = new List<string>();
+            int rp = bot.RoutePoint; if (rp >= 0) parts.Add("Ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
             var el = bot.Elapsed;
+            if (bot.HuntStart != default(DateTime) && el.TotalSeconds >= 1) parts.Add((el.TotalHours >= 1 ? (int)el.TotalHours + "h" + el.Minutes.ToString("00") : el.Minutes + "min") + " de caçada");
+            if (bot.Xp > 0) parts.Add(((long)Math.Round(Anim.Ease("xp", bot.Xp, 5))).ToString("N0") + " EXP");
+            if (bot.Copper > 0 || bot.Items > 0) parts.Add(History.Money(bot.Copper) + " · " + bot.Items + " it.");
+            if (bot.Deaths > 0) parts.Add(bot.Deaths + (bot.Deaths == 1 ? " morte" : " mortes"));
+            float sx = 24;
+            if (bot.BagFull)
+                using (var f = Theme.F(8f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Red)) { g.DrawString("BOLSA CHEIA", f, b, sx, StatusTop + 52); sx += g.MeasureString("BOLSA CHEIA ·", f).Width; }
+            using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
+                g.DrawString(parts.Count == 0 ? (st == RunState.Stopped ? "F9 inicia · F10 para" : "começando…") : string.Join(" · ", parts.ToArray()), f, b, new RectangleF(sx, StatusTop + 52, CW + 14 - sx - 4, 16), nowrap);
+
+            // ---- luta ----
+            CardBg(g, new RectangleF(14, FightTop, CW, FightH));
+            using (var f = Theme.F(7.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("LUTA", f, b, 25, FightTop + 10);
+            bool fighting = st != RunState.Stopped && (sn.Combat || sn.TargetHp > 0);
+            bool rl = fighting && bot.RiskLive;
+            int risk = bot.Risk;
+            string rt = !fighting ? "Sem luta" : !rl ? "Lendo o risco…" : risk >= 2 ? "Risco alto" : risk == 1 ? "Risco médio" : "Risco baixo";
+            Color rc = !rl ? Theme.Panel2 : risk >= 2 ? Theme.Red : risk == 1 ? Theme.Amber : Theme.Fel;
+            using (var f = Theme.F(7.5f, FontStyle.Bold))
+            {
+                var sz = g.MeasureString(rt, f);
+                var pr = new RectangleF(14 + CW - 12 - sz.Width - 12, FightTop + 8, sz.Width + 12, 18);
+                using (var p = Theme.Round(pr, 6)) using (var b = new SolidBrush(rc)) g.FillPath(b, p);
+                using (var b = new SolidBrush(rl ? Theme.OnPill : Theme.Muted)) g.DrawString(rt, f, b, pr.X + 6, pr.Y + 2);
+            }
+            Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
+            string[] names = { "Você", "Mana", "Pet", "Mob" };
+            double[] vals = { sn.Hp, sn.Mana, sn.PetHp, sn.TargetHp };
+            Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
+            using (var f = Theme.F(8f)) using (var fb = Theme.F(8f, FontStyle.Bold))
+                for (int i = 0; i < 4; i++)
+                {
+                    float ry = FightTop + 32 + i * 18;
+                    using (var b = new SolidBrush(Theme.Sub)) g.DrawString(names[i], f, b, 25, ry);
+                    var bar = new RectangleF(72, ry + 5, CW - 72 - 30, 8);
+                    using (var p = Theme.Round(bar, 4)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
+                    double v = vals[i] >= 0 ? Anim.Ease("f" + i, vals[i], 7) : -1;
+                    if (v > 0) using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(8, (float)(bar.Width * Math.Min(1, v))), bar.Height), 4)) using (var b = new SolidBrush(cols[i])) g.FillPath(b, p);
+                    string pt = vals[i] >= 0 ? (int)Math.Round(vals[i] * 100) + "%" : i == 2 && vals[i] == -1 ? "sem" : "—";
+                    var psz = g.MeasureString(pt, fb);
+                    using (var b = new SolidBrush(vals[i] >= 0 ? Theme.Text : Theme.Muted)) g.DrawString(pt, fb, b, 14 + CW - 10 - psz.Width, ry);
+                }
+            // tempos estimados + pedra
+            float ty = FightTop + 106, tx2 = 25;
+            Action<string, Color, bool> run = (t, c, bold) =>
+            {
+                using (var f = Theme.F(8f, bold ? FontStyle.Bold : FontStyle.Regular)) using (var b = new SolidBrush(c))
+                { g.DrawString(t, f, b, tx2, ty, StringFormat.GenericTypographic); tx2 += g.MeasureString(t, f, 400, StringFormat.GenericTypographic).Width; }
+            };
+            float ttd = bot.TtdSec, ttk = bot.TtkSec;
+            if (!fighting) run("Fora de luta.", Theme.Sub, false);
+            else if (!rl || (float.IsNaN(ttd) && float.IsNaN(ttk))) run("Medindo o ritmo da luta…", Theme.Sub, false);
+            else
+            {
+                run("Você cai em ", Theme.Sub, false); run(float.IsNaN(ttd) ? "—" : "~" + (int)ttd + " s", Theme.Text, true);
+                run(", o mob em ", Theme.Sub, false); run(float.IsNaN(ttk) ? "—" : "~" + (int)ttk + " s", Theme.Text, true); run(".", Theme.Sub, false);
+            }
+            if (!string.IsNullOrEmpty(cfg.KeyStone)) run(bot.StoneReady ? "  Pedra pronta." : "  Pedra em espera.", bot.StoneReady ? Theme.Sub : Theme.Muted, false);
+            // debuffs no mob
+            float cx = 25, cyy = FightTop + 124;
+            var keys = bot.DebuffKeys; var on = bot.DebuffsOn;
+            using (var f = Theme.F(7.5f))
+                foreach (var k in keys)
+                {
+                    bool has = sn.TargetHp > 0, ok = has && Array.IndexOf(on, k) >= 0;
+                    string t = DebuffName(k) + (!has ? "" : ok ? " ✓" : " — falta");
+                    var sz = g.MeasureString(t, f);
+                    if (cx + sz.Width + 12 > 14 + CW - 10) break;
+                    var r = new RectangleF(cx, cyy, sz.Width + 12, 19);
+                    using (var p = Theme.Round(r, 9.5f)) using (var b = new SolidBrush(!has ? Theme.Panel2 : ok ? Theme.Sel : Theme.MissBg)) g.FillPath(b, p);
+                    using (var b = new SolidBrush(!has ? Theme.Muted : ok ? Theme.SelText : Theme.MissText)) g.DrawString(t, f, b, r.X + 6, r.Y + 3);
+                    cx = r.Right + 6;
+                }
+
+            // ---- números ----
+            float tw = (CW - 18) / 4f;
             double hours = el.TotalHours;
-            bool live = st != RunState.Stopped && bot.HuntStart != default(DateTime);
-            const int cy0 = 74, ch = 42, cw = 59;
-            Card(g, new Rectangle(12, cy0, cw, ch), live ? "DESDE " + bot.HuntStart.ToString("HH:mm") : "TEMPO", string.Format("{0}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds), Theme.Text);
-            Card(g, new Rectangle(75, cy0, cw, ch), "MOBS", bot.Kills.ToString(), Theme.Purple);
-            Spark(g, new RectangleF(75 + 32, cy0 + 20, 22, 14), bot.KillTimes);
-            // 2.18: cartão ALMAS no lugar do EXP total (o EXP total continua na régua)
-            int shn = bot.Snap.Shards;
-            Card(g, new Rectangle(138, cy0, cw, ch), "ALMAS", shn >= 0 ? shn + "/" + Bot.MaxShards : "—", shn == 0 ? Theme.Red : shn >= Bot.MaxShards ? Theme.Amber : Theme.Purple);
-            double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
-            string xph = hours > 0.005 ? (bot.Xp / hours).ToString("N0") : "—";
             string cmp = "";
-            if (hours > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / hours / avgXpH - 1) * 100); cmp = " " + (pct >= 0 ? "▲" : "▼") + Math.Abs(pct) + "%"; }
-            Card(g, new Rectangle(201, cy0, cw, ch), "EXP/H" + cmp, xph, Theme.Fel);
+            if (hours > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / hours / avgXpH - 1) * 100); cmp = (pct >= 0 ? "▲" : "▼") + Math.Abs(pct) + "%"; }
+            int shn = sn.Shards;
+            double lv = bot.LevelFill;
+            Tile(g, 0, tw, "MOBS", bot.Kills.ToString(), "", Theme.Text);
+            Tile(g, 1, tw, "EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", cmp, cmp.StartsWith("▼") ? Theme.Red : Theme.Fel);
+            Tile(g, 2, tw, "NÍVEL", lv >= 0 ? Eta(bot.LevelEtaHours) : "—", "", Theme.Text);
+            Tile(g, 3, tw, "ALMAS", shn >= 0 ? shn.ToString() : "—", shn >= 0 ? "/" + Bot.MaxShards : "", shn == 0 ? Theme.Red : Theme.Muted);
+            if (lv >= 0)
+            {
+                var bar = new RectangleF(14 + 2 * (tw + 6) + 8, TileTop + TileH - 11, tw - 16, 4);
+                using (var p = Theme.Round(bar, 2)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
+                double ev = Anim.Ease("lv", lv, 4);
+                using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(4, (float)(bar.Width * ev)), bar.Height), 2)) using (var b = new SolidBrush(Theme.Purple)) g.FillPath(b, p);
+                using (var f = Theme.F(6.5f)) using (var b = new SolidBrush(Theme.Muted)) { string lt = (int)(lv * 100) + "%"; var sz = g.MeasureString(lt, f); g.DrawString(lt, f, b, bar.Right - sz.Width + 2, TileTop + 5); }
+            }
+            double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
             if (sinceXp < 2.5 && bot.LastXpGain > 0)
             {
                 float k = (float)(sinceXp / 2.5);
                 using (var f = Theme.F(8.5f + (k < 0.15f ? (0.15f - k) * 16 : 0), FontStyle.Bold))
                 using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
-                    g.DrawString("+" + bot.LastXpGain, f, b, 222, cy0 + 2 - 8 * k);
+                    g.DrawString("+" + bot.LastXpGain, f, b, 14 + tw + 6 + 30, TileTop + 2 - 10 * k);
             }
 
-            // nível (barra roxa de EXP do WoW, com brilho correndo) + ouro / itens na mesma faixa
+            // ---- ao vivo ----
+            CardBg(g, new RectangleF(14, LogTop, CW, LiveH - 30 - LogTop));
+            using (var f = Theme.F(7.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString("AO VIVO", f, b, 25, LogTop + 11);
+            string[] fl = { "Tudo", "Luta", "Rota", unseenWarn > 0 ? "Avisos " + Math.Min(99, unseenWarn) : "Avisos" };
+            int[] fv = { 0, 1, 2, 4 };
+            float fx = 14 + CW - 10;
+            using (var f = Theme.F(7.5f, FontStyle.Bold))
+                for (int i = 3; i >= 0; i--)
+                {
+                    var sz = g.MeasureString(fl[i], f);
+                    var r = new Rectangle((int)(fx - sz.Width - 14), LogTop + 7, (int)sz.Width + 14, 21);
+                    filterRects[i] = r;
+                    bool sel = logFilter == fv[i];
+                    if (sel) using (var p = Theme.Round(r, 10.5f)) using (var b = new SolidBrush(Theme.Sel)) g.FillPath(b, p);
+                    using (var b = new SolidBrush(sel ? Theme.SelText : i == 3 ? Theme.Amber : Theme.Muted)) g.DrawString(fl[i], f, b, r.X + 7, r.Y + 3);
+                    fx = r.X - 2;
+                }
+            using (var pen = new Pen(Theme.Line2)) g.DrawLine(pen, 15, LogTop + 34, 14 + CW - 1, LogTop + 34);
+        }
+
+        void Tile(Graphics g, int i, float tw, string label, string value, string extra, Color extraColor)
+        {
+            var r = new RectangleF(14 + i * (tw + 6), TileTop, tw, TileH);
+            CardBg(g, r, 10);
+            using (var f = Theme.F(6.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, f, b, r.X + 8, r.Y + 7);
+            using (var f = Theme.F(value.Length > 5 ? 11f : 13f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text))
             {
-                var lr = new RectangleF(12, 120, W - 24, 30);
-                using (var p = Theme.Round(lr, 8)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
-                double lv = Anim.Ease("lv", bot.LevelFill, 4);
-                var bar = new RectangleF(20, 140, W - 40, 5);
-                using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
-                if (lv >= 0)
+                g.DrawString(value, f, b, r.X + 6, r.Y + 22);
+                if (extra.Length > 0)
                 {
-                    var fill = new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(bar.Width * lv)), bar.Height);
-                    using (var p = Theme.Round(fill, 2.5f)) using (var b = new SolidBrush(Theme.Purple)) g.FillPath(b, p);
-                    if (st == RunState.Running)
-                    {
-                        float sx = fill.X + ((Anim.Now % 2400) / 2400f) * (fill.Width + 40) - 40;
-                        var sr = new RectangleF(Math.Max(fill.X, sx), fill.Y, Math.Min(40, fill.Right - Math.Max(fill.X, sx)), fill.Height);
-                        if (sr.Width > 1)
-                            using (var lb = new LinearGradientBrush(new RectangleF(sx, fill.Y, 40, fill.Height), Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 0f))
-                            {
-                                lb.InterpolationColors = new ColorBlend { Positions = new[] { 0f, 0.5f, 1f }, Colors = new[] { Color.FromArgb(0, 255, 255, 255), Color.FromArgb(110, 255, 255, 255), Color.FromArgb(0, 255, 255, 255) } };
-                                g.FillRectangle(lb, sr);
-                            }
-                    }
-                }
-                string eta = double.IsNaN(bot.LevelEtaHours) ? (st == RunState.Stopped ? "—" : "calculando…")
-                    : bot.LevelEtaHours >= 99 ? "muito" : "~" + (int)bot.LevelEtaHours + "h" + ((int)((bot.LevelEtaHours % 1) * 60)).ToString("00");
-                string lt = lv >= 0 ? "Nível " + (int)(lv * 100) + "% · sobe " + eta : "Nível: barra não lida";
-                using (var f = Theme.F(7.25f)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(lt, f, b, 18, 123);
-                string gt = bot.BagFull ? "BOLSA CHEIA" : History.Money(bot.Copper) + " · " + bot.Items + " it." + (bot.LootMissed > 0 ? " · " + bot.LootMissed + " s/loot" : "");
-                using (var f = Theme.F(7.25f, bot.BagFull ? FontStyle.Bold : FontStyle.Regular)) using (var b = new SolidBrush(bot.BagFull ? Theme.Red : Theme.Amber))
-                {
-                    var sz = g.MeasureString(gt, f);
-                    g.DrawString(gt, f, b, W - 18 - sz.Width, 123);
+                    float vw = g.MeasureString(value, f).Width;
+                    using (var f2 = Theme.F(extra.StartsWith("/") ? 8.5f : 7f, FontStyle.Bold)) using (var b2 = new SolidBrush(extraColor))
+                        g.DrawString(extra, f2, b2, r.X + 4 + vw, r.Y + (extra.StartsWith("/") ? 30 : 32));
                 }
             }
-
-            // sensores
-            var s = bot.Snap;
-            int x = 12; int y = 184;
-            x = Chip(g, x, y, "Buff", s.Buff == 1 ? Theme.Fel : s.Buff == 0 ? Theme.Red : Theme.Muted);
-            x = Chip(g, x, y, s.PetHp >= 0 ? "Pet " + (int)(s.PetHp * 100) + "%" : "Pet", s.PetHp > 0 ? Theme.Fel : s.PetHp == -1 ? Theme.Red : Theme.Muted);
-            x = Chip(g, x, y, s.Mana >= 0 ? "Mana " + (int)(s.Mana * 100) + "%" : "Mana", s.Mana >= 0.4 ? Theme.Blue : s.Mana >= 0 ? Theme.Amber : Theme.Muted);
-            x = Chip(g, x, y, s.TargetHp > 0 ? "Alvo " + (int)(s.TargetHp * 100) + "%" : (s.Combat ? "Combate" : "Alvo"), s.Combat ? Theme.Red : s.TargetHp > 0 ? Theme.Amber : Theme.Muted);
-
-            // faixa do radar embaixo do Ao vivo (1.63): clique abre/minimiza
-            if (tab == 0)
-            {
-                radarHdr = new Rectangle(12, PanelTop + PanelH + 4, W - 24, RadarHdrH - 4);
-                using (var p = Theme.Round(radarHdr, 6)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
-                var rd = bot.Radar; int n = rd == null ? 0 : rd.Length;
-                using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text))
-                    g.DrawString((cfg.RadarOpen ? "▾  " : "▸  ") + "Radar", f, b, radarHdr.X + 8, radarHdr.Y + 3);
-                using (var f = Theme.F(7.75f)) using (var b = new SolidBrush(Theme.Muted))
-                {
-                    string right = (n > 0 ? n + " mob(s) à vista · " : "") + (cfg.RadarOpen ? "minimizar" : "mostrar");
-                    var sz = g.MeasureString(right, f);
-                    g.DrawString(right, f, b, radarHdr.Right - 8 - sz.Width, radarHdr.Y + 4);
-                }
-            }
-            else radarHdr = Rectangle.Empty;
-            using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString("F6 print · F7/F8 buff/pet · F9/F10 · F11 radar · F12 ponto", f, b, new RectangleF(0, Height - 16, W, 14), new StringFormat { Alignment = StringAlignment.Center });
         }
 
         static void DrawLogo(Graphics g, int x, int y, int s)
         {
-            using (var pen = new Pen(Theme.Fel, 2f))
+            using (var pen = new Pen(Theme.Purple, 2f))
             {
                 g.DrawEllipse(pen, x + 3, y + 3, s - 6, s - 6);
                 g.DrawLine(pen, x + s / 2f, y, x + s / 2f, y + 5); g.DrawLine(pen, x + s / 2f, y + s - 5, x + s / 2f, y + s);
                 g.DrawLine(pen, x, y + s / 2f, x + 5, y + s / 2f); g.DrawLine(pen, x + s - 5, y + s / 2f, x + s, y + s / 2f);
             }
-            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, x + s / 2f - 3, y + s / 2f - 3, 6, 6);
+            using (var b = new SolidBrush(Theme.Fel)) g.FillEllipse(b, x + s / 2f - 3, y + s / 2f - 3, 6, 6);
         }
 
-        static void Card(Graphics g, Rectangle r, string label, string value, Color c)
-        {
-            using (var p = Theme.Round(r, 8)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
-            using (var b = new SolidBrush(c)) g.FillRectangle(b, r.X, r.Y + 10, 2, r.Height - 20);
-            var nw = new StringFormat { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.None };
-            using (var f = Theme.F(6.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, f, b, new RectangleF(r.X + 5, r.Y + 4, r.Width + 4, 12), nw);
-            using (var f = Theme.F(value.Length > 7 ? 9f : 10.5f, FontStyle.Bold)) using (var b = new SolidBrush(c)) g.DrawString(value, f, b, r.X + 4, r.Y + (value.Length > 7 ? 19 : 17));
-        }
-
-        int Chip(Graphics g, int x, int y, string text, Color c)
-        {
-            using (var f = Theme.F(7.25f))
-            {
-                int w = (int)g.MeasureString(text, f).Width + 16;
-                var r = new RectangleF(x, y, w, 20);
-                using (var p = Theme.Round(r, 10)) using (var b = new SolidBrush(Theme.Panel)) g.FillPath(b, p);
-                using (var b = new SolidBrush(c)) g.FillEllipse(b, x + 6, y + 7, 6, 6);
-                using (var b = new SolidBrush(Theme.Text)) g.DrawString(text, f, b, x + 12, y + 3);
-                return x + w + 3;
-            }
-        }
-
-        // Mini gráfico de mobs por 5 min (últimos 40 min).
-        static void Spark(Graphics g, RectangleF r, DateTime[] kills)
-        {
-            if (kills.Length < 2) return;
-            var now = DateTime.Now; var n = new int[8];
-            foreach (var k in kills) { int i = 7 - (int)((now - k).TotalMinutes / 5); if (i >= 0 && i < 8) n[i]++; }
-            int mx = Math.Max(1, n.Max());
-            var pts = new PointF[8];
-            for (int i = 0; i < 8; i++) pts[i] = new PointF(r.X + r.Width * i / 7f, r.Bottom - r.Height * n[i] / (float)mx);
-            using (var pen = new Pen(Color.FromArgb(180, Theme.Purple), 1.6f)) g.DrawLines(pen, pts);
-            using (var b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, pts[7].X - 2.5f, pts[7].Y - 2.5f, 5, 5);
-        }
-
-        // Faixa em cima do jogo (1.65): uma linha só, como uma régua, tudo lado a lado entre os objetivos e os buffs.
-        // Status · mobs · EXP/h · EXP · tempo · nível · pet · mana · alvo + teclas · Ao vivo (letreiro) · mini radar · pausar · abrir.
-        string tickText = ""; LogKind tickKind; int tickSince;
-
+        // ---------------- barra minimizada (3.00) ----------------
+        // Estado + tempo · o que está fazendo agora + 3 últimas linhas do Ao vivo · Você/Mana/Pet/Mob · Risco · EXP/h · Nível · Almas · Buff.
         void PaintCompact(Graphics g, bool transparent = false)
         {
             if (!transparent) g.Clear(Theme.Bg);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            float rad = Height / 2f - 0.5f;
-            using (var p = Theme.Round(r, rad)) using (var b = new SolidBrush(Color.FromArgb(22, 20, 32))) g.FillPath(b, p);
-            using (var p = Theme.Round(r, rad)) using (var pen = new Pen(Color.FromArgb(70, 62, 110))) g.DrawPath(pen, p);
+            using (var p = Theme.Round(r, 12)) using (var b = new SolidBrush(Color.FromArgb(242, 19, 17, 27))) g.FillPath(b, p);
+            using (var p = Theme.Round(r, 12)) using (var pen = new Pen(Color.FromArgb(47, 42, 66))) g.DrawPath(pen, p);
             var st = bot.State; var sn = bot.Snap;
             Color sc = st == RunState.Running ? Theme.Fel : st == RunState.Paused ? Theme.Amber : Theme.Red;
-            float cy = Height / 2f;
-            if (st == RunState.Running)
+            float H = Height, cy = H / 2f;
+            var nowrap = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            Action<float> vsep = x0 => { using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, x0, 8, x0, H - 8); };
+
+            // estado
+            int bs = (int)Math.Min(38, H - 16);
+            cPauseRect = new Rectangle(12, (int)(cy - bs / 2f), bs, bs);
+            using (var p = Theme.Round(cPauseRect, 10)) using (var b = new SolidBrush(Color.FromArgb(50, st == RunState.Running ? Theme.Fel : Theme.Amber))) g.FillPath(b, p);
+            using (var f = Theme.Icons(10f)) using (var b = new SolidBrush(st == RunState.Running ? Theme.Fel : Theme.Amber))
+                g.DrawString(st == RunState.Running ? "" : "", f, b, cPauseRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            var el = bot.Elapsed; double hours = el.TotalHours;
+            string s1 = (st == RunState.Running ? "CAÇANDO" : st == RunState.Paused ? "PAUSADO" : "PARADO") + (bot.HuntStart != default(DateTime) ? " · " + string.Format("{0}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds) : "");
+            int rp = bot.RoutePoint;
+            string s2 = rp >= 0 ? "Ponto " + (rp + 1) + "/" + Bot.ParseRoute(cfg.Route).Count + (string.IsNullOrEmpty(cfg.RouteName) ? "" : " · " + cfg.RouteName) : cfg.OnlyDefend ? "Só me defendendo" : "Caçando sozinho";
+            float x = cPauseRect.Right + 10, bw0 = 128;
+            using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(s1, f, b, new RectangleF(x, cy - 15, bw0, 14), nowrap);
+            using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Sub)) g.DrawString(s2, f, b, new RectangleF(x, cy + 1, bw0, 15), nowrap);
+            x += bw0 + 8; vsep(x); float midX = x + 12;
+
+            // direita: abrir · almas · nível · exp/h · risco · buff
+            cOpenRect = new Rectangle(Width - 12 - bs, (int)(cy - bs / 2f), bs, bs);
+            using (var p = Theme.Round(cOpenRect, 10)) using (var b = new SolidBrush(Theme.Sel)) g.FillPath(b, p);
+            using (var f = Theme.Icons(9.5f)) using (var b = new SolidBrush(Theme.SelText))
+                g.DrawString("", f, b, cOpenRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            float rx = cOpenRect.X - 14;
+            Action<string, string, Color> num = (label, val, c) =>
             {
-                float ph = (Anim.Now % 1600) / 1600f;
-                using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, 16 - 6 * ph, cy - 4.5f - 6 * ph, 9 + 12 * ph, 9 + 12 * ph);
-            }
-            using (var b = new SolidBrush(sc)) g.FillEllipse(b, 16, cy - 4.5f, 9, 9);
-            var el = bot.Elapsed; double h = el.TotalHours;
-            float x = 31;
-            var fB = Theme.F(8f, FontStyle.Bold); var fR = Theme.F(7.5f);
-            Action<string, Color, bool> txt = (t, c, bold) =>
-            {
-                var f = bold ? fB : fR;
-                using (var b = new SolidBrush(c)) g.DrawString(t, f, b, x, cy - (bold ? 7 : 6.5f), StringFormat.GenericTypographic);
-                x += g.MeasureString(t, f, 400, StringFormat.GenericTypographic).Width + 2.5f;   // largura exata do texto + 3 px
-            };
-            Action sep = () =>
-            {
-                x += 2;
-                using (var pen = new Pen(Color.FromArgb(60, 54, 90))) g.DrawLine(pen, x, cy - 9, x, cy + 9);
-                x += 6;
-            };
-            Action<float, double, Color> mini = (w, v, c) =>
-            {
-                var bar = new RectangleF(x, cy - 2.5f, w, 5);
-                using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
-                if (v > 0) using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(w * Math.Min(1, v))), 5), 2.5f)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
-                x += w + 4;
-            };
-            Func<double, Color> lifeColor = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
-            txt(st == RunState.Running ? "Caçando" : st == RunState.Paused ? "Pausado" : "Parado", sc, true);
-            sep();
-            txt(bot.Kills.ToString(), Theme.Purple, true); txt("mobs", Theme.Muted, false);
-            sep();
-            string cmp = "";
-            if (h > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / h / avgXpH - 1) * 100); cmp = (pct >= 0 ? "▲" : "▼") + Math.Abs(pct) + "%"; }
-            txt(h > 0.005 ? (bot.Xp / h).ToString("N0") : "—", Theme.Fel, true); txt("EXP/h", Theme.Muted, false);
-            if (cmp.Length > 0) txt(cmp, cmp[0] == '▲' ? Theme.Fel : Theme.Red, false);
-            sep();
-            float expX = x;
-            txt(((long)Math.Round(Anim.Ease("cxp", bot.Xp, 5))).ToString("N0"), Theme.Text, true); txt("EXP", Theme.Muted, false); sep();
-            txt(string.Format("{0}:{1:00}", (int)h, el.Minutes), Theme.Text, true);
-            sep();
-            double lv = bot.LevelFill;
-            txt("Nv", Theme.Muted, false); mini(30, Anim.Ease("clv", lv, 4), Theme.Purple); txt(lv >= 0 ? (int)(lv * 100) + "%" : "—", lv >= 0 ? Theme.Purple : Theme.Muted, true);
-            if (lv >= 0 && !double.IsNaN(bot.LevelEtaHours) && bot.LevelEtaHours < 99)
-                txt("~" + (int)bot.LevelEtaHours + "h" + ((int)((bot.LevelEtaHours % 1) * 60)).ToString("00"), Theme.Muted, false);
-            sep();
-            // vida/mana/pet: número sempre visível (lido na hora, parado ou rodando) com um tracinho de barra embaixo
-            Action<string, double, Color> vital = (label, v, c) =>
-            {
-                txt(label, Theme.Muted, false);
-                float x0 = x;
-                txt(v >= 0 ? (int)Math.Round(v * 100) + "%" : "—", v >= 0 ? c : Theme.Muted, true);
-                // 1.88: sem leitura = só o "—" (antes o tracinho vazio embaixo do "—" parecia um "=" quebrado)
-                if (v >= 0)
+                using (var fl = Theme.F(6.5f, FontStyle.Bold)) using (var fv = Theme.F(11f, FontStyle.Bold))
                 {
-                    var ub = new RectangleF(x0, cy + 8, x - x0 - 3, 2);
-                    using (var b = new SolidBrush(Theme.Line)) g.FillRectangle(b, ub);
-                    double ev = Anim.Ease("v" + label, v, 7);
-                    if (ev > 0) using (var b = new SolidBrush(c)) g.FillRectangle(b, ub.X, ub.Y, ub.Width * (float)Math.Min(1, ev), ub.Height);
+                    float w = Math.Max(g.MeasureString(label, fl).Width, g.MeasureString(val, fv).Width);
+                    rx -= w;
+                    using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, fl, b, rx, cy - 16);
+                    using (var b = new SolidBrush(c)) g.DrawString(val, fv, b, rx - 1, cy - 4);
+                    rx -= 16;
                 }
-                x += 3;
             };
-            vital("Vida", sn.Hp, lifeColor(sn.Hp));
-            vital("Mana", sn.Mana, Theme.Blue);
-            vital("Pet", sn.PetHp, lifeColor(sn.PetHp));
-            if (sn.Shards >= 0) { txt("Almas", Theme.Muted, false); txt(sn.Shards + "", sn.Shards == 0 ? Theme.Red : Theme.Purple, true); x += 3; }
-            txt("Buff", Theme.Muted, false); txt(sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted, true);
-            sep();
-            vital("Alvo", sn.TargetHp, Theme.Red);
-            foreach (var k in bot.DebuffKeys)
+            int shn = sn.Shards;
+            num("ALMAS", shn >= 0 ? shn + "/" + Bot.MaxShards : "—", shn == 0 ? Theme.Red : Theme.Text);
+            num("NÍVEL", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—", Theme.Text);
+            float expX = rx;
+            num("EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Text);
+            num("BUFF", sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted);
             {
-                bool ok = sn.TargetHp > 0 && Array.IndexOf(bot.DebuffsOn, k) >= 0;
-                txt(k + (sn.TargetHp <= 0 ? "·" : ok ? "✓" : "✗"), sn.TargetHp <= 0 ? Theme.Muted : ok ? Theme.Amber : Theme.Red, true);
+                bool fighting = st != RunState.Stopped && (sn.Combat || sn.TargetHp > 0), rl = fighting && bot.RiskLive;
+                int risk = bot.Risk;
+                string rt = !fighting ? "—" : !rl ? "…" : risk >= 2 ? "Alto" : risk == 1 ? "Médio" : "Baixo";
+                Color rc = !rl ? Theme.Panel2 : risk >= 2 ? Theme.Red : risk == 1 ? Theme.Amber : Theme.Fel;
+                using (var fl = Theme.F(6.5f, FontStyle.Bold)) using (var fv = Theme.F(8f, FontStyle.Bold))
+                {
+                    float w = Math.Max(g.MeasureString("RISCO", fl).Width, g.MeasureString(rt, fv).Width + 12);
+                    rx -= w;
+                    using (var b = new SolidBrush(Theme.Muted)) g.DrawString("RISCO", fl, b, rx, cy - 16);
+                    var pr = new RectangleF(rx, cy - 3, g.MeasureString(rt, fv).Width + 12, 17);
+                    using (var p = Theme.Round(pr, 5)) using (var b = new SolidBrush(rc)) g.FillPath(b, p);
+                    using (var b = new SolidBrush(rl ? Theme.OnPill : Theme.Muted)) g.DrawString(rt, fv, b, pr.X + 6, pr.Y + 1);
+                    rx -= 14;
+                }
             }
-            sep();
-            if (bot.BagFull) txt("BOLSA CHEIA", Theme.Red, true);
-            else { txt(History.Money(bot.Copper), Theme.Amber, true); txt(bot.Items + " it.", Theme.Muted, false); }
-            if (bot.Deaths > 0) txt(bot.Deaths + "✝", Theme.Red, true);
-            sep();
-            int rp = bot.RoutePoint, rn = rp >= 0 ? Bot.ParseRoute(cfg.Route).Count : 0;   // 2.18: ponto da rota na régua
-            if (rp >= 0 && rn > 0) { txt("Ponto", Theme.Muted, false); txt((rp + 1) + "/" + rn, Theme.Fel, true); sep(); }
-            if (sn.HomeDist >= 0) { txt("⌂", Theme.Fel, true); txt(sn.HomeDist.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), sn.HomeDist <= 0.4 ? Theme.Fel : Theme.Amber, false); sep(); }
+            vsep(rx); rx -= 12;
+
+            // barras
+            float barsW = 190, bx = rx - barsW;
+            string[] names = { "Você", "Mana", "Pet", "Mob" };
+            double[] vals = { sn.Hp, sn.Mana, sn.PetHp, sn.TargetHp };
+            Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
+            Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
+            float rowH = Math.Min(12, (H - 10) / 4f), y0 = cy - rowH * 2;
+            using (var f = Theme.F(6.75f)) using (var fb = Theme.F(6.75f, FontStyle.Bold))
+                for (int i = 0; i < 4; i++)
+                {
+                    float ry = y0 + i * rowH;
+                    using (var b = new SolidBrush(Theme.Sub)) g.DrawString(names[i], f, b, bx, ry - 1);
+                    var bar = new RectangleF(bx + 34, ry + rowH / 2 - 2.5f, barsW - 34 - 34, 5);
+                    using (var p = Theme.Round(bar, 2.5f)) using (var b = new SolidBrush(Theme.Line)) g.FillPath(b, p);
+                    double v = vals[i] >= 0 ? Anim.Ease("c" + i, vals[i], 7) : -1;
+                    if (v > 0) using (var p = Theme.Round(new RectangleF(bar.X, bar.Y, Math.Max(5, (float)(bar.Width * Math.Min(1, v))), 5), 2.5f)) using (var b = new SolidBrush(cols[i])) g.FillPath(b, p);
+                    string pt = vals[i] >= 0 ? (int)Math.Round(vals[i] * 100) + "%" : "—";
+                    var psz = g.MeasureString(pt, fb);
+                    using (var b = new SolidBrush(vals[i] >= 0 ? Theme.Text : Theme.Muted)) g.DrawString(pt, fb, b, bx + barsW - psz.Width, ry - 1);
+                }
+            float midR = bx - 12; vsep(midR + 0);
+
+            // meio: o que está fazendo + últimas 3 linhas
+            var area = new RectangleF(midX, 4, midR - 12 - midX, H - 8);
+            if (area.Width > 60)
+            {
+                var old = g.Clip; g.SetClip(area);
+                string step = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
+                bool restLine = step.StartsWith("Descansando") || step.StartsWith("Aguardando o WoW");
+                var keys = bot.DebuffKeys;
+                if (sn.TargetHp > 0 && keys.Length > 0 && !restLine)
+                    step += " — " + string.Join(" ", keys.Select(k => DebuffName(k).Split(' ')[0] + (Array.IndexOf(bot.DebuffsOn, k) >= 0 ? " ✓" : " ✗")).ToArray());
+                using (var f = Theme.F(10f, FontStyle.Bold)) using (var b = new SolidBrush(restLine ? Theme.Amber : Theme.Text))
+                    g.DrawString(step, f, b, new RectangleF(area.X, cy - 17, area.Width, 18), nowrap);
+                float lx = area.X;
+                using (var f = Theme.F(7.5f))
+                    for (int i = 0; i < 3 && i < allLog.Count && lx < area.Right - 30; i++)
+                    {
+                        var it = allLog[allLog.Count - 1 - i];
+                        Color dot = it.Kind == LogKind.Good ? Theme.Fel : it.Kind == LogKind.Warn ? Theme.Amber : it.Kind == LogKind.Error ? Theme.Red : it.Kind == LogKind.Action ? Theme.Blue : Theme.Purple;
+                        using (var b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 170, dot))) g.FillEllipse(b, lx, cy + 7, 5, 5);
+                        string m = it.Msg.Length > 46 ? it.Msg.Substring(0, 45) + "…" : it.Msg;
+                        float w = Math.Min(area.Right - lx - 8, g.MeasureString(m, f, 1000, StringFormat.GenericTypographic).Width + 2);
+                        using (var b = new SolidBrush(i == 0 ? Theme.Sub : Theme.Muted)) g.DrawString(m, f, b, new RectangleF(lx + 8, cy + 3, w, 14), nowrap);
+                        lx += 8 + w + 14;
+                    }
+                g.Clip = old;
+            }
             double sinceXp = (DateTime.Now - bot.LastXpAt).TotalSeconds;
-            if (sinceXp < 2.5 && bot.LastXpGain > 0)   // "+139" pulando em cima do número de EXP
+            if (sinceXp < 2.5 && bot.LastXpGain > 0)   // "+139" subindo em cima do EXP/h
             {
                 float k = (float)(sinceXp / 2.5);
                 using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
-                    g.DrawString("+" + bot.LastXpGain, f, b, expX + 4, 0 - 2 * k);
-            }
-
-            // botões e mini radar na ponta direita
-            cOpenRect = new Rectangle(Width - 36, (Height - 28) / 2, 28, 28);
-            cPauseRect = new Rectangle(Width - 68, (Height - 28) / 2, 28, 28);
-            float rd = Height - 8;
-            var rc = new RectangleF(cPauseRect.X - 8 - rd, 4, rd, rd);
-            RadarView.Draw(g, bot, rc, true);
-
-            // Ao vivo (1.66): as 2 últimas linhas, paradas, uma em cima da outra; a nova entra embaixo subindo e a de cima fica apagadinha.
-            // Na ponta direita, 3 pontinhos ondulando = aguardando a próxima linha.
-            int nItems = log.Items.Count;
-            if (nItems > 0)
-            {
-                var it = (KeyValuePair<string, LogKind>)log.Items[nItems - 1];
-                string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
-                if (msg != tickText) { tickText = msg; tickKind = it.Value; tickSince = Anim.Now; }
-            }
-            var area = new RectangleF(x, 3, rc.X - 8 - x, Height - 6);
-            if (area.Width > 40)
-            {
-                var old = g.Clip; g.SetClip(area);
-                int age = Anim.Now - tickSince;
-                float slide = age < 350 ? (1 - age / 350f) * 13 : 0;
-                float dotsW = 18, lineW = area.Width - 12 - dotsW;
-                var trim = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                // descansando: a linha de cima vira o descanso AO VIVO (vida/mana subindo e quanto falta) em vez de uma linha velha
-                string step = bot.State == RunState.Running ? bot.Step ?? "" : "";
-                bool restLine = step.StartsWith("Descansando") || step.StartsWith("Aguardando o WoW");   // estado AO VIVO (não uma linha velha)
-                if (restLine)
-                    using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Amber))
-                    {
-                        float ly = cy - 13;
-                        float ph = (Anim.Now % 1400) / 1400f;   // reloginho girando
-                        using (var pen = new Pen(Theme.Amber, 1.3f)) { g.DrawEllipse(pen, area.X, ly + 3, 7, 7); g.DrawLine(pen, area.X + 3.5f, ly + 6.5f, area.X + 3.5f + 2.6f * (float)Math.Cos(ph * 6.283 - 1.57), ly + 6.5f + 2.6f * (float)Math.Sin(ph * 6.283 - 1.57)); }
-                        g.DrawString(step, f, b, new RectangleF(area.X + 11, ly, lineW - 2, 14), trim);
-                    }
-                using (var f = Theme.F(7.5f))
-                    for (int i = 0; i < (restLine ? 1 : 2) && i < nItems; i++)
-                    {
-                        var it = (KeyValuePair<string, LogKind>)log.Items[nItems - 1 - i];
-                        string msg = it.Key.Length > 10 ? it.Key.Substring(10) : it.Key;
-                        Color c = it.Value == LogKind.Good ? Theme.Fel : it.Value == LogKind.Warn ? Theme.Amber : it.Value == LogKind.Error ? Theme.Red
-                                : it.Value == LogKind.Action ? Theme.Blue : Theme.Text;
-                        int alpha = i == 0 ? (age < 350 ? (int)(255 * age / 350f) : 255) : 120;
-                        float ly = (i == 0 ? cy + 1 : cy - 13) + slide;
-                        using (var b = new SolidBrush(Color.FromArgb(alpha, c)))
-                        {
-                            float dy = ly + 6;
-                            g.FillPolygon(b, new[] { new PointF(area.X + 3, dy - 2.5f), new PointF(area.X + 5.5f, dy), new PointF(area.X + 3, dy + 2.5f), new PointF(area.X + 0.5f, dy) });
-                            g.DrawString(msg, f, b, new RectangleF(area.X + 9, ly, lineW, 14), trim);
-                        }
-                    }
-                // aguardando: 3 pontinhos em onda (mais fortes logo depois de uma linha nova, depois ficam calmos)
-                int t = Anim.Now;
-                for (int i = 0; i < 3; i++)
-                {
-                    double ph = ((t + i * 180) % 1200) / 1200.0, e = (1 - Math.Cos(ph * 2 * Math.PI)) / 2;
-                    float dx = area.Right - dotsW + i * 6, dyy = cy + 7 - (float)(e * 3);
-                    using (var b = new SolidBrush(Color.FromArgb((int)(70 + 150 * e), Theme.Purple))) g.FillEllipse(b, dx, dyy - 1.5f, 3.5f, 3.5f);
-                }
-                g.Clip = old;
-            }
-            fB.Dispose(); fR.Dispose();
-
-            using (var b = new SolidBrush(Color.FromArgb(46, Theme.Amber))) g.FillEllipse(b, cPauseRect);
-            using (var b = new SolidBrush(Color.FromArgb(46, Theme.Purple))) g.FillEllipse(b, cOpenRect);
-            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            using (var f = Theme.Icons(9f))
-            {
-                using (var b = new SolidBrush(Theme.Amber)) g.DrawString(st == RunState.Running ? "" : "", f, b, cPauseRect, sf);   // pausar / continuar
-                using (var b = new SolidBrush(Theme.Text)) g.DrawString("", f, b, cOpenRect, sf);                                       // abrir o painel
+                    g.DrawString("+" + bot.LastXpGain, f, b, expX - 40, 1 - 2 * k);
             }
         }
 
@@ -1410,7 +1545,7 @@ namespace NvsHunting
             else
             {
                 Bounds = normalBounds;
-                foreach (Control c in new Control[] { btnStart, btnPause, btnStop, tabLive, tabSet, tabRoute, tabClass }) c.Visible = true;
+                foreach (Control c in new Control[] { tabLive, tabSet, tabRoute, tabClass }) c.Visible = true;
                 UpdateTabs();
             }
             SetLayered(on);
@@ -1449,18 +1584,18 @@ namespace NvsHunting
             }
         }
 
-        // Animações: só redesenha o que se mexe (bolinha, "+EXP", brilho da barra, radar, linha nova do Ao vivo).
+
+        // Animações: só redesenha o que se mexe (bolinha, "+EXP", barras deslizando, linha nova do Ao vivo).
         void Animate()
         {
             if (WindowState == FormWindowState.Minimized) return;
             if (compact) { if (layered) RenderLayered(); else Invalidate(); return; }
+            if (tab != 0) return;
             bool run = bot.State == RunState.Running, moving = Anim.Moving;
             Anim.Moving = false;
-            if (moving) Invalidate(new Rectangle(0, 32, W, 120));   // barras/números deslizando
-            if (run) Invalidate(new Rectangle(8, 34, 40, 24));
-            if ((DateTime.Now - bot.LastXpAt).TotalSeconds < 2.6) Invalidate(new Rectangle(138, 60, 70, 58));
-            if (run) Invalidate(new Rectangle(12, 136, W - 24, 12));
-            if (radar.Visible) radar.Invalidate();
+            if (moving) Invalidate(new Rectangle(0, StatusTop, W, LogTop - StatusTop));
+            if (run) Invalidate(new Rectangle(14, StatusTop + 4, 30, 26));
+            if ((DateTime.Now - bot.LastXpAt).TotalSeconds < 2.6) Invalidate(new Rectangle(14, TileTop - 14, CW, TileH + 14));
             if (log.Visible && log.Items.Count > 0 && (DateTime.Now - lastLogAdded).TotalSeconds < 1.3)
                 log.Invalidate(log.GetItemRectangle(log.Items.Count - 1));
         }
@@ -1475,6 +1610,7 @@ namespace NvsHunting
             }
             catch { return -1; }
         }
+
 
         // ---------------- window behaviour ----------------
 
@@ -1493,11 +1629,15 @@ namespace NvsHunting
                 Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); bot.Avoid = Bounds; return;
             }
             if (compactRect.Contains(e.Location)) { SetCompact(true); return; }
-            if (radarHdr.Contains(e.Location)) { ToggleRadar(); return; }
             if (pinRect.Contains(e.Location)) { cfg.TopMost = !cfg.TopMost; cfg.Save(); overWow = null; KeepOverWow(); Invalidate(); return; }
             if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
             if (closeRect.Contains(e.Location)) { Close(); return; }
-            if (e.Y < HeaderH + 4) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
+            if (tab == 0)
+            {
+                int[] fv = { 0, 1, 2, 4 };
+                for (int i = 0; i < 4; i++) if (filterRects[i].Contains(e.Location)) { SetFilter(fv[i]); return; }
+            }
+            if (e.Y < HeaderH) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -1539,7 +1679,7 @@ namespace NvsHunting
                     else { bot.Avoid = Bounds; bot.Start(); }
                     break;
                 case 3: bot.Stop(); break;
-                case 5: ToggleRadar(); break;
+                case 5: SetCompact(!compact); break;   // 3.00: F11 = barra minimizada (o radar saiu)
                 case 6:
                     {
                         string m = bot.MarkWaypoint();
@@ -1560,13 +1700,6 @@ namespace NvsHunting
             }
         }
 
-        // 1.88: F11 (ou clique no "Radar") abre/minimiza o radar. Abre sempre minimizado.
-        void ToggleRadar()
-        {
-            cfg.RadarOpen = !cfg.RadarOpen; cfg.Save();
-            if (!compact) { if (tab != 0) { tab = 0; } UpdateTabs(); Invalidate(); }
-        }
-
         void Mark(bool buff)
         {
             string msg = bot.MarkIcon(buff);
@@ -1585,7 +1718,7 @@ namespace NvsHunting
                 return;
             }
             // 1.78: clicar no app NÃO tira o foco do WoW (antes o bot ficava "Aguardando o WoW em primeiro plano" a cada clique).
-            // Só a aba Ajustes pega o foco (para digitar teclas nas caixinhas).
+            // Só as abas com caixas de tecla pegam o foco (para digitar teclas nas caixinhas).
             if (m.Msg == 0x21 && tab == 0) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE → MA_NOACTIVATE
             base.WndProc(ref m);
         }
@@ -1621,7 +1754,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.18";
+        public const string Version = "3.00";
         [STAThread]
         static void Main(string[] args)
         {
