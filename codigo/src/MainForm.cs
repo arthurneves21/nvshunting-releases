@@ -1469,7 +1469,9 @@ namespace NvsHunting
                     rx -= 12;
                 }
             };
-            num("UPA EM", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—", Theme.Purple);   // 3.07: tempo para subir de nível
+            // 3.07: tempo para subir de nível · 3.08: com o % do nível junto e mobs por hora
+            num("UPA EM", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) + " · " + (int)(bot.LevelFill * 100) + "%" : "—", Theme.Purple);
+            num("MOBS/H", hours > 0.05 && bot.Kills > 0 ? ((int)Math.Round(bot.Kills / hours)).ToString() : "—", Theme.Text);
             num("MOBS", bot.Kills.ToString(), Theme.Text);
             float expX = rx;
             num("EXP", bot.Xp > 0 ? Short(bot.Xp) : "—", Theme.Text);
@@ -1762,7 +1764,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.07";
+        public const string Version = "3.08";
         [STAThread]
         static void Main(string[] args)
         {
