@@ -390,12 +390,12 @@ namespace NvsHunting
 
             // Iniciar / Pausar / Parar dentro do cartão de estado
             int bw = (CW - 24 - 12) / 3, by = Top0 + 74;
-            Btn(btnStart, "Iniciar", "", Theme.Fel, new Rectangle(26, by, bw, 28), (s, e) => { bot.Avoid = Bounds; bot.Start(); });
-            Btn(btnPause, "Pausar", "", Theme.Amber, new Rectangle(26 + bw + 6, by, bw, 28), (s, e) =>
+            Btn(btnStart, "Iniciar", "\uE768", Theme.Fel, new Rectangle(26, by, bw, 28), (s, e) => { bot.Avoid = Bounds; bot.Start(); });
+            Btn(btnPause, "Pausar", "\uE769", Theme.Amber, new Rectangle(26 + bw + 6, by, bw, 28), (s, e) =>
             {
                 if (bot.State == RunState.Running) bot.Pause(); else if (bot.State == RunState.Paused) bot.Resume();
             });
-            Btn(btnStop, "Parar", "", Theme.Red, new Rectangle(26 + 2 * (bw + 6), by, bw, 28), (s, e) => bot.Stop());
+            Btn(btnStop, "Parar", "\uE71A", Theme.Red, new Rectangle(26 + 2 * (bw + 6), by, bw, 28), (s, e) => bot.Stop());
             foreach (var bb in new[] { btnStart, btnPause, btnStop }) bb.Font = Theme.F(8.5f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(16, LogTop + 36, CW - 4, LiveH - 30 - (LogTop + 36) - 4);
@@ -1050,7 +1050,7 @@ namespace NvsHunting
             btnStart.Text = st == RunState.Paused ? "Continuar" : "Iniciar";
             btnPause.Enabled = st != RunState.Stopped;
             btnPause.Text = st == RunState.Paused ? "Continuar" : "Pausar";
-            btnPause.Glyph = st == RunState.Paused ? "" : "";
+            btnPause.Glyph = st == RunState.Paused ? "\uE768" : "\uE769";
             btnStop.Enabled = st != RunState.Stopped;
             btnStart.Invalidate(); btnPause.Invalidate();
             if (tab == 1) UpdateMarks(); else if (tab == 3 && lblPetMark != null) UpdateMarks();
@@ -1186,10 +1186,10 @@ namespace NvsHunting
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                 foreach (var r in new[] { compactRect, pinRect, minRect, closeRect })
                     using (var p = Theme.Round(r, 8)) using (var b = new SolidBrush(Theme.Panel2)) g.FillPath(b, p);
-                using (var b = new SolidBrush(cfg.TopMost ? Theme.Fel : Theme.Sub)) g.DrawString(cfg.TopMost ? "" : "", f, b, pinRect, sf);
+                using (var b = new SolidBrush(cfg.TopMost ? Theme.Fel : Theme.Sub)) g.DrawString(cfg.TopMost ? "\uE840" : "\uE718", f, b, pinRect, sf);   // alfinete
                 using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, compactRect, sf);   // barra minimizada
-                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, minRect, sf);
-                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, closeRect, sf);
+                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("\uE921", f, b, minRect, sf);   // minimizar
+                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("\uE8BB", f, b, closeRect, sf);   // fechar
             }
             using (var pen = new Pen(Theme.Line2)) g.DrawLine(pen, 1, HeaderH, W - 2, HeaderH);
             using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 1, NavY + 1, W - 2, NavH);
@@ -1415,7 +1415,7 @@ namespace NvsHunting
             cPauseRect = new Rectangle(12, (int)(cy - bs / 2f), bs, bs);
             using (var p = Theme.Round(cPauseRect, 10)) using (var b = new SolidBrush(Color.FromArgb(50, st == RunState.Running ? Theme.Fel : Theme.Amber))) g.FillPath(b, p);
             using (var f = Theme.Icons(10f)) using (var b = new SolidBrush(st == RunState.Running ? Theme.Fel : Theme.Amber))
-                g.DrawString(st == RunState.Running ? "" : "", f, b, cPauseRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                g.DrawString(st == RunState.Running ? "\uE769" : "\uE768", f, b, cPauseRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
             var el = bot.Elapsed; double hours = el.TotalHours;
             string s1 = (st == RunState.Running ? "CAÇANDO" : st == RunState.Paused ? "PAUSADO" : "PARADO") + (bot.HuntStart != default(DateTime) ? " · " + string.Format("{0}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds) : "");
             int rp = bot.RoutePoint;
@@ -1429,7 +1429,7 @@ namespace NvsHunting
             cOpenRect = new Rectangle(Width - 12 - bs, (int)(cy - bs / 2f), bs, bs);
             using (var p = Theme.Round(cOpenRect, 10)) using (var b = new SolidBrush(Theme.Sel)) g.FillPath(b, p);
             using (var f = Theme.Icons(9.5f)) using (var b = new SolidBrush(Theme.SelText))
-                g.DrawString("", f, b, cOpenRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+                g.DrawString("\uE740", f, b, cOpenRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
             float rx = cOpenRect.X - 14;
             Action<string, string, Color> num = (label, val, c) =>
             {
@@ -1750,7 +1750,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.01";
+        public const string Version = "3.02";
         [STAThread]
         static void Main(string[] args)
         {
