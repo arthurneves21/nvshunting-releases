@@ -1799,15 +1799,19 @@ namespace NvsHunting
             if (pts.Count == 0) { Log("Rota ligada mas sem pontos — marque com F12 dentro do WoW (fico caçando aqui)", LogKind.Warn); return; }
             if (!home.HasValue) { Log("Rota: não sei onde estou (sem farol nem coordenadas) — rota desligada nesta caçada", LogKind.Warn); return; }
             if (cfg.OnlyDefend) { Log("Rota: no modo \"Só se defender\" eu não ando pela rota", LogKind.Info); return; }
-            // 2.01: a rota começa no PONTO 1 (não onde apertou Iniciar) — pedido de 07/12
+            // 2.01: a rota começa num ponto marcado (não onde apertou Iniciar) — 2.16: o mais perto
             routePts.AddRange(pts);
             Log(string.Format((string.IsNullOrEmpty(cfg.RouteName) ? "Rota" : "Rota \"" + cfg.RouteName + "\"") + ": {0} ponto(s), {1} — caço em cada ponto; sem mob à vista, vou direto para o próximo", pts.Count,
                 pts.Count == 1 ? "fico no ponto 1" : cfg.RouteBackForth ? "bate e volta (volta pelos mesmos pontos ao contrário)" : "no último volto direto para o ponto 1"), LogKind.Good);
-            legFrom = home;   // trecho 1: de onde apertou Iniciar até o ponto 1
-            wpIdx = 0; home = routePts[0]; homeFacing = double.NaN; journal.Clear();
+            // 2.16: pedido de 08/12 "ao iniciar, ler o waypoint mais próximo de onde estou e começar por ele"
+            int near = 0;
+            for (int i = 1; i < routePts.Count; i++) if (routePts[i].Dist(home.Value) < routePts[near].Dist(home.Value)) near = i;
+            if (cfg.RouteBackForth && near == routePts.Count - 1 && routePts.Count >= 2) wpDir = -1;   // no último: a volta começa ao contrário
+            legFrom = home;   // 1º trecho: de onde apertou Iniciar até o ponto mais perto
+            wpIdx = near; home = routePts[near]; homeFacing = double.NaN; journal.Clear();
             var s0 = Snap; s0.Home = home.Value.ToString();
-            Step = "Indo para o ponto 1";
-            Log("Indo para o ponto 1 da rota (" + home.Value + ")", LogKind.Action);
+            Step = "Indo para o ponto " + (near + 1);
+            Log(string.Format("Ponto mais perto de mim: {0} de {1} — começo por ele ({2})", near + 1, routePts.Count, home.Value), LogKind.Action);
             WalkToWaypoint();
         }
 

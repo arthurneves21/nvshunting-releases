@@ -643,7 +643,7 @@ namespace NvsHunting
             host.Controls.Add(rUndo); host.Controls.Add(rClear);
             ShowRoute();
             y += 26;
-            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto 1; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
+            Lbl("F12 dentro do WoW marca onde você está como o próximo ponto. Ao Iniciar ele vai primeiro ao ponto mais perto e segue a ordem dali; em cada ponto caça o que estiver à vista e, sem mob, vai direto para o próximo.", 6, y, 240, Theme.Muted, 7.5f).Height = 56;
             y += 58;
             // 2.08: de onde vem a posição (farol do addon / minimapa / nada), ao vivo
             lblPos = Lbl("", 6, y, 240, Theme.Muted, 7.5f); lblPos.Height = 30;
@@ -1679,7 +1679,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.15";
+        public const string Version = "2.16";
         [STAThread]
         static void Main(string[] args)
         {
