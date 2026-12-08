@@ -444,7 +444,7 @@ namespace NvsHunting
                 if (Beacon.RunningWowDirs().Length == 0) return;
                 Beacon.SetOpenKey(cfg.OpenBag ? cfg.KeyOpenBag : "");
                 string r = Beacon.Install();
-                if (r.StartsWith("novo:")) AddLog("Addon NvsBeacon instalado/atualizado (agora aceito pelo WoW: Forever). Digite /reload no chat do WoW e confira se ele está ligado na lista de AddOns.", LogKind.Warn);
+                if (r.StartsWith("novo:")) AddLog("Addon NvsBeacon instalado/atualizado (agora aceito pelo WoW: Forever). Feche o WoW e abra de novo (o WoW só relê o .toc ao abrir) e confira se ele está ligado na lista de AddOns.", LogKind.Warn);
             });
             tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); };
             tick.Start();
@@ -1777,7 +1777,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.05";
+        public const string Version = "3.06";
         [STAThread]
         static void Main(string[] args)
         {

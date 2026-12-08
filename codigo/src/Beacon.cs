@@ -20,6 +20,9 @@ namespace NvsHunting
 "NvsNeed.lua\r\n" +
 "NvsBeacon.lua\r\n";
 
+        // 3.06: .toc próprio do WoW: Forever (o jogo usa NvsBeacon_Forever.toc antes do NvsBeacon.toc; Forever 1.60.1 = 16001)
+        public static string TocForever { get { return Toc.Replace(Toc.Substring(0, Toc.IndexOf("\r\n")), "## Interface: 16001"); } }
+
         // 1.88: o .lua fica em addon/NvsBeacon.lua (fonte); aqui é a cópia embutida que o app instala.
         public const string Lua = @"local B = CreateFrame(""Frame"", ""NvsBeaconFrame"", UIParent)
 B:SetFrameStrata(""TOOLTIP"")
@@ -340,7 +343,8 @@ end)
                 {
                     var target = Path.Combine(dir, "Interface", "AddOns", "NvsBeacon");
                     bool had = File.Exists(Path.Combine(target, "NvsBeacon.lua")) && File.ReadAllText(Path.Combine(target, "NvsBeacon.lua")) == Lua
-                               && File.Exists(Path.Combine(target, "NvsBeacon.toc")) && File.ReadAllText(Path.Combine(target, "NvsBeacon.toc")) == Toc;
+                               && File.Exists(Path.Combine(target, "NvsBeacon.toc")) && File.ReadAllText(Path.Combine(target, "NvsBeacon.toc")) == Toc
+                               && File.Exists(Path.Combine(target, "NvsBeacon_Forever.toc")) && File.ReadAllText(Path.Combine(target, "NvsBeacon_Forever.toc")) == TocForever;
                     LastWowDir = dir;
                     if (!had) Write(target);
                     return had ? "ok:" + target : "novo:" + target;
@@ -388,6 +392,7 @@ end)
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, "NvsNeed.lua"), NeedText());
             File.WriteAllText(Path.Combine(dir, "NvsBeacon.toc"), Toc);
+            File.WriteAllText(Path.Combine(dir, "NvsBeacon_Forever.toc"), TocForever);
             File.WriteAllText(Path.Combine(dir, "NvsBeacon.lua"), Lua);
         }
         public static string LastWowDir;

@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: NvsBeacon
+## Notes: PosiÃ§Ã£o e direÃ§Ã£o para o Nvs Hunting (quadradinhos no canto da tela)
+## Version: 3
+## SavedVariables: NvsBeaconDB
+NvsNeed.lua
+NvsBeacon.lua
