@@ -45,7 +45,8 @@ namespace NvsHunting
         public string Route = "";                // "x,y;x,y" (coordenadas do mapa, marcadas com F12)
         public int RouteLooks = 1;
         public bool RouteHuntOnWay = true;
-        public int RouteStayMin = 3;              // 2.14: tempo máximo em cada ponto (min; 0 = sem limite)        // 2.03: caça mob que aparecer no caminho entre os pontos
+        public int RouteStayMin = 3;
+        public double RouteReach = 0.6;           // 2.15: perto assim do ponto (no mapa) já conta como chegou              // 2.14: tempo máximo em cada ponto (min; 0 = sem limite)        // 2.03: caça mob que aparecer no caminho entre os pontos
         public string Routes = "";                // 1.99: rotas com nome: "nome|x,y;x,y¦nome|…"
         public string RouteName = "";             // rota escolhida ("" = sem nome)
 
@@ -182,6 +183,7 @@ namespace NvsHunting
                 sb.AppendLine("RouteLooks=" + RouteLooks);
                 sb.AppendLine("RouteHuntOnWay=" + RouteHuntOnWay);
                 sb.AppendLine("RouteStayMin=" + RouteStayMin);
+                sb.AppendLine("RouteReach=" + RouteReach.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 sb.AppendLine("Routes=" + Routes);
                 sb.AppendLine("RouteName=" + RouteName);
                 sb.AppendLine("OpenBag=" + OpenBag);
@@ -273,6 +275,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("Route", out v)) c.Route = v.Trim();
                 if (kv.TryGetValue("Routes", out v)) c.Routes = v.Trim();
                 if (kv.TryGetValue("RouteName", out v)) c.RouteName = v.Trim();
+                { double rr; if (kv.TryGetValue("RouteReach", out v) && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out rr)) c.RouteReach = Math.Max(0.1, Math.Min(3, rr)); }
                 if (kv.TryGetValue("RouteStayMin", out v) && int.TryParse(v, out n)) c.RouteStayMin = Math.Max(0, Math.Min(30, n));
                 if (kv.TryGetValue("RouteHuntOnWay", out v) && bool.TryParse(v, out b)) c.RouteHuntOnWay = b;
                 if (kv.TryGetValue("RouteLooks", out v) && int.TryParse(v, out n)) c.RouteLooks = Math.Max(1, Math.Min(5, n));

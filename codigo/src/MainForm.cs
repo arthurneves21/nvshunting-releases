@@ -614,6 +614,20 @@ namespace NvsHunting
                 cfg.RouteStayMin = opts[i]; cfg.Save(); showRs();
             };
             y += 24;
+            // 2.15: raio de chegada no ponto
+            Lbl("Chegada", 6, y + 3, 90, Theme.Muted);
+            var rr = Lbl("", 98, y + 3, 150, Theme.Purple);
+            rr.Cursor = Cursors.Hand;
+            Action showRr = () => rr.Text = "◀ a " + cfg.RouteReach.ToString("0.0") + " do ponto ▶";
+            showRr();
+            rr.MouseDown += (s2, e2) =>
+            {
+                double[] opts = { 0.3, 0.6, 1.0, 1.5, 2.0 };
+                int i = Array.IndexOf(opts, cfg.RouteReach); if (i < 0) i = 1;
+                i = e2.Button == MouseButtons.Right || e2.X < 20 ? Math.Max(0, i - 1) : Math.Min(opts.Length - 1, i + 1);
+                cfg.RouteReach = opts[i]; cfg.Save(); showRr();
+            };
+            y += 24;
             lblRoute = Lbl("", 8, y + 4, 92, Theme.Muted, 7.5f);
             var rUndo = new FlatButton { Text = "Apagar último", Accent = Theme.Amber, Bounds = new Rectangle(102, y, 88, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
             var rClear = new FlatButton { Text = "Limpar", Accent = Theme.Red, Bounds = new Rectangle(194, y, 52, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
@@ -1665,7 +1679,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "2.14";
+        public const string Version = "2.15";
         [STAThread]
         static void Main(string[] args)
         {

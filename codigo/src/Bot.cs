@@ -660,7 +660,7 @@ namespace NvsHunting
                                     WarnOnce("routepos", "Rota: não consigo ler onde estou — os quadradinhos do addon NvsBeacon não aparecem no canto de cima à esquerda e não li as coordenadas do minimapa. Fico aqui caçando até conseguir (veja se o NvsBeacon está ligado na lista de AddOns e dê /reload).", 60);
                                     Step = "Rota: sem posição"; Wait(1000); continue;
                                 }
-                                if (cur.Value.Dist(home.Value) > cfg.HomeTolerance + 0.15) { Step = "Indo para " + WpName(wpIdx); Log("Continuando até " + WpName(wpIdx), LogKind.Action); WalkToWaypoint(); continue; }
+                                if (cur.Value.Dist(home.Value) > RouteReach) { Step = "Indo para " + WpName(wpIdx); Log("Continuando até " + WpName(wpIdx), LogKind.Action); WalkToWaypoint(); continue; }
                                 Log("Nenhum mob à vista no ponto " + (wpIdx + 1), LogKind.Info); NextWaypoint(); continue;
                             }
                             Wait(300); continue;   // acabou de chegar: as plaquinhas aparecem em ~1 s
@@ -842,21 +842,21 @@ namespace NvsHunting
             // 2.14: na rota, depois da luta DESCANSA ONDE ESTÁ antes de andar (pedido de 08/12: "só para pra descansar quando
             // chega no waypoint; se lá tiver nascido mob, vai ter mais uma luta sem vida"); e não desfaz o caminho até onde
             // puxou o mob — segue direto para o ponto pela coleira.
+            bool restFirst = false;
             if (RouteActive)
             {
                 journal.Clear();
-                if (!FitToTravel(f)) return false;
+                restFirst = !FitToTravel(f);   // 2.15: o resto do Idle (pet, buff…) continua; só não anda
             }
             else if (cfg.ReturnHome && GoHome()) return true;
             // coleira: se as lutas/perseguições me levaram longe do ponto inicial, volta pelo mapa antes de puxar outro
-            if ((cfg.ReturnHome || RouteActive) && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
+            if (!restFirst && (cfg.ReturnHome || RouteActive) && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
             {
                 nextLeashCheck = DateTime.Now.AddSeconds(RouteActive ? 3 : 10);
                 var p = GameText.ReadCoords(f);
                 // 06/12: coleira apertada — parado fora do ponto (mais que a tolerância + 0,25) volta pelo mapa antes de seguir
-                if (p.HasValue && p.Value.Dist(home.Value) > cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25) && p.Value.Dist(home.Value) < 30)
+                if (p.HasValue && p.Value.Dist(home.Value) > (RouteActive ? RouteReach : cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25)) && p.Value.Dist(home.Value) < 30)
                 {
-                    if (RouteActive && !FitToTravel(f)) return false;   // 2.04: na rota, descansa antes de andar
                     routeWalking = RouteActive;   // 2.03: na rota, mob no caminho também interrompe a volta ao ponto
                     bool walked;
                     try { walked = HomeByCoords(true); } finally { routeWalking = false; }
@@ -1223,7 +1223,7 @@ namespace NvsHunting
             MapPos? start = null;
             for (int i = 0; i < 4 && !start.HasValue; i++) { start = GameText.ReadCoords(Cap()); if (!start.HasValue) Wait(250); }   // 2.06: tenta mais de uma vez
             if (!start.HasValue) return false;
-            double tol = cfg.HomeTolerance;
+            double tol = routeWalking ? RouteReach : cfg.HomeTolerance;
             if (start.Value.Dist(home.Value) <= tol + (force ? 0 : 0.1)) return false;
             Step = "Voltando ao ponto inicial (pelo mapa)";
             Log(string.Format("Estou a {0:0.0} do ponto — andando pelas coordenadas do mapa", start.Value.Dist(home.Value)), LogKind.Action);
@@ -1302,7 +1302,7 @@ namespace NvsHunting
         {
             MapPos p; double fa;
             if (!Beacon.Read(Cap(), out p, out fa) || double.IsNaN(fa)) return null;
-            double tol = Math.Min(cfg.HomeTolerance, 0.08);
+            double tol = routeWalking ? RouteReach : Math.Min(cfg.HomeTolerance, 0.08);
             double startDist = p.Dist(home.Value);
             if (startDist <= tol + (force ? 0 : 0.1)) { FaceHome(); return false; }
             Step = "Voltando ao ponto inicial (farol)";
@@ -1581,6 +1581,9 @@ namespace NvsHunting
         bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 1 && !cfg.OnlyDefend && HasPos; } }
         DateTime wpArrivedAt = DateTime.MinValue;
         bool routeWalking;   // andando de um ponto da rota para outro
+        // 2.15: pedido de 08/12 "se ele só tiver passado próximo do waypoint já está bom": raio de chegada da rota
+        // (cfg.RouteReach, padrão 0,6 no mapa; nunca menor que a tolerância do ponto inicial)
+        double RouteReach { get { return Math.Max(cfg.HomeTolerance + 0.15, cfg.RouteReach); } }
         MapPos? legFrom;     // 2.09: de onde saiu o trecho atual da rota (ponto anterior ou onde apertou Iniciar)
 
         // 2.09: pedido de 08/12 "enquanto vai para o waypoint, vê um mob que dá para atacar, mata, depois continua".
@@ -1621,7 +1624,7 @@ namespace NvsHunting
             MapPos p; double fa; MapPos? cur = null;
             var f = Cap();
             if (Beacon.Read(f, out p, out fa)) cur = p; else cur = GameText.ReadCoords(f);
-            return cur.HasValue && cur.Value.Dist(home.Value) > cfg.HomeTolerance + 0.15;
+            return cur.HasValue && cur.Value.Dist(home.Value) > RouteReach;
         }
 
         // 2.04: bug de 07/12 "está seguindo para o próximo waypoint sem vida": antes de andar na rota confere vida, mana e pet
@@ -1730,7 +1733,7 @@ namespace NvsHunting
             if (!home.HasValue) return;
             if (!a.HasValue || !b.HasValue) { Log("Rota: não consegui ler minha posição (farol/minimapa) — não sei andar até " + WpName(wpIdx), LogKind.Warn); return; }
             double moved = a.Value.Dist(b.Value), left = b.Value.Dist(home.Value);
-            if (left <= cfg.HomeTolerance + 0.15) { routeStuck = 0; Log("Cheguei no ponto " + (wpIdx + 1), LogKind.Good); return; }
+            if (left <= RouteReach) { routeStuck = 0; Log("Cheguei no ponto " + (wpIdx + 1), LogKind.Good); return; }
             if (moved < 0.1 && !r)
             {
                 routeStuck++;
