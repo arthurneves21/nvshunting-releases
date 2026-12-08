@@ -1425,7 +1425,8 @@ namespace NvsHunting
                 // (plaquinha mais baixa) fica mais espalhado na tela; o raio agora cresce com a altura da plaquinha (0,6×–1,8×)
                 // e qualquer plaquinha hostil que não seja ele, nesse raio, conta (inclusive mais perto de mim).
                 double gk = Math.Max(0.6, Math.Min(1.8, np.Cy / (f.H * 0.40)));
-                if (plates.Any(o => o != np && Math.Abs(o.FullCx - np.FullCx) < f.L(300) * gk && Math.Abs(o.Cy - np.Cy) < f.L(160) * gk))
+                // 2.12: na vertical o raio é menor — plaquinha bem mais acima/abaixo é mob atrás/na frente, não do lado
+                if (plates.Any(o => o != np && Math.Abs(o.FullCx - np.FullCx) < f.L(300) * gk && Math.Abs(o.Cy - np.Cy) < f.L(100) * gk))
                 {
                     groupSeenAt = DateTime.Now;
                     continue;
@@ -2516,6 +2517,28 @@ namespace NvsHunting
         // de movimentos (WalkMs/TurnMs) e depois da luta e do loot o GoHome desfaz o caminho.
         // minMs: anda pelo menos isso (quando o WoW já disse "Fora de alcance" e não temos outro jeito de medir).
         // Aprende a velocidade (quanto a distância na tela cai por segundo de W).
+        bool retargetOk; int retargetTick;
+        bool SwitchToCloser(Frame f, Nameplate tp, ref Point? plate)
+        {
+            double dt = PlateDist(f, tp);
+            var near = PickNameplate(f);
+            if (near == null || near.IsTarget || PlateDist(f, near) > dt - 0.06) return false;
+            if (Math.Abs(near.FullCx - tp.FullCx) < f.L(30) && Math.Abs(near.Cy - tp.Cy) < f.L(20)) return false;
+            ClickAt(Scr(f, near.FullCx, near.Cy), false);
+            ParkMouse(f);
+            Wait(200);
+            var g = Cap();
+            if (!HostileAlive(g) || Vision.TargetHp(g) < 0.97)
+            {
+                // o clique não pegou um mob bom: volta para o alvo de antes (tecla "Último alvo", G)
+                if (!string.IsNullOrEmpty(cfg.LastTargetKey)) { Key(cfg.LastTargetKey); Wait(150); }
+                return false;
+            }
+            plate = new Point(near.FullCx, near.Cy);
+            Log("Tem um mob mais perto na frente — troco o alvo para ele", LogKind.Action);
+            return true;
+        }
+
         bool WalkIntoRange(ref Point? plate, int maxMs, int minMs, out int walked)
         {
             walked = 0;
@@ -2550,6 +2573,9 @@ namespace NvsHunting
                     if (ok == true || (ok == null && walked > 0)) return true;
                 }
                 if (walked >= maxMs) return false;
+                // 2.12: pedido de 08/12 "não pegar o target lá de trás, tendo um na frente e ele passando reto": andando até
+                // um mob longe, se aparecer outro que dá para puxar bem mais perto, troca o alvo e para na distância dele
+                if (retargetOk && tp != null && ++retargetTick % 2 == 0 && SwitchToCloser(f, tp, ref plate)) { d0 = -1; continue; }
                 int step = Math.Min(400, Math.Max(100, maxMs - walked));
                 WalkMs(step); walked += step; sinceD0 += step; turnsInRow = 0;
                 if (StuckAfterWalk(step)) return false;
@@ -2625,7 +2651,10 @@ namespace NvsHunting
             Log(string.Format("Mob longe — andando até ele (até {0:0} s)", maxWalk / 1000.0), LogKind.Action);
             Step = "Andando até o mob";
             int walked;
-            if (WalkIntoRange(ref plate, maxWalk, 0, out walked)) return true;
+            bool ok0;
+            retargetOk = !aggro && !cfg.OnlyDefend;
+            try { ok0 = WalkIntoRange(ref plate, maxWalk, 0, out walked); } finally { retargetOk = false; }
+            if (ok0) return true;
             if (!HostileAlive(Cap())) return false;
             Log("Não consegui chegar no mob — largando esse", LogKind.Info);
             if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(60)));
