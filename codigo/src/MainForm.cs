@@ -341,7 +341,14 @@ namespace NvsHunting
         readonly ListBox log = new SmoothList();
         readonly Panel settings = new Panel(), routePanel = new Panel(), classPanel = new Panel();
         Panel host;   // onde os Lbl/Box/KBox/Check entram (o cartão aberto agora)
-        readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton();
+        readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton(), btnDeath = new FlatButton();
+        string deathVideo; DateTime deathCheckAt = DateTime.MinValue;
+        void OpenDeathVideo()
+        {
+            string v = DeathCam.LastVideo;
+            if (v == null) { AddLog("Ainda não tem vídeo de morte (fica em Vídeos\\Nvs Hunting quando o personagem morre com a câmera ligada)", LogKind.Info); return; }
+            try { System.Diagnostics.Process.Start(v); } catch (Exception ex) { AddLog("Não consegui abrir o vídeo: " + ex.Message, LogKind.Warn); }
+        }
         readonly TabBtn tabLive = new TabBtn(), tabSet = new TabBtn(), tabClass = new TabBtn(), tabRoute = new TabBtn();
         readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 15 };   // animações (~60 quadros/s; 1.69)
         bool compact; Rectangle normalBounds, compactRect, cPauseRect, cOpenRect;
@@ -396,6 +403,9 @@ namespace NvsHunting
                 if (bot.State == RunState.Running) bot.Pause(); else if (bot.State == RunState.Paused) bot.Resume();
             });
             Btn(btnStop, "Parar", "\uE71A", Theme.Red, new Rectangle(26 + 2 * (bw + 6), by, bw, 28), (s, e) => bot.Stop());
+            // 3.11: abre o vídeo da última morte (aparece quando existe um)
+            Btn(btnDeath, "Última morte", "\uE714", Theme.Red, new Rectangle(14 + CW - 12 - 116, StatusTop + 8, 116, 22), (s, e) => OpenDeathVideo());
+            btnDeath.Font = Theme.F(7.5f, FontStyle.Bold); btnDeath.Visible = false;
             foreach (var bb in new[] { btnStart, btnPause, btnStop }) bb.Font = Theme.F(8.5f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(16, LogTop + 36, CW - 4, LiveH - 30 - (LogTop + 36) - 4);
@@ -485,6 +495,7 @@ namespace NvsHunting
             bool live = tab == 0 && !compact;
             log.Visible = live;
             foreach (var bb in new Control[] { btnStart, btnPause, btnStop }) bb.Visible = live;
+            btnDeath.Visible = live && deathVideo != null;
             settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; classPanel.Visible = tab == 3 && !compact;
             var panel = tab == 1 ? settings : tab == 2 ? routePanel : tab == 3 ? classPanel : null;
             var wa = Screen.FromControl(this).WorkingArea;
@@ -649,6 +660,14 @@ namespace NvsHunting
 
             var c5 = OpenCard(outer, "Avisos");
             Toggle("Alarme se morrer ou desconectar", cfg.AlarmSound, 28, v => cfg.AlarmSound = v);
+            // 3.11: câmera de morte
+            Toggle("Câmera de morte (vídeo dos últimos 30 s)", cfg.DeathCam, 54, v => cfg.DeathCam = v);
+            var vLast = new FlatButton { Text = "Ver última morte", Accent = Theme.Purple, Bounds = new Rectangle(12, 84, 140, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            vLast.Click += (s2, e2) => OpenDeathVideo();
+            var vDir = new FlatButton { Text = "Abrir pasta", Accent = Theme.Muted, Bounds = new Rectangle(158, 84, 96, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            vDir.Click += (s2, e2) => { try { System.IO.Directory.CreateDirectory(DeathCam.Folder); System.Diagnostics.Process.Start("explorer.exe", "\"" + DeathCam.Folder + "\""); } catch (Exception ex) { AddLog("Não abri a pasta: " + ex.Message, LogKind.Warn); } };
+            host.Controls.Add(vLast); host.Controls.Add(vDir);
+            Lbl("Fica em Vídeos\\Nvs Hunting (as 5 últimas mortes).", 12, 112, CW - 24, Theme.Dim, 7.5f);
             FitCard(c5);
 
             var c6 = OpenCard(outer, "Leitura da tela");
@@ -1073,6 +1092,12 @@ namespace NvsHunting
                 ScrollLogEnd();
             }
             bot.Avoid = WindowState == FormWindowState.Minimized ? Rectangle.Empty : Bounds;
+            if (DateTime.Now >= deathCheckAt)
+            {
+                deathCheckAt = DateTime.Now.AddSeconds(5);
+                string dv = DeathCam.LastVideo;
+                if (dv != deathVideo) { deathVideo = dv; btnDeath.Visible = tab == 0 && !compact && dv != null; }
+            }
             var st = bot.State;
             btnStart.Enabled = st != RunState.Running;
             btnStart.Text = st == RunState.Paused ? "Continuar" : "Iniciar";
@@ -1269,7 +1294,7 @@ namespace NvsHunting
                 using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, dx - 4 - 5 * ph, dy - 4 - 5 * ph, 8 + 10 * ph, 8 + 10 * ph);
             }
             using (var b = new SolidBrush(sc)) g.FillEllipse(b, dx - 4, dy - 4, 8, 8);
-            using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(StateLine(st), f, b, new RectangleF(38, StatusTop + 9, CW - 40, 16), nowrap);
+            using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(StateLine(st), f, b, new RectangleF(38, StatusTop + 9, CW - 40 - (btnDeath.Visible ? 124 : 0), 16), nowrap);
             string big = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
             using (var f = Theme.F(12f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(big, f, b, new RectangleF(24, StatusTop + 26, CW - 20, 24), nowrap);
             var parts = new List<string>();
@@ -1766,7 +1791,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.10";
+        public const string Version = "3.11";
         [STAThread]
         static void Main(string[] args)
         {

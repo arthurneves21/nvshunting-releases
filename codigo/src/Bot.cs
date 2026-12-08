@@ -341,7 +341,12 @@ namespace NvsHunting
             {
                 Gate();
                 var f = Wow.Capture(wowHwnd);
-                if (f != null) { Sense(f); FeedRadar(f); lastFrame = f; return f; }
+                if (f != null)
+                {
+                    Sense(f); FeedRadar(f); lastFrame = f;
+                    if (cfg.DeathCam) DeathCam.Feed(f, Snap, Step, RiskLive ? Risk : -1);   // 3.11: câmera de morte (últimos ~35 s)
+                    return f;
+                }
                 Thread.Sleep(100);
             }
             throw new InvalidOperationException("não consegui capturar a tela do WoW");
@@ -610,6 +615,19 @@ namespace NvsHunting
                             Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error);
                             if (lastPos.HasValue) { learn.AddDanger(lastPos.Value); learn.Save(); Log("Guardei este lugar como perigoso (" + lastPos.Value + ") — não volto a caçar perto dele", LogKind.Warn); }
                             RaiseAlarm("Seu personagem morreu. O bot parou.");
+                            // 3.11: câmera de morte — grava os últimos ~35 s em Vídeos\Nvs Hunting (as 5 últimas mortes)
+                            if (cfg.DeathCam)
+                            {
+                                Log("Gravando o vídeo da morte (últimos 30 s)…", LogKind.Info);
+                                DeathCam.Save(RecentLog(), kn, r =>
+                                {
+                                    if (r.StartsWith("!")) { Log(r.Substring(1), LogKind.Warn); return; }
+                                    int bar = r.IndexOf('|');
+                                    string path = bar < 0 ? r : r.Substring(0, bar);
+                                    Log("Vídeo da morte salvo: " + path + " — abra pelo botão \"Última morte\" na aba Caçada", LogKind.Good);
+                                    if (bar >= 0) Log("O gravador de MP4 do Windows não funcionou (" + r.Substring(bar + 1) + ") — salvei em AVI (abre no VLC)", LogKind.Warn);
+                                });
+                            }
                         }
                         Shot("personagem_morto");
                         state = RunState.Stopped; clock.Stop(); return;
