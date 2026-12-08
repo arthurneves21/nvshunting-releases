@@ -1427,7 +1427,8 @@ namespace NvsHunting
             Step = "Esperando os mobs se separarem";
             return true;
         }
-        DateTime lastLevelSkipLog = DateTime.MinValue, pathBlockedAt = DateTime.MinValue;
+        DateTime lastLevelSkipLog = DateTime.MinValue, pathBlockedAt = DateTime.MinValue, nearMeLogAt = DateTime.MinValue;
+        const double NearMeDist = 0.16;   // 3.16: "colado em mim" (fração da altura da tela, do centro do personagem até a plaquinha)
         // 3.12: alguma plaquinha (que não é o alvo) mais perto de mim que o alvo e a menos de ~110 px (escala da profundidade)
         // da linha entre o meu personagem e o alvo
         static bool MobInPath(Frame f, List<Nameplate> plates, Nameplate tgt)
@@ -1466,8 +1467,13 @@ namespace NvsHunting
             }
             Nameplate best = null; double bestScore = double.MinValue;
             var plates = Vision.FindNameplates(f);
+            // 3.16 (pedido de 08/12: "assertividade, não ser letal"): mob colado em mim = só ele pode ser o alvo.
+            // Nunca puxa outro mais longe com um mob do lado (ele entraria na luta).
+            var nearMe = plates.Where(o => PlateDist(f, o) < NearMeDist && Vision.PlateLevel(f, o) != Vision.Difficulty.Grey)   // cinza não vem atrás
+                .OrderBy(o => PlateDist(f, o)).FirstOrDefault();
             foreach (var np in plates)
             {
+                if (nearMe != null && np != nearMe) continue;
                 // limite de distância (Ajustes → Distância máx.) e o que o bot aprendeu que é longe demais
                 double dist = PlateDist(f, np);
                 if (!far && dist > HuntLimit()) continue;
@@ -1519,6 +1525,11 @@ namespace NvsHunting
                 }
                 double score = np.Cy - 0.15 * Math.Abs(np.FullCx - f.W / 2);
                 if (score > bestScore) { bestScore = score; best = np; }
+            }
+            if (best == null && nearMe != null && (DateTime.Now - nearMeLogAt).TotalSeconds > 20)
+            {
+                nearMeLogAt = DateTime.Now;
+                Log("Tem um mob colado em mim que não dá para puxar (grupo, forte ou de outro jogador) — não puxo outro enquanto ele estiver aqui", LogKind.Info);
             }
             return best;
         }
@@ -2011,6 +2022,19 @@ namespace NvsHunting
                     ClearTarget(); fightName = null; return;
                 }
             }
+            // 3.16: descanso pelo tipo de mob — o que ele aprendeu que esse mob custa (pior luta, limitado a 1,5× a média) + 15%
+            if (!aggro && ms != null && ms.Fights >= 2 && !cfg.OnlyDefend)
+            {
+                double cost = Math.Min(ms.MaxHp, ms.AvgHp * 1.5), need = Math.Min(0.95, cost + 0.15);
+                double meNow = Vision.PlayerHp(Cap());
+                if (meNow >= 0 && meNow < need && need > cfg.RestHpPct / 100.0 && !UnderAttack)
+                {
+                    Log(string.Format("{0} costuma tirar até {1:0}% da vida — não puxo com {2:0}%; descanso até {3:0}%", fightName, cost * 100, meNow * 100, need * 100), LogKind.Info);
+                    pullHpNeed = need; pullHpNeedUntil = DateTime.Now.AddMinutes(4);
+                    ClearTarget(); fightName = null; return;
+                }
+            }
+            pullHpNeed = 0;
             Step = "Atacando";
             long xp0 = Xp; int k0 = Kills; var t0 = DateTime.Now; double mana0 = fightStart[1];
             if (!aggro && engageAt != DateTime.MinValue && (DateTime.Now - engageAt).TotalSeconds < 30)
@@ -2035,7 +2059,9 @@ namespace NvsHunting
             }
             lastFightName = fightName; lastFightAt = DateTime.Now; fightName = null;
         }
-        string fightName, lastFightName; DateTime lastFightAt = DateTime.MinValue;   // mob da luta atual (para o aprendizado e para lembrar se ele me matar)
+        string fightName, lastFightName; DateTime lastFightAt = DateTime.MinValue;
+        double pullHpNeed; DateTime pullHpNeedUntil = DateTime.MinValue;   // 3.16: vida pedida pelo tipo do último mob escolhido
+        double LifeGoal { get { return Math.Max(cfg.RestHpPct / 100.0, DateTime.Now < pullHpNeedUntil ? pullHpNeed : 0); } }   // mob da luta atual (para o aprendizado e para lembrar se ele me matar)
 
         DateTime lastSpellAt = DateTime.MinValue;
 
@@ -2773,6 +2799,7 @@ namespace NvsHunting
             bool frameSeen = false;
             reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false;
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
+            lastResortDone = false;
             int iter = 0;
             while (true)
             {
@@ -2798,6 +2825,8 @@ namespace NvsHunting
                     // 1.96: "O alvo precisa estar à sua frente" vem antes de tudo (print de 07/12: a mensagem ficou na tela várias vezes)
                     string ek = ErrorKind(f);
                     if (ek == "frente") { FixFacing(ref plate, cfg.KeyLoop); lastChange = DateTime.Now; continue; }
+                    if (LastResort(f)) { lastChange = DateTime.Now; continue; }      // 3.16: vida crítica sem pedra/cura
+                    if (ControlAdd(f, hp)) { lastChange = DateTime.Now; continue; }  // 3.16: 2º mob → Sedução / Medo
                     if (WarlockFight(f, hp)) { lastChange = DateTime.Now; continue; }
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
                     var missing = MissingKeys(Vision.TargetDebuffSigs(f));
@@ -3169,6 +3198,62 @@ namespace NvsHunting
             if (was && !dangerNow) dangerLogged = false;
         }
 
+        // ---- 3.16: 2º mob na luta e última saída ----
+        DateTime ctlNext = DateTime.MinValue, seduceUntil = DateTime.MinValue;
+        bool lastResortDone;
+
+        // Plaquinha machucada (está brigando) que não é o alvo, perto de mim, com eu ou o pet apanhando = um 2º mob na luta.
+        // Seleciona ele, Sedução do pet (seta para cima) ou Medo (6), e volta ao alvo com Último alvo (G).
+        bool ControlAdd(Frame f, double mobHp)
+        {
+            if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
+            if (!(MeAttacked || PetAttacked)) return false;
+            int full = f.L(Ref.NpWidth);
+            var add = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && (n.X1 - n.X0 + 1) < full * 0.97 && PlateDist(f, n) < 0.45)
+                .OrderBy(n => PlateDist(f, n)).FirstOrDefault();
+            if (add == null) return false;
+            double pet = Vision.PetHp(f);
+            bool usePet = !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
+            string key = usePet ? cfg.KeyPetControl : (Silenced ? "" : cfg.KeyControl);
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(cfg.LastTargetKey)) { ctlNext = DateTime.Now.AddSeconds(5); return false; }
+            Log(usePet ? "2º mob na luta — Sedução da Súcubo nele (" + key + ") e volto ao alvo" : "2º mob na luta — Medo nele (" + key + ") e volto ao alvo", LogKind.Warn);
+            Step = usePet ? "Sedução no 2º mob" : "Medo no 2º mob";
+            if (!usePet) WaitGcd();
+            ClickAt(Scr(f, add.FullCx, add.Cy), false);
+            Wait(220);
+            var g = Cap();
+            if (!HostileAlive(g)) { Key(cfg.LastTargetKey); Wait(200); ctlNext = DateTime.Now.AddSeconds(4); return true; }
+            Key(key);
+            if (!usePet) { lastSpellAt = DateTime.Now; int cast = CastMs(key); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700)); }
+            else Wait(350);
+            Key(cfg.LastTargetKey); Wait(220);              // volta ao mob principal
+            if (!HostileAlive(Cap())) { Key(cfg.LastTargetKey); Wait(220); }
+            ctlNext = DateTime.Now.AddSeconds(usePet ? 14 : 10);
+            if (usePet) seduceUntil = DateTime.Now.AddSeconds(14);
+            loopActiveAt = DateTime.MinValue; EnsureLoopOn();
+            return true;
+        }
+
+        // Vida crítica (< 25%), risco alto e sem pedra/cura pronta: Medo no próprio alvo (ganha tempo, os debuffs continuam)
+        // e alarme no PC para você assumir. Uma vez por luta.
+        bool LastResort(Frame f)
+        {
+            if (lastResortDone) return false;
+            double me = Vision.PlayerHp(f);
+            if (me < 0 || me >= 0.25 || !RiskLive || Risk < 2) return false;
+            if (StoneReady || (!string.IsNullOrEmpty(cfg.KeyEmerg) && DateTime.Now >= emergNext)) return false;   // ainda tem cura: ela vem antes
+            lastResortDone = true;
+            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — Medo no mob para ganhar tempo e alarme", me * 100), LogKind.Error);
+            RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
+            if (!string.IsNullOrEmpty(cfg.KeyControl) && !Silenced && !HardCc)
+            {
+                WaitGcd();
+                Key(cfg.KeyControl); lastSpellAt = DateTime.Now;
+                int cast = CastMs(cfg.KeyControl); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700));
+            }
+            return true;
+        }
+
         bool WarlockFight(Frame f, double targetHp)
         {
             double me = Vision.PlayerHp(f), pet = Vision.PetHp(f);
@@ -3342,7 +3427,7 @@ namespace NvsHunting
                 if (cur[i] < 0) continue;                        // barra não achada: não trava a caçada por ela
                 // 1.75: descansando, enche o que estava baixo até dar para mais uma luta com folga (Need + 10%), não mais até 95% sempre
                 double goal = resting && restLow[i] ? Math.Min(0.95, Need(i) + 0.10) : Need(i);
-                if (i == 0) goal = cfg.RestHpPct / 100.0;           // vida: o número que o usuário escolheu (padrão 70%)
+                if (i == 0) goal = LifeGoal;                       // vida: o número que o usuário escolheu (padrão 70%) ou o que o mob pede (3.16)
                 if (cur[i] < goal)
                 {
                     any = true;
@@ -3362,7 +3447,7 @@ namespace NvsHunting
             }
             if (!resting)
             {
-                for (int i = 0; i < 3; i++) restLow[i] = cur[i] >= 0 && cur[i] < (i == 0 ? cfg.RestHpPct / 100.0 : Need(i));
+                for (int i = 0; i < 3; i++) restLow[i] = cur[i] >= 0 && cur[i] < (i == 0 ? LifeGoal : Need(i));
                 resting = true; restSince = DateTime.Now; restStart = cur; restChecked = false;
                 Log("Não dá para mais um mob agora (" + string.Join(", ", low) + ") — descansando até encher", LogKind.Info);
                 if (!string.IsNullOrEmpty(cfg.RestKey) && cur[1] >= 0 && cur[1] < 0.7 && DateTime.Now > restKeyAt)

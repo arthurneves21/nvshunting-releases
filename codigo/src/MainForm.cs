@@ -766,6 +766,15 @@ namespace NvsHunting
             Lbl("Botão do pet (mouse em cima + F8)", 30, y + 4, 210, Theme.Muted, 7.75f);
             lblPetMark = Lbl("", 250, y + 4, 90, Theme.Muted, 7.75f);
             y += 26;
+            // 3.16: 2º mob na luta — Sedução da Súcubo (barra do pet) e Medo
+            Toggle("Controlar o 2º mob que entrar na luta", cfg.ControlAdds, y, v => cfg.ControlAdds = v); y += 26;
+            Lbl("Sedução do pet (vem primeiro)", 30, y + 4, 200, Theme.Muted, 7.75f);
+            KBox(cfg.KeyPetControl, y, v => cfg.KeyPetControl = v.Trim());
+            y += 26;
+            string fearName = binds.Where(kv => kv.Value.Key == SpellRole.Control).Select(kv => kv.Key).FirstOrDefault();
+            Lbl((fearName ?? "Medo") + " (sem pet / vida crítica)", 30, y + 4, 220, Theme.Muted, 7.75f);
+            KBox(cfg.KeyControl, y, v => cfg.KeyControl = v.Trim());
+            y += 28;
             foreach (var kv in binds.Where(kv => kv.Value.Value.Length > 0 && (kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.PetHeal || kv.Value.Key == SpellRole.Mana || kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.MakeStone)))
             {
                 Lbl(kv.Key + " · " + When(kv.Key, kv.Value.Key), 12, y + 3, 280, Theme.Text).Font = Theme.F(8f);
@@ -1808,7 +1817,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.15";
+        public const string Version = "3.16";
         [STAThread]
         static void Main(string[] args)
         {

@@ -98,7 +98,10 @@ namespace NvsHunting
         public int OpenBagEveryMin = 15;
         public bool GroupAvoid = true;         // 3.00: não puxar mob em grupo (espera separarem)
         public int GroupWaitSec = 25;          // 3.00: quanto tempo espera o grupo se separar
-        public bool DeathCam = true;           // 3.11: câmera de morte (vídeo dos últimos 30 s em Vídeos\Nvs Hunting)
+        public bool DeathCam = true;
+        public bool ControlAdds = true;          // 3.16: 2º mob na luta → Sedução do pet (ou Medo) nele
+        public string KeyControl = "6";          // 3.16: Medo (o usuário: "medo fica no 6"); também vem do papel "Controle" na caixa de magias
+        public string KeyPetControl = "UP";      // 3.16: Sedução da Súcubo ("fica na seta para cima")           // 3.11: câmera de morte (vídeo dos últimos 30 s em Vídeos\Nvs Hunting)
         public int RestManaPct = 0;            // 3.10: só caça com mana acima disso (0 = Auto: o que ele aprende das lutas)
         public int DangerHp = 60;              // 3.00: em perigo usa pedra/emergência com a vida abaixo disso (0 = desligado)
         public int RangeMarginMs = 250;      // 1.94: depois que o rótulo da tecla fica branco, anda mais isso (ms)
@@ -199,6 +202,9 @@ namespace NvsHunting
                 sb.AppendLine("DangerHp=" + DangerHp);
                 sb.AppendLine("RestManaPct=" + RestManaPct);
                 sb.AppendLine("DeathCam=" + DeathCam);
+                sb.AppendLine("ControlAdds=" + ControlAdds);
+                sb.AppendLine("KeyControl=" + KeyControl);
+                sb.AppendLine("KeyPetControl=" + KeyPetControl);
                 sb.AppendLine("FunnelMinHp=" + FunnelMinHp);
                 sb.AppendLine("KeyDrainSoul=" + KeyDrainSoul);
                 sb.AppendLine("DrainSoulEvery=" + DrainSoulEvery);
@@ -295,6 +301,9 @@ namespace NvsHunting
                 if (kv.TryGetValue("GroupAvoid", out v) && bool.TryParse(v, out b)) c.GroupAvoid = b;
                 if (kv.TryGetValue("GroupWaitSec", out v) && int.TryParse(v, out n)) c.GroupWaitSec = Math.Max(5, Math.Min(120, n));
                 if (kv.TryGetValue("DeathCam", out v) && bool.TryParse(v, out b)) c.DeathCam = b;
+                if (kv.TryGetValue("ControlAdds", out v) && bool.TryParse(v, out b)) c.ControlAdds = b;
+                if (kv.TryGetValue("KeyControl", out v)) c.KeyControl = v.Trim();
+                if (kv.TryGetValue("KeyPetControl", out v)) c.KeyPetControl = v.Trim();
                 if (kv.TryGetValue("RestManaPct", out v) && int.TryParse(v, out n)) c.RestManaPct = Math.Max(0, Math.Min(90, n));
                 if (kv.TryGetValue("DangerHp", out v) && int.TryParse(v, out n)) c.DangerHp = Math.Max(0, Math.Min(90, n));
                 if (kv.TryGetValue("RangeMarginMs", out v) && int.TryParse(v, out n)) c.RangeMarginMs = Math.Max(0, Math.Min(1000, n));

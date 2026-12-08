@@ -8,6 +8,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -22,6 +23,7 @@ namespace NvsHunting
         static object engine;
         static MethodInfo asTask;
         static Type tFile, tMode, tStream, tDecoder, tSoftBmp, tEngine, tResult, tLine;
+        static MethodInfo asBuffer, copyFromBuffer; static Type tPixFmt; static bool fastOff;   // 3.16: OCR direto da memória
         public static string Error = "";
 
         static Type WinRt(string name, string asm)
@@ -51,6 +53,16 @@ namespace NvsHunting
                         tStream = WinRt("Windows.Storage.Streams.IRandomAccessStream", "Windows.Storage.Streams");
                         tDecoder = WinRt("Windows.Graphics.Imaging.BitmapDecoder", "Windows.Graphics");
                         tSoftBmp = WinRt("Windows.Graphics.Imaging.SoftwareBitmap", "Windows.Graphics");
+                        try
+                        {
+                            var bx = rt.GetType("System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions", true);
+                            asBuffer = bx.GetMethod("AsBuffer", new[] { typeof(byte[]) });
+                            tPixFmt = WinRt("Windows.Graphics.Imaging.BitmapPixelFormat", "Windows.Graphics");
+                            var tBuf = WinRt("Windows.Storage.Streams.IBuffer", "Windows.Storage.Streams");
+                            copyFromBuffer = tSoftBmp.GetMethod("CreateCopyFromBuffer", new[] { tBuf, tPixFmt, typeof(int), typeof(int) });
+                            if (asBuffer == null || copyFromBuffer == null) fastOff = true;
+                        }
+                        catch { fastOff = true; }
                         engine = tEngine.GetMethod("TryCreateFromUserProfileLanguages").Invoke(null, null);
                         if (engine == null) throw new Exception("nenhum idioma de OCR instalado no Windows");
                         ok = true;
@@ -72,6 +84,25 @@ namespace NvsHunting
         {
             var lines = new List<string>();
             if (!Available) return lines;
+            // 3.16 (pedido de 08/12: "leitura rápida"): a imagem vai direto da memória para o OCR (antes: PNG no disco →
+            // abrir o arquivo → decodificar). Se falhar uma vez, volta para o jeito antigo.
+            if (!fastOff)
+            {
+                try
+                {
+                    var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    var bytes = new byte[bmp.Width * bmp.Height * 4];
+                    for (int y = 0; y < bmp.Height; y++) Marshal.Copy(data.Scan0 + y * data.Stride, bytes, y * bmp.Width * 4, bmp.Width * 4);
+                    bmp.UnlockBits(data);
+                    var buf = asBuffer.Invoke(null, new object[] { bytes });
+                    var sbm = copyFromBuffer.Invoke(null, new[] { buf, Enum.ToObject(tPixFmt, 87), bmp.Width, bmp.Height });   // Bgra8
+                    var res0 = Await(tEngine.GetMethod("RecognizeAsync").Invoke(engine, new[] { sbm }), tResult);
+                    foreach (var l in (IEnumerable)tResult.GetProperty("Lines").GetValue(res0, null)) lines.Add((string)tLine.GetProperty("Text").GetValue(l, null));
+                    var dd = sbm as IDisposable; if (dd != null) dd.Dispose();
+                    return lines;
+                }
+                catch (Exception e) { fastOff = true; lines.Clear(); Error = "OCR rápido indisponível: " + (e.InnerException ?? e).Message; }
+            }
             string path = Path.Combine(Path.GetTempPath(), "nvshunting_ocr_" + System.Threading.Thread.CurrentThread.ManagedThreadId + ".png");
             bmp.Save(path, ImageFormat.Png);
             object stream = null;
@@ -99,13 +130,18 @@ namespace NvsHunting
         {
             using (var small = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb))
             {
+                // 3.16: escreve os pixels de uma vez (SetPixel um por um era lento)
+                var px = new int[r.Width * r.Height];
                 for (int y = 0; y < r.Height; y++)
                     for (int x = 0; x < r.Width; x++)
                     {
                         double a = Math.Max(0, Math.Min(1, ink(f.Get(r.X + x, r.Y + y))));
                         int v = (int)Math.Round(255 * (1 - a));
-                        small.SetPixel(x, y, Color.FromArgb(255, v, v, v));
+                        px[y * r.Width + x] = unchecked((int)0xFF000000) | (v << 16) | (v << 8) | v;
                     }
+                var sd = small.LockBits(new Rectangle(0, 0, r.Width, r.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                for (int y = 0; y < r.Height; y++) Marshal.Copy(px, y * r.Width, sd.Scan0 + y * sd.Stride, r.Width);
+                small.UnlockBits(sd);
                 int pad = 12;
                 var big = new Bitmap(r.Width * scale + 2 * pad, r.Height * scale + 2 * pad, PixelFormat.Format32bppArgb);
                 using (var g = Graphics.FromImage(big))
