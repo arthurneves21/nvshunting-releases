@@ -1,4 +1,4 @@
-## Interface: 11507, 11508, 20505, 38000, 50500, 110205, 110207, 120000, 120001
+## Interface: 16001, 16002, 16003, 11508, 11509, 20505, 20506, 38000, 50500, 110207, 120000, 120001
 ## Title: NvsBeacon
 ## Notes: PosiÃ§Ã£o e direÃ§Ã£o para o Nvs Hunting (quadradinhos no canto da tela)
 ## Version: 3

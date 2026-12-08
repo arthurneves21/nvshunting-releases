@@ -437,7 +437,15 @@ namespace NvsHunting
             if (log.IsHandleCreated) try { Native.SetWindowTheme(log.Handle, "DarkMode_Explorer", null); } catch { }
 
             bot.OnAlarm += Alarm;
-            Background("Atualização", CheckUpdate);   // procura atualização sozinho ao abrir (o botão saiu da tela a pedido)
+            Background("Atualização", CheckUpdate);   // procura atualização sozinho ao abrir
+            // 3.05: já instala/atualiza o addon NvsBeacon ao abrir o app (com o WoW aberto) — basta um /reload no jogo
+            Background("Addon", () =>
+            {
+                if (Beacon.RunningWowDirs().Length == 0) return;
+                Beacon.SetOpenKey(cfg.OpenBag ? cfg.KeyOpenBag : "");
+                string r = Beacon.Install();
+                if (r.StartsWith("novo:")) AddLog("Addon NvsBeacon instalado/atualizado (agora aceito pelo WoW: Forever). Digite /reload no chat do WoW e confira se ele está ligado na lista de AddOns.", LogKind.Warn);
+            });
             tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); };
             tick.Start();
             anim.Tick += (s, e) => { try { KeepOverWow(); } catch { } Animate(); };
@@ -650,6 +658,14 @@ namespace NvsHunting
             lblRdBuff = rd("Buff (F7 marca)", y); y += 22;
             lblRdPet = rd("Pet (F8 marca)", y); y += 22;
             FitCard(c6);
+
+            // 3.05: botão de procurar atualização de volta (pedido de 08/12)
+            var c7 = OpenCard(outer, "App");
+            var up = new FlatButton { Text = "Procurar atualização", Accent = Theme.Fel, Bounds = new Rectangle(12, 30, 150, 26), Font = Theme.F(8f, FontStyle.Bold) };
+            up.Click += (s2, e2) => { AddLog("Procurando atualização…", LogKind.Info); Background("Atualização", CheckUpdate); };
+            host.Controls.Add(up);
+            Lbl("v" + Program.Version + " instalada", 172, 35, 160, Theme.Muted);
+            FitCard(c7);
             host = settings;
             UpdateMarks();
         }
@@ -1761,7 +1777,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.04";
+        public const string Version = "3.05";
         [STAThread]
         static void Main(string[] args)
         {

@@ -12,7 +12,7 @@ namespace NvsHunting
     static class Beacon
     {
         public const string Toc =
-"## Interface: 11507, 11508, 20505, 38000, 50500, 110205, 110207, 120000, 120001\r\n" +
+"## Interface: 16001, 16002, 16003, 11508, 11509, 20505, 20506, 38000, 50500, 110207, 120000, 120001\r\n" +   // 3.05: 16001 = WoW: Forever 1.60.1 (sem ele o WoW achava o addon desatualizado e não carregava)
 "## Title: NvsBeacon\r\n" +
 "## Notes: Posição e direção para o Nvs Hunting (quadradinhos no canto da tela)\r\n" +
 "## Version: 3\r\n" +
