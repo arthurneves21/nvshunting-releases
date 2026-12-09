@@ -146,7 +146,9 @@ namespace NvsHunting
         static bool IsBarGreen(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-            return g > 100 && g > b + 50 && g > r + 60;
+            // 3.22: print de 09/12 — pet com 1.038/1.038 lido como 73%: com o número grande em cima, só a faixa de cima
+            // da barra fica à mostra no fim, e ela é um verde mais apagado (4f861e: G 134, R 79) que não passava em G > R+60.
+            return g >= 90 && g > b + 50 && g > r * 1.45;
         }
 
         static bool IsBarBlue(int c)

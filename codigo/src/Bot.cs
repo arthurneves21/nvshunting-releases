@@ -177,6 +177,7 @@ namespace NvsHunting
             // "Parado" e o estado já voltava a "Rodando"): espera o velho terminar antes de criar o novo.
             var old = worker;
             if (old != null && old.IsAlive && old != Thread.CurrentThread) old.Join(3000);
+            FreshState();
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN; labelBase.Clear(); labelSeenRed = false; nextLabelBase = DateTime.MinValue; rangeKeySlot = -1;
             home = null; lifeTaps = 0; StonesUsed = 0; StonesMade = 0; stoneHave = true; makeStoneNext = DateTime.MinValue; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
@@ -185,6 +186,25 @@ namespace NvsHunting
             worker = new Thread(Run) { IsBackground = true, Name = "NvsHuntingBot" };
             worker.Start();
         }
+        // 3.22: pedido de 09/12 "rota… tenho que fechar e abrir o bot para ele ler corretamente; senão para de pegar loot,
+        // caça estranhamente". Parar e Iniciar de novo deixava a memória da caçada anterior: caminho de volta (journal),
+        // lugares/distâncias "ruins", pet/vida "atacado", ponto da rota, leitura de almas… Agora cada Iniciar começa como o
+        // app recém-aberto (só ficam o que ele aprendeu no disco, as janelas de log e os avisos para a tela).
+        static readonly HashSet<string> keepOnStart = new HashSet<string> { "cfg", "state", "worker", "OnLog", "OnAlert", "OnAlarm", "Avoid", "learn", "clock", "xpThread", "peeking", "nextPeek", "recent", "radarThread" };
+        void FreshState()
+        {
+            try
+            {
+                var fresh = new Bot(cfg) { learn = learn };
+                foreach (var fi in typeof(Bot).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                {
+                    if (keepOnStart.Contains(fi.Name) || typeof(Delegate).IsAssignableFrom(fi.FieldType)) continue;
+                    fi.SetValue(this, fi.GetValue(fresh));
+                }
+            }
+            catch (Exception e) { Log("Não consegui limpar a caçada anterior (" + e.Message + ") — se algo ficar estranho, feche e abra o app", LogKind.Warn); }
+        }
+
         public void Pause()
         {
             if (state != RunState.Running) return;
@@ -486,7 +506,10 @@ namespace NvsHunting
                 int n = petHist.Count;
                 // 06/12: 3% da barra do pet (~70 px) são só 2 px — com o número "514 / 555" em cima a leitura pode tremer isso.
                 // Agora 5% (~3,5 px): um golpe de mob do nível dele tira ~4–5% e numa luta de verdade soma mais em 5 s.
-                if (n >= 2 && petHist.Max(kv => kv.Value) - Math.Max(petHist[n - 1].Value, petHist[n - 2].Value) >= 0.05) lastPetHit = now;
+                // 3.22: print de 09/12 — com "1.038 / 1.038" em cima a barra cheia era lida como 73% e voltava a 100%: parecia
+                // o pet apanhando e o bot ia procurar quem atacou / largava o alvo. Leitura corrigida (Vision) e agora a queda
+                // precisa de 6% e de 3 leituras seguidas abaixo.
+                if (n >= 3 && petHist.Max(kv => kv.Value) - Math.Max(petHist[n - 1].Value, Math.Max(petHist[n - 2].Value, petHist[n - 3].Value)) >= 0.06) lastPetHit = now;
             }
             if (pet < 0) { if (petMissingSince == DateTime.MaxValue) petMissingSince = DateTime.Now; }
             else petMissingSince = DateTime.MaxValue;
@@ -2025,8 +2048,12 @@ namespace NvsHunting
             pullDist = -1;
             if (!near) return;
             // 1.83: que mob é esse? (nome no quadro do alvo) — se o que ele aprendeu diz que é ruim, nem puxa
+            // 3.22: o nome lido no fundo era da tela de ANTES de mirar (às vezes o alvo antigo ou nenhum): o descanso por tipo
+            // de mob e o "pulei X" usavam o mob errado. Agora confere com a tela de agora.
             nameDone.WaitOne(600);
-            fightName = nameAsync;
+            string nameNow = null;
+            try { nameNow = GameText.ReadTargetName(Cap()); } catch { }
+            fightName = !string.IsNullOrEmpty(nameNow) ? nameNow : nameAsync;
             var ms = learn.Mob(fightName);
             if (!aggro && ms != null)
             {
@@ -3110,7 +3137,8 @@ namespace NvsHunting
                     // "você já tem" / "não pode carregar mais" = já tem pedra; sem reagente = sem alma
                     if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg")) { stoneHave = true; Log("O WoW diz que já tenho a Pedra de Vida", LogKind.Info); return true; }
                     if (m.Contains("fragment") || m.Contains("reagente") || m.Contains("alma")) { Shards = 0; Log("Sem fragmento de alma para a Pedra de Vida", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(2); return true; }
-                    if ((DateTime.Now - lastSpellAt).TotalSeconds > 1) { Log("O WoW não deixou criar a pedra" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " — tento de novo em 1 min", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(1); return true; }
+                    // 3.22: outro erro (o OCR não leu o "já tem"): o mais comum é já ter a pedra — conta como tendo, confere em 10 min
+                    if ((DateTime.Now - lastSpellAt).TotalSeconds > 1) { stoneHave = true; makeStoneNext = DateTime.Now.AddMinutes(10); Log("O WoW não deixou criar a pedra" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " — conto como se já tivesse uma", LogKind.Info); return true; }
                 }
             }
             stoneHave = true; StonesMade++;
@@ -3314,18 +3342,27 @@ namespace NvsHunting
                 // Espera a recarga global e tenta até 3 vezes (2,4 s) antes de achar que não tem pedra.
                 WaitGcd();
                 Log(string.Format("Vida em {0:0}% — Pedra de Vida/poção ({1})", me * 100, cfg.KeyStone), LogKind.Action);
-                double after = -1;
-                for (int tries = 0; tries < 3; tries++)
+                // 3.22 (09/12 "não usa corretamente a pedra"): com 2 mobs batendo a vida caía de novo antes da conferência
+                // (800 ms) e ele achava que a pedra não curou → "sem pedra", não usava mais e queria criar outra tendo uma.
+                // Agora: olha a vida a cada 100 ms e qualquer SALTO de 5%+ entre duas leituras = a pedra pegou.
+                double after = -1; bool healed = false;
+                for (int tries = 0; tries < 3 && !healed; tries++)
                 {
                     Key(cfg.KeyStone);
-                    Wait(800);
-                    after = Vision.PlayerHp(Cap());
-                    if (after >= 0 && after - me >= 0.06) break;
-                    if (tries < 2) Log("A pedra não pegou ainda (recarga?) — aperto de novo", LogKind.Info);
+                    double prev = me;
+                    for (int k = 0; k < 10 && !healed; k++)
+                    {
+                        Wait(100);
+                        double v = Vision.PlayerHp(Cap());
+                        if (v < 0) continue;
+                        if (v - prev >= 0.05 || v - me >= 0.08) healed = true;
+                        prev = v; after = v;
+                    }
+                    if (!healed && tries < 2) Log("A pedra não pegou ainda (recarga?) — aperto de novo", LogKind.Info);
                 }
                 // 1.92: a pedra é de UM uso — usou (ou não curou = não tinha) → sem pedra até criar outra fora de luta
                 stoneHave = false;
-                if (after >= 0 && after - me >= 0.06) { stoneNext = DateTime.Now.AddMinutes(2); StonesUsed++; Log(string.Format("Curou: vida {0:0}%" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? "" : " — crio outra pedra quando a luta acabar"), after * 100), LogKind.Good); }
+                if (healed) { stoneNext = DateTime.Now.AddMinutes(2); StonesUsed++; Log(string.Format("Curou: vida {0:0}%" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? "" : " — crio outra pedra quando a luta acabar"), after * 100), LogKind.Good); }
                 else { stoneNext = DateTime.Now.AddMinutes(1); WarnOnce("stone", "A Pedra de Vida/poção (" + cfg.KeyStone + ") não curou — não tinha?" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? " Ponha a magia Criar Pedra de Vida como \"Criar pedra\" em Classe e magias." : " Crio outra fora de luta."), 180); }
                 return true;
             }
