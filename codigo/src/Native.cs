@@ -136,8 +136,8 @@ namespace NvsHunting
                 {
                     if (capDc == IntPtr.Zero || capW != w || capH != ht)
                     {
+                        if (capDc != IntPtr.Zero) Native.DeleteDC(capDc);       // 3.23: o DC antes (imagem selecionada não apaga)
                         if (capBmp != IntPtr.Zero) Native.DeleteObject(capBmp);
-                        if (capDc != IntPtr.Zero) Native.DeleteDC(capDc);
                         capDc = Native.CreateCompatibleDC(screen);
                         var bi = new Native.BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -ht, biPlanes = 1, biBitCount = 32 };   // de cima para baixo
                         capBmp = Native.CreateDIBSection(screen, ref bi, 0, out capBits, IntPtr.Zero, 0);

@@ -60,8 +60,9 @@ namespace NvsHunting
         // Sem "zerar quando muda": uma luta curta anda só uns 2–7 px na barra, e 1 px de erro já dá 15–40% — antes isso
         // apagava o que tinha aprendido. Agora só aprende com a barra andando ≥ 1% e usa a mediana das últimas 10
         // (o EXP por nível cresce ~10% a cada nível, a mediana acompanha sozinha).
-        public void AddXpPerLevel(double v) { if (v > 50 && v < 10000000) { XpLevel.Add(v); while (XpLevel.Count > 10) XpLevel.RemoveAt(0); } }
-        public double XpPerLevel { get { return XpLevel.Count < 2 ? -1 : Q(XpLevel, 0.5); } }
+        // 3.23: o EXP é lido num fio de fundo (3.14) — trava a lista para não brigar com o Save/leitura do outro fio
+        public void AddXpPerLevel(double v) { if (v > 50 && v < 10000000) lock (XpLevel) { XpLevel.Add(v); while (XpLevel.Count > 10) XpLevel.RemoveAt(0); } }
+        public double XpPerLevel { get { lock (XpLevel) return XpLevel.Count < 2 ? -1 : Q(XpLevel, 0.5); } }
         public void AddWalk(double rate) { if (rate > 0.005 && rate < 1) Push(WalkRate, rate); }
 
         static double Q(List<double> l, double q)
@@ -139,7 +140,7 @@ namespace NvsHunting
                 sb.AppendLine("InRange=" + Join(InRange));
                 sb.AppendLine("OutRange=" + Join(OutRange));
                 sb.AppendLine("WalkRate=" + Join(WalkRate));
-                sb.AppendLine("XpLevel=" + Join(XpLevel));
+                lock (XpLevel) sb.AppendLine("XpLevel=" + Join(XpLevel));
                 foreach (var kv in DebuffSig) sb.AppendLine("Debuff_" + kv.Key + "=" + Join(kv.Value));
                 sb.AppendLine("TurnSign=" + TurnSign);
                 sb.AppendLine("TurnGain=" + TurnGain.ToString("0.###", CultureInfo.InvariantCulture));

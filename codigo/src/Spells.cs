@@ -351,8 +351,8 @@ namespace NvsHunting
             Func<string, bool> isSoul = k => b.Any(kv => kv.Value.Key == SpellRole.Finisher && kv.Value.Value == k && data != null
                 && data.Spells.Any(e => e.Matches(kv.Key) && (e.Name ?? "").IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0));
             var soulK = fn.Where(isSoul).ToList(); var lifeK = fn.Where(k => !isSoul(k)).ToList();
-            cfg.KeyDrainSoul = soulK.Count > 0 ? soulK[0] : fn.Count > 0 ? fn[0] : "";
-            cfg.KeyDrainLife = lifeK.Count > 0 && lifeK[0] != cfg.KeyDrainSoul ? lifeK[0] : "";
+            if (data == null) { cfg.KeyDrainSoul = fn.Count > 0 ? fn[0] : ""; cfg.KeyDrainLife = ""; }   // sem os nomes: como antes
+            else { cfg.KeyDrainSoul = soulK.Count > 0 ? soulK[0] : ""; cfg.KeyDrainLife = lifeK.Count > 0 ? lifeK[0] : ""; }   // 3.23: só Drenar Vida = cura + fim do mob
             if (cfg.KeyDrainSoul.Length > 0) msgs.Add("fim do mob " + cfg.KeyDrainSoul);
             if (cfg.KeyDrainLife.Length > 0) msgs.Add("drenar vida " + cfg.KeyDrainLife);
             var ms = keys(SpellRole.MakeStone); cfg.KeyMakeStone = ms.Count > 0 ? ms[0] : ""; if (ms.Count > 0) msgs.Add("criar pedra " + ms[0]);

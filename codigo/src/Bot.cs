@@ -288,8 +288,12 @@ namespace NvsHunting
         void WarnOnce(string key, string msg, int everySec = 120)
         {
             DateTime t;
-            if (warnedOnce.TryGetValue(key, out t) && (DateTime.Now - t).TotalSeconds < everySec) return;
-            warnedOnce[key] = DateTime.Now; Log(msg, LogKind.Warn);
+            lock (warnedOnce)   // 3.23: o fio do EXP também avisa — dicionário mexido por 2 fios ao mesmo tempo pode quebrar
+            {
+                if (warnedOnce.TryGetValue(key, out t) && (DateTime.Now - t).TotalSeconds < everySec) return;
+                warnedOnce[key] = DateTime.Now;
+            }
+            Log(msg, LogKind.Warn);
         }
 
         // ---------------- waiting / safety ----------------
@@ -1393,7 +1397,8 @@ namespace NvsHunting
                 double sp = moved / w; speed = speed < 0 ? sp : speed * 0.6 + sp * 0.4;
             }
             journal.Clear();
-            Beacon.Read(Cap(), out p, out fa);
+            // 3.23: se o farol falhar nesse quadro, não usa a posição vazia (dava "Parei a 70 do ponto" e travava a coleira)
+            if (!Beacon.Read(Cap(), out p, out fa)) { var rp = ReadPos(3); if (!rp.HasValue) { Log("Voltei pelo farol (não consegui conferir onde parei)", LogKind.Info); return true; } p = rp.Value; }
             double d = p.Dist(home.Value);
             lastPos = p; Snap.Pos = p.ToString(); Snap.HomeDist = d;
             FaceHome();
@@ -1724,18 +1729,37 @@ namespace NvsHunting
         bool FitToTravel(Frame f)
         {
             double hp = Vision.PlayerHp(f), mana = Vision.PlayerMana(f), pet = Vision.PetHp(f);
+            var cur = new[] { hp, mana, pet };
+            var goal = new[] { cfg.RestHpPct / 100.0, Math.Min(0.92, Need(1)), Math.Min(0.92, Need(2)) };
             var low = new List<string>();
-            if (hp >= 0 && hp < cfg.RestHpPct / 100.0) low.Add("vida " + (int)(hp * 100) + "%");
-            if (mana >= 0 && mana < Need(1)) low.Add("mana " + (int)(mana * 100) + "%");
-            if (pet >= 0 && pet < Need(2)) low.Add("pet " + (int)(pet * 100) + "%");
+            for (int i = 0; i < 3; i++)
+            {
+                if (cur[i] < 0 || DateTime.Now < barIgnoreUntil[i] || cur[i] >= goal[i]) { travelRise[i].Reset(cur[i]); continue; }
+                travelRise[i].See(cur[i]);
+                // 3.23: mesma autoconferência do descanso — mana/pet parados por 45 s = leitura errada: ignora só ela
+                // (a vida nunca é ignorada: não anda pela rota com a vida baixa)
+                if (i > 0 && travelWaitSince != DateTime.MinValue && travelRise[i].StillSec > 45)
+                {
+                    barIgnoreUntil[i] = DateTime.Now.AddMinutes(5); travelRise[i].Reset(cur[i]);
+                    Log("Autoconferência: a " + ResName[i] + " ficou em " + (int)(cur[i] * 100) + "% por 45 s sem subir — ignoro essa leitura por 5 min", LogKind.Warn);
+                    continue;
+                }
+                low.Add((i == 0 ? "vida " : i == 1 ? "mana " : "pet ") + (int)(cur[i] * 100) + "%");
+            }
             if (low.Count == 0) { travelWaitSince = DateTime.MinValue; return true; }
             if (travelWaitSince == DateTime.MinValue)
             {
                 travelWaitSince = DateTime.Now;
+                for (int i = 0; i < 3; i++) travelRise[i].Reset(cur[i]);
                 Log("Rota: " + string.Join(", ", low.ToArray()) + " — descanso aqui antes de andar", LogKind.Info);
                 if (!string.IsNullOrEmpty(cfg.RestKey) && mana >= 0 && mana < 0.7 && DateTime.Now > restKeyAt) { restKeyAt = DateTime.Now.AddSeconds(30); Key(cfg.RestKey); }
             }
-            if ((DateTime.Now - travelWaitSince).TotalMinutes > 3) { Log("Descansei 3 min e não encheu — sigo a rota assim mesmo", LogKind.Warn); travelWaitSince = DateTime.MinValue; return true; }
+            // 3.23: era 3 min (saía com a vida ainda subindo); agora só desiste com 10 min — e nunca com a vida baixa
+            if ((DateTime.Now - travelWaitSince).TotalMinutes > 10)
+            {
+                if (hp >= 0 && hp < goal[0] && DateTime.Now >= barIgnoreUntil[0]) WarnOnce("hp10r", "Descansando há 10 min antes de andar e a vida ainda não chegou — não ando pela rota com a vida baixa; confira o WoW.", 300);
+                else { Log("Descansei 10 min e não encheu — sigo a rota assim mesmo", LogKind.Warn); travelWaitSince = DateTime.MinValue; return true; }
+            }
             Step = "Descansando antes de andar: " + string.Join(" · ", low.ToArray());
             return false;
         }
@@ -1782,7 +1806,9 @@ namespace NvsHunting
         DateTime combatOnlySince = DateTime.MinValue;
         bool FightNearby(Frame f)
         {
-            if (MeAttacked || PetAttacked || NearDamagedPlate(f) != null) { combatOnlySince = DateTime.MinValue; return true; }
+            // 3.23: mob machucado perto só conta se é "nosso" (mexemos nele há pouco) ou se eu/o pet estamos apanhando — antes
+            // qualquer mob machucado de outro jogador fazia o bot largar a rota e ir bater nele (sem descansar)
+            if (MeAttacked || PetAttacked || (RecentlyOurs && NearDamagedPlate(f) != null)) { combatOnlySince = DateTime.MinValue; return true; }
             if (!InCombat) { combatOnlySince = DateTime.MinValue; return false; }
             // só a marca de combate, sem ninguém batendo nem mob machucado: espera ela sumir (no máximo 15 s — leitura errada não trava a rota)
             if (combatOnlySince == DateTime.MinValue) combatOnlySince = DateTime.Now;
@@ -1793,7 +1819,7 @@ namespace NvsHunting
         void EngageNearby(Frame f)
         {
             Step = "Briga por perto — pegando o mob";
-            var hurt = NearDamagedPlate(f);
+            var hurt = (RecentlyOurs || MeAttacked || PetAttacked) ? NearDamagedPlate(f) : null;   // 3.23: não rouba mob de outro jogador
             if (hurt != null)
             {
                 ClickAt(Scr(f, hurt.FullCx, hurt.Cy), false);
@@ -1903,6 +1929,8 @@ namespace NvsHunting
             var s0 = Snap; s0.Home = home.Value.ToString();
             Step = "Indo para o ponto " + (near + 1);
             Log(string.Format("Ponto mais perto de mim: {0} de {1} — começo por ele ({2})", near + 1, routePts.Count, home.Value), LogKind.Action);
+            // 3.23: com vida/mana/pet baixos (ex.: Iniciar logo depois de morrer) descansa antes; a coleira leva ao ponto depois
+            if (!FitToTravel(Cap())) { wpArrivedAt = DateTime.Now; return; }
             WalkToWaypoint();
         }
 
@@ -2040,20 +2068,14 @@ namespace NvsHunting
             xpFillAtStart = Vision.XpLevelFill(f0);
             if (WinOcr.Available) chatBase = GameText.ChatInk(f0);
             rangeWalked = 0;
-            // 3.14: o nome do alvo (OCR, a parte lenta) é lido num fio de fundo enquanto ele mira/anda até o mob
-            string nameAsync = null; var nameDone = new ManualResetEvent(false);
-            var fName = f0;
-            ThreadPool.QueueUserWorkItem(_ => { try { nameAsync = GameText.ReadTargetName(fName); } catch { } finally { nameDone.Set(); } });
             bool near = Approach(ref plate, aggro);
             pullDist = -1;
             if (!near) return;
             // 1.83: que mob é esse? (nome no quadro do alvo) — se o que ele aprendeu diz que é ruim, nem puxa
-            // 3.22: o nome lido no fundo era da tela de ANTES de mirar (às vezes o alvo antigo ou nenhum): o descanso por tipo
-            // de mob e o "pulei X" usavam o mob errado. Agora confere com a tela de agora.
-            nameDone.WaitOne(600);
+            // 3.22/3.23: o nome é lido com o alvo já na mira (a leitura de fundo da 3.14 pegava a tela de antes de mirar)
             string nameNow = null;
             try { nameNow = GameText.ReadTargetName(Cap()); } catch { }
-            fightName = !string.IsNullOrEmpty(nameNow) ? nameNow : nameAsync;
+            fightName = nameNow;
             var ms = learn.Mob(fightName);
             if (!aggro && ms != null)
             {
@@ -2079,7 +2101,9 @@ namespace NvsHunting
             }
             pullHpNeed = 0;
             Step = "Atacando";
-            long xp0 = Xp; int k0 = Kills; var t0 = DateTime.Now; double mana0 = fightStart[1];
+            // 3.23: guardados aqui — o RecordFightCost (no kill) zera o fightStart, e a conta lá embaixo dava
+            // "Referência de objeto não definida" depois de TODO mob com nome lido (o "Erro passageiro" do print de 08/12)
+            long xp0 = Xp; int k0 = Kills; var t0 = DateTime.Now; double mana0 = fightStart[1], hp0 = fightStart[0];
             if (!aggro && engageAt != DateTime.MinValue && (DateTime.Now - engageAt).TotalSeconds < 30)
                 Log(string.Format("Reação: {0:0.0} s do mob escolhido até o 1º ataque", (DateTime.Now - engageAt).TotalSeconds), LogKind.Info);
             engageAt = DateTime.MinValue;
@@ -2095,7 +2119,7 @@ namespace NvsHunting
                 bool won = Kills > k0;
                 ms.Fights++;
                 if (won) { ms.Kills++; ms.Secs += Math.Max(1, (killAt - t0).TotalSeconds); ms.Xp += Xp - xp0; } else ms.Lost++;
-                if (fightStart[0] >= 0 && hpNow >= 0) { double c = Math.Max(0, fightStart[0] - hpNow); ms.Hp += c; ms.MaxHp = Math.Max(ms.MaxHp, c); }
+                if (hp0 >= 0 && hpNow >= 0) { double c = Math.Max(0, hp0 - hpNow); ms.Hp += c; ms.MaxHp = Math.Max(ms.MaxHp, c); }
                 if (mana0 >= 0 && mnNow >= 0) ms.Mana += Math.Max(0, mana0 - mnNow);
                 learn.Save();
                 if (won) Log(string.Format("{0}: {1}ª luta · ~{2:0} s · ~{3:0}% de vida · {4:0} EXP em média", fightName, ms.Fights, ms.AvgSecs, ms.AvgHp * 100, ms.AvgXp), LogKind.Info);
@@ -2307,6 +2331,7 @@ namespace NvsHunting
                     if (!HostileAlive(f)) return false;
                     if (Landed(key, before, Vision.TargetDebuffSigs(f)))
                     {
+                        sigMiss[key] = 0;
                         Log("O " + key + " está em cima do mob", LogKind.Good);
                         var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                         if (tp != null) learn.AddIn(PlateDist(f, tp));     // pegou dessa distância: está no alcance
@@ -2321,8 +2346,17 @@ namespace NvsHunting
                 WaitGcd();
             }
             Log("O " + key + " não apareceu no mob depois de " + tries + " tentativas — seguindo", LogKind.Warn);
+            // 3.23: se o ícone guardado dessa tecla estiver errado, ele nunca "aparece" e o bot reaplica a luta inteira
+            // (gasta mana e tempo). 2 vezes seguidas sem bater = esquece o ícone e reaprende no próximo mob.
+            int miss; sigMiss.TryGetValue(key, out miss); sigMiss[key] = ++miss;
+            if (miss >= 2 && learn.DebuffSig.ContainsKey(key))
+            {
+                learn.DebuffSig.Remove(key); sigMiss[key] = 0;
+                Log("Esqueci o ícone que eu tinha guardado do " + key + " (não bateu 2 vezes seguidas) — reaprendo no próximo mob", LogKind.Warn);
+            }
             return true;
         }
+        readonly Dictionary<string, int> sigMiss = new Dictionary<string, int>();
 
         int OpenerSlot()
         {
@@ -2840,7 +2874,7 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false; soulAskNext = DateTime.MinValue;
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             lastResortDone = false;
             int iter = 0;
@@ -2994,16 +3028,20 @@ namespace NvsHunting
             ClassData cd;
             all.TryGetValue(cfg.ClassSel, out cd);
             if (cd == null) { Log("Classe e magias: ainda não li a lista do " + SpellBook.NameOf(cfg.ClassSel) + " (dê /reload no WoW com o addon NvsBeacon)", LogKind.Info); return; }
-            // 3.21: config antiga (os dois Drenar no "Fim do mob", só um valia): separa aqui, sem precisar abrir a caixa de magias
-            foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
+            // 3.21/3.23: as teclas do Drenar Alma e do Drenar Vida saem das magias ligadas em "Fim do mob" (pelo nome da magia),
+            // sem depender do que estava gravado antes (a 3.21 podia trocar uma pela outra em config antiga)
             {
-                if (kv.Value.Key != SpellRole.Finisher || kv.Value.Value.Length == 0) continue;
-                var e = SpellBook.Find(cd, kv.Key); if (e == null) continue;
-                bool isSoul = (e.Name ?? "").IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (isSoul && cfg.KeyDrainSoul != kv.Value.Value) { if (cfg.KeyDrainLife == "" || cfg.KeyDrainLife == cfg.KeyDrainSoul) cfg.KeyDrainLife = cfg.KeyDrainSoul; cfg.KeyDrainSoul = kv.Value.Value; }
-                if (!isSoul && cfg.KeyDrainLife.Length == 0 && cfg.KeyDrainSoul != kv.Value.Value) cfg.KeyDrainLife = kv.Value.Value;
+                string soulK = null, lifeK = null; bool anyFin = false;
+                foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
+                {
+                    if (kv.Value.Key != SpellRole.Finisher || kv.Value.Value.Length == 0) continue;
+                    var e = SpellBook.Find(cd, kv.Key); if (e == null) continue;
+                    anyFin = true;
+                    if ((e.Name ?? "").IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0) { if (soulK == null) soulK = kv.Value.Value; }
+                    else if (lifeK == null) lifeK = kv.Value.Value;
+                }
+                if (anyFin) { cfg.KeyDrainSoul = soulK ?? ""; cfg.KeyDrainLife = lifeK ?? ""; }
             }
-            if (cfg.KeyDrainLife == cfg.KeyDrainSoul) cfg.KeyDrainLife = "";
             var used = new List<string>();
             foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
             {
@@ -3279,7 +3317,10 @@ namespace NvsHunting
         bool ControlAdd(Frame f, double mobHp)
         {
             if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
-            if (!(MeAttacked || PetAttacked)) return false;
+            // 3.23: antes bastava o pet apanhando — e o pet apanha em TODA luta (ele segura o mob). Aí qualquer mob machucado
+            // de outro jogador por perto levava Sedução/Medo: troca de alvo "sem lógica" e um mob a mais na briga.
+            // 2º mob de verdade = eu apanhando E o pet apanhando (cada um com um mob), ou eu apanhando sem pet.
+            if (!MeAttacked || !(PetAttacked || Vision.PetHp(f) < 0)) return false;
             int full = f.L(Ref.NpWidth);
             var add = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && (n.X1 - n.X0 + 1) < full * 0.97 && PlateDist(f, n) < 0.45)
                 .OrderBy(n => PlateDist(f, n)).FirstOrDefault();
@@ -3400,11 +3441,12 @@ namespace NvsHunting
                 return true;
             }
             if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < FinisherAt()
-                && SoulWanted() && (me < 0 || me > 0.30))
+                && (me < 0 || me > 0.30) && DateTime.Now >= soulAskNext)
             {
-                soulThisFight = true;
-                DrainSoul();
-                return true;
+                // 3.23: o SoulWanted lê o número de almas 2× (OCR); com 14 almas ele era chamado a cada volta da luta (~80 ms)
+                // no último terço de todo mob — a luta ficava lenta. Agora pergunta no máximo a cada 5 s.
+                if (SoulWanted()) { soulThisFight = true; DrainSoul(); return true; }
+                soulAskNext = DateTime.Now.AddSeconds(5);
             }
             // almas cheias (ou sem Drenar Alma): o fim do mob vira Drenar Vida
             if (lifeOk && !soulThisFight && targetHp < cfg.FinisherHp / 100.0 && Vision.PlayerMana(f) >= 0.08
@@ -3417,7 +3459,7 @@ namespace NvsHunting
             return false;
         }
 
-        DateTime drainLifeNext = DateTime.MinValue;
+        DateTime drainLifeNext = DateTime.MinValue, soulAskNext = DateTime.MinValue;
         // Drenar Vida: canaliza até 5,5 s. Para se o mob morrer, a vida cair até a pedra ou não estiver pegando.
         void DrainLife(double me0, bool finisher)
         {
@@ -3540,7 +3582,7 @@ namespace NvsHunting
         // true = pode puxar. false = descansando (Step mostra o porquê).
         bool ReadyToPull(Frame f)
         {
-            if (!cfg.RestBeforePull || DateTime.Now < distrustRestUntil) { resting = false; return true; }
+            if (!cfg.RestBeforePull) { resting = false; return true; }
             var cur = new[] { Vision.PlayerHp(f), Vision.PlayerMana(f), Vision.PetHp(f) };
             var low = new List<string>();
             bool any = false;
@@ -3548,8 +3590,10 @@ namespace NvsHunting
             for (int i = 0; i < 3; i++)
             {
                 if (cur[i] < 0) continue;                        // barra não achada: não trava a caçada por ela
+                if (DateTime.Now < barIgnoreUntil[i]) continue;   // 3.23: leitura dessa barra não subia — ignorada por um tempo
                 // 1.75: descansando, enche o que estava baixo até dar para mais uma luta com folga (Need + 10%), não mais até 95% sempre
-                double goal = resting && restLow[i] ? Math.Min(0.95, Need(i) + 0.10) : Need(i);
+                // 3.23: no máximo 92% — barra cheia com o número em cima pode ser lida como 95–96% e nunca "encher"
+                double goal = resting && restLow[i] ? Math.Min(0.92, Need(i) + 0.10) : Math.Min(0.92, Need(i));
                 if (i == 0) goal = LifeGoal;                       // vida: o número que o usuário escolheu (padrão 70%) ou o que o mob pede (3.16)
                 if (cur[i] < goal)
                 {
@@ -3570,7 +3614,7 @@ namespace NvsHunting
             }
             if (!resting)
             {
-                for (int i = 0; i < 3; i++) restLow[i] = cur[i] >= 0 && cur[i] < (i == 0 ? LifeGoal : Need(i));
+                for (int i = 0; i < 3; i++) { restLow[i] = cur[i] >= 0 && cur[i] < (i == 0 ? LifeGoal : Need(i)); restRise[i].Reset(cur[i]); }
                 resting = true; restSince = DateTime.Now; restStart = cur; restChecked = false;
                 Log("Não dá para mais um mob agora (" + string.Join(", ", low) + ") — descansando até encher", LogKind.Info);
                 if (!string.IsNullOrEmpty(cfg.RestKey) && cur[1] >= 0 && cur[1] < 0.7 && DateTime.Now > restKeyAt)
@@ -3580,30 +3624,55 @@ namespace NvsHunting
                     Log("Apertei " + cfg.RestKey + " para recuperar mana", LogKind.Action);
                 }
             }
-            else if (!restChecked && (DateTime.Now - restSince).TotalSeconds > 40)
+            else
             {
-                // autoconferência: descansando, o que estava baixo tem que subir. Se nada subiu, a leitura está errada
-                // (bug de 05/12: texto em cima das barras fazia ler 25% com tudo cheio e ele descansava para sempre).
-                restChecked = true;
-                bool rose = false;
-                for (int i = 0; i < 3; i++) if (restLow[i] && cur[i] >= 0 && restStart != null && restStart[i] >= 0 && cur[i] - restStart[i] >= 0.03) rose = true;
-                if (!rose)
+                // 3.23 (09/12 "vai para o próximo mob sem vida"): antes, (a) com 3 min descansando ele voltava a caçar mesmo
+                // com a vida subindo (18% → 70% leva ~5 min) e (b) se UMA barra não subia em 40 s (ex.: pet lido errado)
+                // ele desligava TODO o descanso por 5 min. Agora: mana ou pet baixos que não sobem 1% em 45 s = leitura errada,
+                // e só ELA é ignorada por 5 min. A VIDA nunca é ignorada (puxar com a vida baixa de verdade mata): parada,
+                // ele avisa e continua descansando.
+                bool hpLow = false;
+                for (int i = 0; i < 3; i++)
                 {
-                    Log("Autoconferência: descansei 40 s e as barras não subiram nada — a leitura deve estar errada (barra coberta ou mudou de lugar?). Voltando a caçar; me mande um print se repetir.", LogKind.Warn);
-                    resting = false; restSince = DateTime.Now; distrustRestUntil = DateTime.Now.AddMinutes(5); return true;
+                    if (cur[i] < 0 || DateTime.Now < barIgnoreUntil[i]) continue;
+                    double goal = i == 0 ? LifeGoal : Math.Min(0.92, Need(i) + (restLow[i] ? 0.10 : 0));
+                    if (cur[i] >= goal) { restRise[i].Reset(cur[i]); continue; }
+                    if (i == 0) hpLow = true;
+                    restRise[i].See(cur[i]);
+                    if (restRise[i].StillSec > 45)
+                    {
+                        restRise[i].Reset(cur[i]);
+                        if (i == 0) { WarnOnce("hpstill", "Descansando, a vida ficou em " + (int)(cur[i] * 100) + "% por 45 s sem subir (em combate? veneno? leitura errada?) — continuo descansando; confira o WoW e me mande um print se a vida estiver cheia.", 300); continue; }
+                        barIgnoreUntil[i] = DateTime.Now.AddMinutes(5);
+                        Log("Autoconferência: descansando, a " + ResName[i] + " ficou em " + (int)(cur[i] * 100) + "% por 45 s sem subir — deve ser leitura errada (barra coberta ou mudou de lugar?). Ignoro só ela no descanso por 5 min; me mande um print se repetir.", LogKind.Warn);
+                    }
                 }
-            }
-            else if ((DateTime.Now - restSince).TotalMinutes > 3)
-            {
-                Log("Descansei 3 min e não encheu — voltando a caçar assim mesmo", LogKind.Warn);
-                resting = false; restSince = DateTime.Now; return true;
+                if ((DateTime.Now - restSince).TotalMinutes > 10)
+                {
+                    if (hpLow) WarnOnce("hp10", "Descansando há 10 min e a vida ainda não chegou no ponto — não puxo mob com a vida baixa; confira o WoW.", 300);
+                    else
+                    {
+                        Log("Descansei 10 min e não encheu — voltando a caçar assim mesmo", LogKind.Warn);
+                        resting = false; restSince = DateTime.Now; return true;
+                    }
+                }
             }
             Step = "Descansando: " + string.Join(" · ", low);
             return false;
         }
 
         double xpFillAtStart = -1;
-        double[] restStart; bool restChecked; DateTime distrustRestUntil = DateTime.MinValue;
+        double[] restStart; bool restChecked;
+        // 3.23: quanto tempo cada barra está sem subir (descanso e "descansar antes de andar" na rota)
+        sealed class RiseWatch
+        {
+            double best = -1; DateTime bestAt = DateTime.Now;
+            public void Reset(double v) { best = v; bestAt = DateTime.Now; }
+            public void See(double v) { if (v < 0) return; if (best < 0 || v > best + 0.01) { best = v; bestAt = DateTime.Now; } }
+            public double StillSec { get { return (DateTime.Now - bestAt).TotalSeconds; } }
+        }
+        readonly RiseWatch[] restRise = { new RiseWatch(), new RiseWatch(), new RiseWatch() }, travelRise = { new RiseWatch(), new RiseWatch(), new RiseWatch() };
+        readonly DateTime[] barIgnoreUntil = new DateTime[3];
 
         // Quanto a barra de EXP andou nesta luta (0..1 do nível); -1 = não dá para saber (sem barra ou subiu de nível).
         double XpBarDelta() { return XpBarDelta(Cap()); }
