@@ -2875,7 +2875,7 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false; soulAskNext = DateTime.MinValue;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             lastResortDone = false;
             int iter = 0;
@@ -3453,7 +3453,7 @@ namespace NvsHunting
                 if (HostileAlive(Cap())) EnsureLoopOn();
                 return true;
             }
-            if (!string.IsNullOrEmpty(cfg.KeyFunnel) && pet >= 0 && pet < cfg.FunnelPetHp / 100.0 && me >= cfg.FunnelMinHp / 100.0
+            if (!drainOnly && !string.IsNullOrEmpty(cfg.KeyFunnel) && pet >= 0 && pet < cfg.FunnelPetHp / 100.0 && me >= cfg.FunnelMinHp / 100.0
                 && targetHp > 0.15 && DateTime.Now >= funnelNext)
             {
                 HealPet(pet);
@@ -3461,8 +3461,22 @@ namespace NvsHunting
             }
             // 3.21: Drenar Vida como cura (print de 08/12: 2 aranhas em cima, vida 18%, e ele não usava)
             bool lifeOk = !string.IsNullOrEmpty(cfg.KeyDrainLife) && targetHp > 0.05 && DateTime.Now >= drainLifeNext;
-            if (lifeOk && cfg.DrainLifeHp > 0 && me >= 0 && me < cfg.DrainLifeHp / 100.0 && Vision.PlayerMana(f) >= 0.12)
+            // 3.25: REGRA DE LUTA (pedido de 09/12): vida abaixo de 40% → daí até o mob morrer é só Drenar Vida, canalizando
+            // sem parar, e o 3 sempre no mob (se cair, taca o 3 e volta a drenar). Pedra/cura de emergência continuam na frente.
+            if (!drainOnly && lifeOk && cfg.DrainOnlyHp > 0 && me >= 0 && me < cfg.DrainOnlyHp / 100.0)
             {
+                drainOnly = true;
+                Log(string.Format("Vida em {0:0}% — regra de luta: só {1} até o mob morrer" + (string.IsNullOrEmpty(cfg.DrainKeepKey) ? "" : " (mantendo o " + cfg.DrainKeepKey + " no mob)"), me * 100, lifeName), LogKind.Warn);
+            }
+            if (drainOnly && lifeOk && targetHp > 0)
+            {
+                string keep = (cfg.DrainKeepKey ?? "").Trim();
+                if (keep.Length > 0 && DateTime.Now >= keepNext && MissingKeys(Vision.TargetDebuffSigs(f)).Contains(keep, StringComparer.OrdinalIgnoreCase))
+                {
+                    keepNext = DateTime.Now.AddSeconds(4);
+                    Log("O " + keep + " saiu do mob — aplicando de novo e volto a drenar", LogKind.Action);
+                    if (!NextSpell(keep)) return true;
+                }
                 DrainLife(me, false);
                 return true;
             }
@@ -3485,13 +3499,14 @@ namespace NvsHunting
             return false;
         }
 
-        DateTime drainLifeNext = DateTime.MinValue, soulAskNext = DateTime.MinValue;
+        DateTime drainLifeNext = DateTime.MinValue, soulAskNext = DateTime.MinValue, keepNext = DateTime.MinValue;
+        bool drainOnly;   // 3.25: regra "só Drenar Vida" ligada nesta luta
         // Drenar Vida: canaliza até 5,5 s. Para se o mob morrer, a vida cair até a pedra ou não estiver pegando.
         void DrainLife(double me0, bool finisher)
         {
             Step = lifeName;
             Log(string.Format(finisher ? "Mob com menos de {1}% — {2} ({3})" : "Vida em {0:0}% — {2} para curar ({3})", me0 * 100, cfg.FinisherHp, lifeName, cfg.KeyDrainLife), LogKind.Action);
-            drainLifeNext = DateTime.Now.AddSeconds(4);
+            drainLifeNext = drainOnly ? DateTime.MinValue : DateTime.Now.AddSeconds(4);   // 3.25: na regra, recanaliza na hora
             if (!WaitCc(cfg.KeyDrainLife)) return;
             WaitGcd();
             Key(cfg.KeyDrainLife); lastSpellAt = DateTime.Now;
@@ -3569,7 +3584,7 @@ namespace NvsHunting
                 if ((DateTime.Now - lastDrop).TotalSeconds > 4 || (me >= 0 && me < cfg.StoneHp / 100.0)) break;   // não está pegando / vida baixa
                 // 3.24 (morte de 09/12): canalizou o Drenar Alma com 2 mobs em cima, a vida foi de 54% a 34% — para se a vida cair
                 // abaixo do "Drenar Vida para curar" ou se a luta virar perigo, para a cura/pedra/controle entrarem
-                if (me >= 0 && ((cfg.DrainLifeHp > 0 && !string.IsNullOrEmpty(cfg.KeyDrainLife) && me < cfg.DrainLifeHp / 100.0) || (dangerNow && me < 0.60))) break;
+                if (me >= 0 && ((cfg.DrainOnlyHp > 0 && !string.IsNullOrEmpty(cfg.KeyDrainLife) && me < cfg.DrainOnlyHp / 100.0) || (dangerNow && me < 0.60))) break;
             }
             Log("O " + finisherName + " não terminou o mob — voltando ao " + cfg.KeyLoop, LogKind.Info);
             loopActiveAt = DateTime.MinValue;

@@ -111,7 +111,8 @@ namespace NvsHunting
         public int FunnelPetHp = 30;         // pet abaixo disso (%)
         public int FunnelMinHp = 55;         // e a minha vida acima disso (%)
         public string KeyDrainLife = "";     // 3.21: Drenar Vida (cura em luta + fim do mob quando as almas estão cheias)
-        public int DrainLifeHp = 50;          // 3.21: em luta, vida abaixo disso → Drenar Vida
+        public int DrainOnlyHp = 40;          // 3.25: regra de luta — vida abaixo disso: só Drenar Vida (canalizando sem parar) até o mob morrer
+        public string DrainKeepKey = "3";     // 3.25: ...mantendo só essa tecla (debuff) no mob
         public string KeyDrainSoul = "";     // Drenar Alma no fim da luta (fragmento de alma para invocar o pet)
         public int DrainSoulEvery = 3;       // a cada N mobs
         // 1.88: Classe e magias (lista lida do jogo pelo addon)
@@ -214,7 +215,8 @@ namespace NvsHunting
                 sb.AppendLine("FunnelMinHp=" + FunnelMinHp);
                 sb.AppendLine("KeyDrainSoul=" + KeyDrainSoul);
                 sb.AppendLine("KeyDrainLife=" + KeyDrainLife);
-                sb.AppendLine("DrainLifeHp=" + DrainLifeHp);
+                sb.AppendLine("DrainOnlyHp=" + DrainOnlyHp);
+                sb.AppendLine("DrainKeepKey=" + DrainKeepKey);
                 sb.AppendLine("DrainSoulEvery=" + DrainSoulEvery);
                 sb.AppendLine("ClassSel=" + ClassSel);
                 sb.AppendLine("FavClasses=" + FavClasses);
@@ -291,7 +293,8 @@ namespace NvsHunting
                 if (kv.TryGetValue("KeyFunnel", out v)) c.KeyFunnel = v.Trim();
                 if (kv.TryGetValue("KeyDrainSoul", out v)) c.KeyDrainSoul = v.Trim();
                 if (kv.TryGetValue("KeyDrainLife", out v)) c.KeyDrainLife = v.Trim();
-                if (kv.TryGetValue("DrainLifeHp", out v) && int.TryParse(v, out n)) c.DrainLifeHp = Math.Max(0, Math.Min(80, n));
+                if (kv.TryGetValue("DrainOnlyHp", out v) && int.TryParse(v, out n)) c.DrainOnlyHp = Math.Max(0, Math.Min(80, n));
+                if (kv.TryGetValue("DrainKeepKey", out v)) c.DrainKeepKey = v.Trim();
                 if (kv.TryGetValue("LifeTapMinHp", out v) && int.TryParse(v, out n)) c.LifeTapMinHp = Math.Max(40, Math.Min(100, n));
                 if (kv.TryGetValue("LifeTapMaxMana", out v) && int.TryParse(v, out n)) c.LifeTapMaxMana = Math.Max(5, Math.Min(95, n));
                 if (kv.TryGetValue("StoneHp", out v) && int.TryParse(v, out n)) c.StoneHp = Math.Max(10, Math.Min(70, n));
