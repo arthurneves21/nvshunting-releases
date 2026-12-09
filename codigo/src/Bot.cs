@@ -3035,8 +3035,11 @@ namespace NvsHunting
                 string soulK = null, lifeK = null; bool anyFin = false;
                 foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
                 {
-                    if (kv.Value.Key != SpellRole.Finisher || kv.Value.Value.Length == 0) continue;
+                    if (kv.Value.Value.Length == 0) continue;
                     var e = SpellBook.Find(cd, kv.Key); if (e == null) continue;
+                    // 3.26: Drenar Vida marcado como "Emergência" também vale (print de 09/12)
+                    if (kv.Value.Key == SpellRole.Emergency && SpellBook.IsDrainLife(e.Name)) { if (lifeK == null) lifeK = kv.Value.Value; anyFin = true; continue; }
+                    if (kv.Value.Key != SpellRole.Finisher) continue;
                     anyFin = true;
                     if ((e.Name ?? "").IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0) { if (soulK == null) soulK = kv.Value.Value; }
                     else if (lifeK == null) lifeK = kv.Value.Value;
@@ -3062,7 +3065,7 @@ namespace NvsHunting
                 // 3.21: o nome vem da tecla certa (antes: o último "Fim do mob" da lista — Drenar Vida no nome com a tecla do
                 // Drenar Alma fazia o bot achar que não era alma e drenar sem olhar o máximo de 14)
                 if (kv.Value.Key == SpellRole.Finisher && key == cfg.KeyDrainSoul) finisherName = e.Name;
-                if (kv.Value.Key == SpellRole.Finisher && key == cfg.KeyDrainLife) lifeName = e.Name;
+                if ((kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.Emergency) && key == cfg.KeyDrainLife) lifeName = e.Name;
             }
             if (finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) < 0) finisherEvery = 1;
             if (used.Count > 0) Log("Magias (" + SpellBook.NameOf(cfg.ClassSel) + "): " + string.Join(" · ", used.ToArray()), LogKind.Info);
@@ -3438,7 +3441,8 @@ namespace NvsHunting
 
         bool WarlockFight2(Frame f, double targetHp, double me, double pet)
         {
-            if (!string.IsNullOrEmpty(cfg.KeyEmerg) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= emergNext)
+            // 3.26: se a "Emergência" é o próprio Drenar Vida, quem cuida dele é a regra "só Drenar Vida" (não aperta e espera)
+            if (!string.IsNullOrEmpty(cfg.KeyEmerg) && !string.Equals(cfg.KeyEmerg, cfg.KeyDrainLife, StringComparison.OrdinalIgnoreCase) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= emergNext)
             {
                 // 1.88: cura da classe (Classe e magias → Emergência): conjura e espera o tempo dela
                 if (!WaitCc(cfg.KeyEmerg)) return true;

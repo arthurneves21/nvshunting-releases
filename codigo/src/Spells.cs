@@ -353,6 +353,11 @@ namespace NvsHunting
             var soulK = fn.Where(isSoul).ToList(); var lifeK = fn.Where(k => !isSoul(k)).ToList();
             if (data == null) { cfg.KeyDrainSoul = fn.Count > 0 ? fn[0] : ""; cfg.KeyDrainLife = ""; }   // sem os nomes: como antes
             else { cfg.KeyDrainSoul = soulK.Count > 0 ? soulK[0] : ""; cfg.KeyDrainLife = lifeK.Count > 0 ? lifeK[0] : ""; }   // 3.23: só Drenar Vida = cura + fim do mob
+            // 3.26 (print de 09/12: Drenar Vida marcado como "Emergência"): o Drenar Vida vale com qualquer um desses papéis
+            if (data != null && cfg.KeyDrainLife.Length == 0)
+                foreach (var kv in b)
+                    if ((kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.Finisher) && data.Spells.Any(e => e.Matches(kv.Key) && SpellBook.IsDrainLife(e.Name)))
+                    { cfg.KeyDrainLife = kv.Value.Value; break; }
             if (cfg.KeyDrainSoul.Length > 0) msgs.Add("fim do mob " + cfg.KeyDrainSoul);
             if (cfg.KeyDrainLife.Length > 0) msgs.Add("drenar vida " + cfg.KeyDrainLife);
             var ms = keys(SpellRole.MakeStone); cfg.KeyMakeStone = ms.Count > 0 ? ms[0] : ""; if (ms.Count > 0) msgs.Add("criar pedra " + ms[0]);
@@ -361,6 +366,8 @@ namespace NvsHunting
             var ct = keys(SpellRole.Control); if (ct.Count > 0) { cfg.KeyControl = ct[0]; msgs.Add("controle " + ct[0]); }   // 3.16: sem papel, fica a tecla da aba Classe
             return msgs.Count == 0 ? "nenhuma tecla" : string.Join(" · ", msgs.ToArray());
         }
+
+        public static bool IsDrainLife(string name) { var n = (name ?? "").ToLowerInvariant(); return n.Contains("drenar vida") || n.Contains("drain life"); }
 
         public static List<string> SplitKeys(string s) { return (s ?? "").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(k => k.Trim().ToUpperInvariant()).ToList(); }   // 1.90: sem '+' (ALT+3 é UMA tecla)
 

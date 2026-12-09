@@ -820,7 +820,9 @@ namespace NvsHunting
                     return "mob < " + Math.Max(cfg.FinisherHp, name.Contains("Alma") ? 30 : 0) + "%" + (name.Contains("Alma") ? ", almas < " + Bot.MaxShards : "");
                 case SpellRole.PetHeal: return "pet < " + cfg.FunnelPetHp + "%";
                 case SpellRole.Mana: return "mana < " + cfg.LifeTapMaxMana + "%";
-                case SpellRole.Emergency: return "vida < " + cfg.StoneHp + "%";
+                case SpellRole.Emergency:
+                    if (SpellBook.IsDrainLife(name) && cfg.DrainOnlyHp > 0) return "vida < " + cfg.DrainOnlyHp + "%: só ele até matar (" + (cfg.DrainKeepKey.Length > 0 ? cfg.DrainKeepKey + " no mob" : "nada mais") + ")";
+                    return "vida < " + cfg.StoneHp + "%";
                 case SpellRole.MakeStone: return "fora de luta, sem pedra";
             }
             return SpellBook.RoleNames[(int)r];
@@ -1837,7 +1839,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.25";
+        public const string Version = "3.26";
         [STAThread]
         static void Main(string[] args)
         {
