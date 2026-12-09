@@ -1830,6 +1830,7 @@ namespace NvsHunting
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             bot.Stop();
+            bot.SaveResume();   // 3.29: o próximo Iniciar (em até 20 min) continua esta caçada
             Input.ReleaseAll();
             try { for (int i = 0; i < HotVk.Length; i++) if (hotRegistered[i]) Native.UnregisterHotKey(Handle, i + 1); } catch { }
             if (compact) { cfg.WindowX = normalBounds.Left; cfg.WindowY = normalBounds.Top; }
@@ -1841,7 +1842,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.28";
+        public const string Version = "3.29";
         [STAThread]
         static void Main(string[] args)
         {

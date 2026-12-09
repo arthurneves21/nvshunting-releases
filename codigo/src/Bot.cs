@@ -52,7 +52,8 @@ namespace NvsHunting
         public volatile Sensors Snap = new Sensors();
         public Rectangle Avoid;    // this app's window on screen (never click or read under it)
         readonly Stopwatch clock = new Stopwatch();
-        public TimeSpan Elapsed { get { return clock.Elapsed; } }
+        public TimeSpan Elapsed { get { return clock.Elapsed + clockBase; } }
+        TimeSpan clockBase = TimeSpan.Zero;   // 3.29: tempo da caçada de antes (continuada depois de fechar/abrir o app)
         public string LearnSummary { get { return learn.Summary(); } }
 
         // ---- dados para a tela nova (1.62): radar, "+139", mini gráfico de mobs, ✓ do 3 e do 2 ----
@@ -181,7 +182,8 @@ namespace NvsHunting
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN; labelBase.Clear(); labelSeenRed = false; nextLabelBase = DateTime.MinValue; rangeKeySlot = -1;
             home = null; lifeTaps = 0; StonesUsed = 0; StonesMade = 0; stoneHave = true; makeStoneNext = DateTime.MinValue; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
-            clock.Reset(); clock.Start();
+            clock.Reset(); clock.Start(); clockBase = TimeSpan.Zero;
+            LoadResume();   // 3.29: continua a caçada de antes se o app foi fechado/atualizado há pouco
             state = RunState.Running;
             worker = new Thread(Run) { IsBackground = true, Name = "NvsHuntingBot" };
             worker.Start();
@@ -205,6 +207,44 @@ namespace NvsHunting
             catch (Exception e) { Log("Não consegui limpar a caçada anterior (" + e.Message + ") — se algo ficar estranho, feche e abra o app", LogKind.Warn); }
         }
 
+        // ---- 3.29: continuar a caçada depois de fechar/abrir o app (pedido de 09/12: "perco a quantidade de mobs e a caçada") ----
+        // Ao parar e ao fechar o app, guarda os números da caçada. No próximo Iniciar, se faz menos de 20 min, continua de onde parou.
+        static string ResumePath { get { return System.IO.Path.Combine(Config.Dir, "cacada_atual.txt"); } }
+        public void SaveResume()
+        {
+            try
+            {
+                if (huntStart == default(DateTime) || (Kills == 0 && Xp == 0)) return;
+                System.IO.Directory.CreateDirectory(Config.Dir);
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                System.IO.File.WriteAllLines(ResumePath, new[] {
+                    "salvo=" + DateTime.Now.ToString("o", ci), "inicio=" + huntStart.ToString("o", ci), "segundos=" + (long)Elapsed.TotalSeconds,
+                    "mobs=" + Kills, "exp=" + Xp, "cobre=" + Copper, "itens=" + Items, "mortes=" + Deaths, "semloot=" + LootMissed,
+                    "pedras=" + StonesUsed, "criadas=" + StonesMade, "funis=" + FunnelsUsed, "almas=" + SoulsDrained, "conversoes=" + lifeTaps });
+            }
+            catch { }
+        }
+        void LoadResume()
+        {
+            try
+            {
+                if (!System.IO.File.Exists(ResumePath)) return;
+                var d = new Dictionary<string, string>();
+                foreach (var l in System.IO.File.ReadAllLines(ResumePath)) { int i = l.IndexOf('='); if (i > 0) d[l.Substring(0, i)] = l.Substring(i + 1); }
+                System.IO.File.Delete(ResumePath);
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                DateTime saved, start; long secs;
+                if (!DateTime.TryParse(d["salvo"], ci, System.Globalization.DateTimeStyles.RoundtripKind, out saved) || (DateTime.Now - saved).TotalMinutes > 20) return;
+                if (!DateTime.TryParse(d["inicio"], ci, System.Globalization.DateTimeStyles.RoundtripKind, out start) || !long.TryParse(d["segundos"], out secs)) return;
+                Func<string, long> L = k => { long v; string sv; return d.TryGetValue(k, out sv) && long.TryParse(sv, out v) ? v : 0; };
+                huntStart = start; clockBase = TimeSpan.FromSeconds(secs);
+                Kills = (int)L("mobs"); Xp = L("exp"); Copper = L("cobre"); Items = (int)L("itens"); Deaths = (int)L("mortes"); LootMissed = (int)L("semloot");
+                StonesUsed = (int)L("pedras"); StonesMade = (int)L("criadas"); FunnelsUsed = (int)L("funis"); SoulsDrained = (int)L("almas"); lifeTaps = (int)L("conversoes");
+                Log(string.Format("Continuando a caçada de antes (parada há {0:0} min): {1} mobs, {2} EXP, {3:hh\\:mm\\:ss} de caçada", (DateTime.Now - saved).TotalMinutes, Kills, Xp, clockBase), LogKind.Good);
+            }
+            catch { }
+        }
+
         public void Pause()
         {
             if (state != RunState.Running) return;
@@ -221,7 +261,7 @@ namespace NvsHunting
         public Hunt CurrentHunt()
         {
             if (huntStart == default(DateTime)) return null;
-            return new Hunt { Start = huntStart, End = DateTime.Now, Secs = (int)clock.Elapsed.TotalSeconds, Kills = Kills, Xp = Xp, Copper = Copper, Items = Items, Deaths = Deaths, Levels = levelUps };
+            return new Hunt { Start = huntStart, End = DateTime.Now, Secs = (int)Elapsed.TotalSeconds, Kills = Kills, Xp = Xp, Copper = Copper, Items = Items, Deaths = Deaths, Levels = levelUps };
         }
 
         public void Stop()
@@ -440,7 +480,7 @@ namespace NvsHunting
             if (levelStart < 0) { levelStart = v; levelLast = v; }
             if (v < levelLast - 0.5) { levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!"); }
             levelLast = v; LevelFill = v;
-            double progress = levelUps + v - levelStart, h = clock.Elapsed.TotalHours;
+            double progress = levelUps + v - levelStart, h = clock.Elapsed.TotalHours;   // 3.29: só o tempo desde o Iniciar (o nível começa a contar daqui)
             LevelEtaHours = progress > 0.004 && h > 0.05 ? (1 - v) / (progress / h) : double.NaN;
         }
 
@@ -770,7 +810,8 @@ namespace NvsHunting
                 Step = "Parado";
                 History.Save(CurrentHunt());
                 learn.Save();
-                Log(string.Format("Parado. {0} mobs, {1} EXP em {2:hh\\:mm\\:ss}.", Kills, Xp, clock.Elapsed), LogKind.Info);
+                SaveResume();
+                Log(string.Format("Parado. {0} mobs, {1} EXP em {2:hh\\:mm\\:ss}.", Kills, Xp, Elapsed), LogKind.Info);
                 try { string rep = HuntReport(); if (rep != null) Log(rep, LogKind.Info); } catch { }
             }
         }
@@ -2344,7 +2385,11 @@ namespace NvsHunting
                 Key(key);
                 lastSpellAt = DateTime.Now;
                 Log(attempt == 1 ? "Ataque " + key : "Ataque " + key + " de novo (não pegou)", LogKind.Action);
-                var end = DateTime.Now.AddMilliseconds(first ? Math.Max(700, cfg.OpenerDelayMs) : Math.Max(700, cfg.SecondDelayMs));
+                // 3.29 (09/12: "está tacando Corrupção duas vezes, a tecla 4"): a Corrupção tem 2 s de conjuração e a espera
+                // pelo ícone era 1,6 s — ele achava que não pegou e apertava de novo no meio do cast. Agora espera pelo
+                // menos o tempo de conjurar (lido do jogo) + 0,9 s.
+                int castMs = CastMs(key);
+                var end = DateTime.Now.AddMilliseconds(Math.Max(castMs > 0 ? castMs + 900 : 0, first ? Math.Max(700, cfg.OpenerDelayMs) : Math.Max(700, cfg.SecondDelayMs)));
                 bool retry = false;
                 while (DateTime.Now < end)
                 {
@@ -3005,11 +3050,11 @@ namespace NvsHunting
         // 1.87: resumo ao parar — o que rendeu e o que custou (para o usuário comparar caçadas e lugares)
         string HuntReport()
         {
-            double h = clock.Elapsed.TotalHours;
+            double h = Elapsed.TotalHours;
             if (h < 1.0 / 60) return null;
             var parts = new List<string>();
             parts.Add(string.Format("{0:0} mobs/h · {1:N0} EXP/h", Kills / h, Xp / h));
-            if (Kills > 0) parts.Add(string.Format("{0:0} s por mob (com descanso)", clock.Elapsed.TotalSeconds / Kills));
+            if (Kills > 0) parts.Add(string.Format("{0:0} s por mob (com descanso)", Elapsed.TotalSeconds / Kills));
             if (Copper > 0 || Items > 0) parts.Add(History.Money(Copper) + " · " + Items + " itens");
             if (LootMissed > 0) parts.Add(LootMissed + " corpo(s) sem loot");
             if (lifeTaps > 0) parts.Add(lifeTaps + " Conversão de Vida(s)");
