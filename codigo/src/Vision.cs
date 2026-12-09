@@ -164,7 +164,7 @@ namespace NvsHunting
             return b >= 50 && b >= g + 25 && b >= r;
         }
 
-        public static double PlayerMana(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue); }
+        public static double PlayerMana(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue, 2, false); }
 
         // 0..1 do nível atual, ou -1 sem barra de EXP.
         public static double XpLevelFill(Frame f)
@@ -188,7 +188,10 @@ namespace NvsHunting
         // Fraction (0..1) of a left-to-right health bar, or -1 when the bar is absent.
         public static double BarFill(Frame f, int refLeft, int refRight, int refY) { return BarFill(f, refLeft, refRight, refY, IsBarGreen); }
 
-        public static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen)
+        public static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen) { return BarFill(f, refLeft, refRight, refY, IsBarGreen, 0, false); }
+
+        // tintEnd: 0 = só a cor forte; 1 = aceita verde escuro no fim; 2 = azul escuro. snapFull: 96%+ vira 100% (barra estreita do pet).
+        static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen, int tintEnd, bool snapFull)
         {
             int y = f.Y(refY), x0 = f.X(refLeft, Anchor.Center), x1 = f.X(refRight, Anchor.Center);
             int greenLeft = 0;
@@ -198,13 +201,24 @@ namespace NvsHunting
             // cortavam a sequência verde e a leitura caía para ~25% (vida, mana e pet). Agora vale o pixel colorido
             // mais à direita em várias linhas da barra (as letras não são verdes/azuis; a parte vazia é escura).
             int last = x0, dy = Math.Max(2, f.L(5));   // barra de vida tem ~11 px (855–865 com centro 860): as linhas da borda quase não têm letra
+            // 3.24 (print de 09/12: pet 1.038/1.038 ainda lido como 94–96%): com o número comprido em cima, o fim da barra
+            // fica só na sombra das letras — verde escuro (31,53,11). Para achar o FIM vale também essa cor (verde = G bem
+            // acima de R e B; a parte vazia é marrom/preta e as letras são cinza, nenhuma passa). Mesma regra para o azul da mana.
+            Func<int, bool> tint = c =>
+            {
+                if (tintEnd == 0) return false;
+                int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                return tintEnd == 2 ? b >= 45 && b > r * 1.5 && b > g * 1.1 : g >= 45 && g > r * 1.4 && g > b * 1.8;
+            };
             for (int x = x1 + 3; x >= x0; x--)
             {
                 bool hit = false;
-                for (int yy = y - dy; yy <= y + dy && !hit; yy++) hit = IsBarGreen(f.Get(x, yy));
+                for (int yy = y - dy; yy <= y + dy && !hit; yy++) { int c = f.Get(x, yy); hit = IsBarGreen(c) || tint(c); }
                 if (hit) { last = x; break; }
             }
-            return Math.Max(0.0, Math.Min(1.0, (last - x0 + 1) / (double)(x1 - x0 + 1)));
+            double fill = (last - x0 + 1) / (double)(x1 - x0 + 1);
+            if (snapFull && fill >= 0.96) fill = 1.0;   // pet: a borda clara do fim fica embaixo das letras — 96%+ é barra cheia
+            return Math.Max(0.0, Math.Min(1.0, fill));
         }
 
         // Quantos ícones de debuff há na fileira embaixo do quadro do alvo (células de ~23 px).
@@ -451,9 +465,9 @@ namespace NvsHunting
             return Math.Abs(bestDeg);
         }
 
-        public static double PlayerHp(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY); }
+        public static double PlayerHp(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false); }
         public static double TargetHp(Frame f) { return BarFill(f, Ref.TargetBarLeft, Ref.TargetBarRight, Ref.TargetBarY); }
-        public static double PetHp(Frame f) { return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY); }
+        public static double PetHp(Frame f) { return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true); }
 
         static double RedFraction(Frame f, int rx0, int rx1, int ry0, int ry1, int minR, double ratio)
         {

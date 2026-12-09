@@ -825,6 +825,7 @@ namespace NvsHunting
                 else Log("Não achei a pasta do WoW para instalar o addon NvsBeacon. Copie a pasta " + r.Substring(7) + " para \"Interface\\AddOns\" do WoW e dê /reload.", LogKind.Warn);
             }
             LoadSpellSetup();
+            CheckStone(Cap(), true);
             if (cfg.HasPetSlot) { ReadShards(Cap()); Log(Shards >= 0 ? "Fragmentos de alma: " + Shards + "/14 (número em cima do botão do pet)" : "Não consegui ler o número de almas em cima do botão do pet (marcado com F8)", Shards >= 0 ? LogKind.Good : LogKind.Info); }
             if (WinOcr.Available || Beacon.Active)
             {
@@ -3154,6 +3155,7 @@ namespace NvsHunting
 
         bool MakeStone(Frame f)
         {
+            if (DateTime.Now >= nextStoneRead && !InCombat) { nextStoneRead = DateTime.Now.AddSeconds(20); CheckStone(f, true); }
             if (string.IsNullOrEmpty(cfg.KeyMakeStone) || stoneHave || DateTime.Now < makeStoneNext || InCombat || UnderAttack) return false;
             if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(10); ReadShards(f); }
             if (Shards == 0) { WarnOnce("noshard", "Sem fragmento de alma para criar a Pedra de Vida — use Drenar Alma no fim dos mobs (papel \"Fim do mob\").", 300); return false; }
@@ -3185,6 +3187,25 @@ namespace NvsHunting
             return true;
         }
         public int StonesMade;
+
+        // 3.24 (morte de 09/12, 18:30): ao dar Iniciar ele ACHAVA que tinha pedra (o botão ALT+7 mostrava 0) — nunca criou
+        // e, na hora H, apertou 3 vezes uma pedra que não existia. Agora lê o número em cima do botão da pedra (como as almas).
+        // -1 = não deu para ler.
+        public int StoneCount(Frame f)
+        {
+            bool top; int idx;
+            if (f == null || string.IsNullOrEmpty(cfg.KeyStone) || !Vision.KeySlot(cfg.KeyStone, out top, out idx)) return -1;
+            var sc = Vision.SlotCenter(f, top, idx);
+            return GameText.ReadButtonCount(f, f.RefX(sc.X, Anchor.Center), f.RefY(sc.Y));
+        }
+        DateTime nextStoneRead = DateTime.MinValue;
+        void CheckStone(Frame f, bool say)
+        {
+            int n = StoneCount(f);
+            if (n < 0) return;
+            if (n == 0 && stoneHave) { stoneHave = false; makeStoneNext = DateTime.MinValue; if (say) Log("Sem Pedra de Vida na bolsa (o botão " + cfg.KeyStone + " mostra 0) — crio uma fora de luta", LogKind.Warn); }
+            else if (n > 0 && !stoneHave) { stoneHave = true; if (say) Log("Pedra de Vida na bolsa (" + n + ")", LogKind.Good); }
+        }
 
         // ---------------- bruxo (1.87) ----------------
         // Tudo só com a tecla preenchida em Ajustes → Bruxo (vazio = desligado). Nada disso puxa mob nem anda.
@@ -3320,9 +3341,14 @@ namespace NvsHunting
             // 3.23: antes bastava o pet apanhando — e o pet apanha em TODA luta (ele segura o mob). Aí qualquer mob machucado
             // de outro jogador por perto levava Sedução/Medo: troca de alvo "sem lógica" e um mob a mais na briga.
             // 2º mob de verdade = eu apanhando E o pet apanhando (cada um com um mob), ou eu apanhando sem pet.
-            if (!MeAttacked || !(PetAttacked || Vision.PetHp(f) < 0)) return false;
+            // 3.24 (morte de 09/12, 18:30): o raptor que chegou estava de VIDA CHEIA e o pet nem apanhava (os dois em mim) —
+            // a regra só aceitava mob machucado. Agora também vale mob de vida cheia colado em mim (< 0,28 da tela) quando a
+            // luta está em perigo (eu caio antes do mob / 2 mobs em cima).
+            if (!MeAttacked) return false;
+            bool petHit = PetAttacked || Vision.PetHp(f) < 0;
             int full = f.L(Ref.NpWidth);
-            var add = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && (n.X1 - n.X0 + 1) < full * 0.97 && PlateDist(f, n) < 0.45)
+            var add = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && PlateDist(f, n) < 0.45
+                    && (((n.X1 - n.X0 + 1) < full * 0.97 && petHit) || (dangerNow && PlateDist(f, n) < 0.28)))
                 .OrderBy(n => PlateDist(f, n)).FirstOrDefault();
             if (add == null) return false;
             double pet = Vision.PetHp(f);
@@ -3441,7 +3467,7 @@ namespace NvsHunting
                 return true;
             }
             if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < FinisherAt()
-                && (me < 0 || me > 0.30) && DateTime.Now >= soulAskNext)
+                && (me < 0 || me > 0.30) && !dangerNow && DateTime.Now >= soulAskNext)   // 3.24: em perigo não canaliza Drenar Alma
             {
                 // 3.23: o SoulWanted lê o número de almas 2× (OCR); com 14 almas ele era chamado a cada volta da luta (~80 ms)
                 // no último terço de todo mob — a luta ficava lenta. Agora pergunta no máximo a cada 5 s.
@@ -3538,8 +3564,12 @@ namespace NvsHunting
                 double t = Vision.TargetHp(g);
                 if (t <= 0) { killsSinceSoul = -1; SoulsDrained++; lastDrainAt = DateTime.Now; if (Shards >= 0) Shards++; return; }     // morreu canalizando (o kill conta no laço da luta)
                 if (t < last - 0.004) { last = t; lastDrop = DateTime.Now; }
+                DeathRisk(g, t);   // 3.24: o risco continua sendo medido durante o canal
                 double me = Vision.PlayerHp(g);
                 if ((DateTime.Now - lastDrop).TotalSeconds > 4 || (me >= 0 && me < cfg.StoneHp / 100.0)) break;   // não está pegando / vida baixa
+                // 3.24 (morte de 09/12): canalizou o Drenar Alma com 2 mobs em cima, a vida foi de 54% a 34% — para se a vida cair
+                // abaixo do "Drenar Vida para curar" ou se a luta virar perigo, para a cura/pedra/controle entrarem
+                if (me >= 0 && ((cfg.DrainLifeHp > 0 && !string.IsNullOrEmpty(cfg.KeyDrainLife) && me < cfg.DrainLifeHp / 100.0) || (dangerNow && me < 0.60))) break;
             }
             Log("O " + finisherName + " não terminou o mob — voltando ao " + cfg.KeyLoop, LogKind.Info);
             loopActiveAt = DateTime.MinValue;
