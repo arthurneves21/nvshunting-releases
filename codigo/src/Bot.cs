@@ -553,6 +553,8 @@ namespace NvsHunting
         void Key(string k, int holdMs = 45)
         {
             Gate();
+            // 3.28: qualquer tecla de ação (magia, interagir…) levanta o personagem; mirar (TAB/ESC/último alvo) não
+            if (!string.Equals(k, cfg.KeySit, StringComparison.OrdinalIgnoreCase) && k != "TAB" && k != "ESC" && !string.Equals(k, cfg.LastTargetKey, StringComparison.OrdinalIgnoreCase)) standAt = DateTime.Now;
             var parts = k.Split('+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
             if (parts.Length <= 1) { Input.Down(k); Thread.Sleep(holdMs); Input.Up(k); return; }
             for (int i = 0; i < parts.Length - 1; i++) { Input.Down(parts[i]); Thread.Sleep(25); }
@@ -573,13 +575,27 @@ namespace NvsHunting
             else Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.12));
         }
 
-        void Hold(string k, int ms) { Gate(); Input.Down(k); try { Wait(ms); } finally { Input.Up(k); } }
+        void Hold(string k, int ms) { Gate(); standAt = DateTime.Now; Input.Down(k); try { Wait(ms); } finally { Input.Up(k); } }
+
+        // 3.28 (pedido de 09/12: "ta descansando? senta" — sentado recupera ~33% mais vida): aperta Sentar quando o descanso
+        // começa e de novo só se ele fez algo que levanta (magia, andar, girar). A tecla do WoW é de ligar/desligar: não aperta
+        // duas vezes seguidas.
+        DateTime sitAt = DateTime.MinValue, standAt = DateTime.MinValue;
+        bool sitLogged;
+        void SitIfResting()
+        {
+            if (!cfg.SitRest || string.IsNullOrEmpty(cfg.KeySit) || InCombat || UnderAttack || HardCc) return;
+            if (sitAt != DateTime.MinValue && standAt < sitAt) return;   // já sentou e nada o levantou
+            Input.Down(cfg.KeySit); Thread.Sleep(45); Input.Up(cfg.KeySit);
+            sitAt = DateTime.Now;
+            if (!sitLogged) { sitLogged = true; Log("Descansando sentado (tecla " + cfg.KeySit + ") — recupera mais rápido. Se ele não sentar, confira a tecla Sentar/Levantar do WoW em Ajustes → Descanso.", LogKind.Action); }
+        }
 
         // 1.84: andar para a frente OLHANDO a tela a cada ~200 ms. Se eu ou o pet levarmos dano DEPOIS que a caminhada
         // começou, solta o W na hora e devolve quanto andou (antes segurava o W 1–3 s às cegas: apanhava e seguia andando).
         int WalkW(int ms, DateTime since)
         {
-            Gate();
+            Gate(); standAt = DateTime.Now;
             int done = 0;
             Input.Down("W");
             try
@@ -605,6 +621,7 @@ namespace NvsHunting
         void ClickAt(Point p, bool right, bool shift = false)
         {
             Gate();
+            if (right) standAt = DateTime.Now;   // 3.28: botão direito (magia/pet/loot) levanta
             Input.MoveTo(p.X, p.Y);
             Thread.Sleep(70);
             if (shift) Input.Down("SHIFT");
@@ -1765,6 +1782,7 @@ namespace NvsHunting
                 else { Log("Descansei 10 min e não encheu — sigo a rota assim mesmo", LogKind.Warn); travelWaitSince = DateTime.MinValue; return true; }
             }
             Step = "Descansando antes de andar: " + string.Join(" · ", low.ToArray());
+            SitIfResting();
             return false;
         }
 
@@ -3713,6 +3731,7 @@ namespace NvsHunting
                 }
             }
             Step = "Descansando: " + string.Join(" · ", low);
+            SitIfResting();
             return false;
         }
 
@@ -3992,7 +4011,7 @@ namespace NvsHunting
         void ForwardJumpingIfStuck(int ms)
         {
             var p0 = HasPos ? GameText.ReadCoords(Cap()) : null;
-            var lastMove = DateTime.Now;
+            var lastMove = DateTime.Now; standAt = DateTime.Now;
             Input.Down("W");
             try
             {

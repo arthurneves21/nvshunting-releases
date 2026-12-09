@@ -636,6 +636,8 @@ namespace NvsHunting
             Cycler("Só caça com mana acima de", y, new[] { 0, 30, 40, 50, 60 }, 0, () => cfg.RestManaPct, v => cfg.RestManaPct = v, v => v == 0 ? "Auto" : v + "%"); y += 26;
             Toggle("Descansar antes de puxar outro mob", cfg.RestBeforePull, y, v => cfg.RestBeforePull = v); y += 26;
             RowLbl("Tecla de comer/beber (opcional)", y); KBox(cfg.RestKey, y, v => cfg.RestKey = v.Trim()); y += 26;
+            Toggle("Sentar quando descansar", cfg.SitRest, y, v => cfg.SitRest = v); y += 26;   // 3.28
+            RowLbl("Tecla de sentar do WoW", y); KBox(cfg.KeySit, y, v => cfg.KeySit = v.Trim()); y += 26;
             RowLbl("Tecla da Pedra de Vida/poção", y); KBox(cfg.KeyStone, y, v => cfg.KeyStone = v.Trim()); y += 26;
             Cycler("Usa a pedra com vida abaixo de", y, new[] { 20, 25, 30, 35, 40, 50 }, 3, () => cfg.StoneHp, v => cfg.StoneHp = v, v => v + "%"); y += 26;
             Cycler("Em perigo, usa mais cedo", y, new[] { 0, 50, 60, 70 }, 2, () => cfg.DangerHp, v => cfg.DangerHp = v, v => v == 0 ? "não" : v + "%");
@@ -1839,7 +1841,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.27";
+        public const string Version = "3.28";
         [STAThread]
         static void Main(string[] args)
         {

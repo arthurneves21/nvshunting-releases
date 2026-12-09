@@ -33,6 +33,8 @@ namespace NvsHunting
         public int RestHpPct = 70;           // 1.77: com essa vida (%) já pode puxar o próximo (pedido: "pode voltar a caçar com 70%")
         public bool RestBeforePull = true;   // caçando sozinho: só puxa se vida/mana/pet aguentam mais um mob
         public string RestKey = "";          // tecla opcional para recuperar mana no descanso (beber etc.)
+        public bool SitRest = true;          // 3.28: descansando, senta (pedido de 09/12: "sentado recupero 33% mais vida")
+        public string KeySit = "X";          // tecla Sentar/Levantar do WoW (padrão do jogo: X) — confira nas Teclas do WoW
         // 1.87: bruxo — tudo DESLIGADO até o usuário pôr a tecla (não inventar teclas do WoW dele)
         public string KeyLifeTap = "";       // Conversão de Vida (Life Tap): vida → mana, parado e fora de luta
         public int LifeTapMinHp = 80;        // só usa com a vida acima disso (%)
@@ -182,6 +184,8 @@ namespace NvsHunting
                 sb.AppendLine("RestBeforePull=" + RestBeforePull);
                 sb.AppendLine("RestHpPct=" + RestHpPct);
                 sb.AppendLine("RestKey=" + RestKey);
+                sb.AppendLine("SitRest=" + SitRest);
+                sb.AppendLine("KeySit=" + KeySit);
                 sb.AppendLine("KeyLifeTap=" + KeyLifeTap);
                 sb.AppendLine("LifeTapMinHp=" + LifeTapMinHp);
                 sb.AppendLine("LifeTapMaxMana=" + LifeTapMaxMana);
@@ -288,6 +292,8 @@ namespace NvsHunting
                 if (kv.TryGetValue("OnlyDefend", out v) && bool.TryParse(v, out b)) c.OnlyDefend = b;
                 if (kv.TryGetValue("RestBeforePull", out v) && bool.TryParse(v, out b)) c.RestBeforePull = b;
                 if (kv.TryGetValue("RestKey", out v)) c.RestKey = v.Trim();
+                if (kv.TryGetValue("SitRest", out v)) c.SitRest = v.Trim().ToLowerInvariant() == "true";
+                if (kv.TryGetValue("KeySit", out v)) c.KeySit = v.Trim();
                 if (kv.TryGetValue("KeyLifeTap", out v)) c.KeyLifeTap = v.Trim();
                 if (kv.TryGetValue("KeyStone", out v)) c.KeyStone = v.Trim();
                 if (kv.TryGetValue("KeyFunnel", out v)) c.KeyFunnel = v.Trim();
