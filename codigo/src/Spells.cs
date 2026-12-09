@@ -12,7 +12,7 @@ namespace NvsHunting
     // 1.88: "Classe e magias". A lista vem do PRÓPRIO jogo (addon NvsBeacon grava nome, grau, descrição, nível e ícone de
     // cada magia em SavedVariables ao dar /reload) — nada de nome/descrição inventado. Os ícones vêm da tela: "/nvs icones"
     // no WoW mostra a grade com o número de cada magia e o app recorta e guarda (%AppData%\NvsHunting\icones).
-    public enum SpellRole { None, Debuff, Attack, Loop, Buff, Mana, PetHeal, Finisher, Emergency, Pet, MakeStone, Control }   // 3.16: Control (Medo no 2º mob)
+    public enum SpellRole { None, Debuff, Attack, Loop, Buff, Mana, PetHeal, Finisher, Emergency, Pet, MakeStone, Control, Channel }   // 3.16: Control (Medo no 2º mob)
 
     public sealed class SpellRank
     {
@@ -107,7 +107,7 @@ namespace NvsHunting
         public static string NameOf(string token) { int i = Array.IndexOf(Tokens, token); return i < 0 ? token : Names[i]; }
         public static Color ColorOf(string token) { int i = Array.IndexOf(Tokens, token); return i < 0 ? Color.Gray : Colors[i]; }
 
-        public static readonly string[] RoleNames = { "—", "Debuff no mob", "Ataque", "Loop", "Buff", "Mana", "Cura o pet", "Fim do mob", "Emergência", "Invocar pet", "Criar pedra", "Controle (2º mob)" };
+        public static readonly string[] RoleNames = { "—", "Debuff no mob", "Ataque", "Loop", "Buff", "Mana", "Cura o pet", "Fim do mob", "Emergência", "Invocar pet", "Criar pedra", "Controle (2º mob)", "Canalizar (luta toda)" };
         public static readonly string[] RoleHelp =
         {
             "Não usar",
@@ -121,7 +121,8 @@ namespace NvsHunting
             "Na luta, sua vida abaixo do limite (cura/pedra/poção)",
             "Só quando o pet MORRE ou some: aperta e espera a invocação (fora de luta). Precisa de fragmento de alma no caso da Súcubo",
             "Fora de luta, quando você NÃO tem Pedra de Vida (usou ou não curou) e tem fragmento de alma: cria outra",
-            "Entrou um 2º mob na luta: seleciona ele, usa esta magia (Medo) e volta ao alvo com a tecla Último alvo. A Sedução do pet (aba Classe) vem antes. Também é a última saída com a vida crítica"
+            "Entrou um 2º mob na luta: seleciona ele, usa esta magia (Medo) e volta ao alvo com a tecla Último alvo. A Sedução do pet (aba Classe) vem antes. Também é a última saída com a vida crítica",
+            "Fica canalizando a luta TODA (ex.: Drenar Vida): acabou o canal, refaz. Mantém os debuffs no mob. Sem mana, silenciado ou atordoado: usa o Loop (1) e volta a canalizar quando der"
         };
 
         // ---- arquivos ----
@@ -363,6 +364,7 @@ namespace NvsHunting
             var ms = keys(SpellRole.MakeStone); cfg.KeyMakeStone = ms.Count > 0 ? ms[0] : ""; if (ms.Count > 0) msgs.Add("criar pedra " + ms[0]);
             var pt = keys(SpellRole.Pet); cfg.KeyPet = pt.Count > 0 ? pt[0] : ""; if (pt.Count > 0) msgs.Add("pet " + pt[0]);
             var em = keys(SpellRole.Emergency); cfg.KeyEmerg = em.Count > 0 ? em[0] : ""; if (em.Count > 0) msgs.Add("emergência " + em[0]);
+            var ch = keys(SpellRole.Channel); cfg.KeyChannel = ch.Count > 0 ? ch[0] : ""; if (ch.Count > 0) msgs.Add("canalizar " + ch[0]);   // 3.30
             var ct = keys(SpellRole.Control); if (ct.Count > 0) { cfg.KeyControl = ct[0]; msgs.Add("controle " + ct[0]); }   // 3.16: sem papel, fica a tecla da aba Classe
             return msgs.Count == 0 ? "nenhuma tecla" : string.Join(" · ", msgs.ToArray());
         }

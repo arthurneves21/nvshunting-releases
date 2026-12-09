@@ -2172,7 +2172,7 @@ namespace NvsHunting
             engageAt = DateTime.MinValue;
             if (!Opener()) { fightName = null; return; }
             loopActiveAt = DateTime.MinValue;
-            EnsureLoopOn();
+            if (string.IsNullOrEmpty(cfg.KeyChannel)) EnsureLoopOn();   // 3.30: com "Canalizar", a luta começa canalizando
             Fight(plate);
             JoinXp(2500);   // 3.14b: o EXP deste mob (lido em paralelo com o loot) entra antes de guardar o aprendizado
             if (ms != null)
@@ -2944,7 +2944,7 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            reapplies = 0; debuffLowSince = DateTime.MaxValue; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             lastResortDone = false;
             int iter = 0;
@@ -2991,7 +2991,7 @@ namespace NvsHunting
                         lastChange = DateTime.Now;
                         Wait(150); continue;
                     }
-                    if (LoopOn == false && (DateTime.Now - lastSpellAt).TotalSeconds > 3)
+                    if (LoopOn == false && (DateTime.Now - lastSpellAt).TotalSeconds > 3 && !ChannelReady(f, hp))
                     {
                         Log("O " + cfg.KeyLoop + " desligou — ligando de novo", LogKind.Warn);
                         EnsureLoopOn();
@@ -3137,6 +3137,9 @@ namespace NvsHunting
                 if ((kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.Emergency) && key == cfg.KeyDrainLife) lifeName = e.Name;
             }
             if (finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) < 0) finisherEvery = 1;
+            channelName = "a magia " + cfg.KeyChannel;
+            foreach (var kv in SpellBook.Binds(cfg, cfg.ClassSel))
+                if (kv.Value.Key == SpellRole.Channel && kv.Value.Value == cfg.KeyChannel) { var e = SpellBook.Find(cd, kv.Key); if (e != null) channelName = e.Name; }
             if (used.Count > 0) Log("Magias (" + SpellBook.NameOf(cfg.ClassSel) + "): " + string.Join(" · ", used.ToArray()), LogKind.Info);
         }
         string lifeName = "Drenar Vida";
@@ -3561,6 +3564,14 @@ namespace NvsHunting
                 if (SoulWanted()) { soulThisFight = true; DrainSoul(); return true; }
                 soulAskNext = DateTime.Now.AddSeconds(5);
             }
+            // 3.30: papel "Canalizar (luta toda)" — pedido de 09/12: "Drenar Vida sempre ativo, canalizando enquanto o mob
+            // estiver vivo; sem mana, silenciado ou atordoado, usa o 1; acabou, volta a drenar". Debuff que saiu do mob vem antes.
+            if (ChannelReady(f, targetHp))
+            {
+                if (MissingKeys(Vision.TargetDebuffSigs(f)).Count > 0 && targetHp > 0.12 && reapplies < 8) return false;   // a luta reaplica e volta aqui
+                Channel();
+                return true;
+            }
             // almas cheias (ou sem Drenar Alma): o fim do mob vira Drenar Vida
             if (lifeOk && !soulThisFight && targetHp < cfg.FinisherHp / 100.0 && Vision.PlayerMana(f) >= 0.08
                 && (me < 0 || me < 0.95))
@@ -3570,6 +3581,58 @@ namespace NvsHunting
                 return true;
             }
             return false;
+        }
+
+        DateTime channelNext = DateTime.MinValue; string channelName = "";
+        bool channelLogged;
+        bool ChannelReady(Frame f, double targetHp)
+        {
+            if (string.IsNullOrEmpty(cfg.KeyChannel) || targetHp <= 0 || DateTime.Now < channelNext || Silenced || HardCc) return false;
+            double mana = Vision.PlayerMana(f);
+            if (mana >= 0 && mana < 0.04)
+            {
+                if (!channelLogged) { channelLogged = true; Log("Sem mana para " + channelName + " — usando o " + cfg.KeyLoop + " até ter mana", LogKind.Info); }
+                return false;
+            }
+            channelLogged = false;
+            return true;
+        }
+        // Canaliza uma vez (até ~5,5 s); quem chama refaz na hora. Para: mob morreu, pedra/cura necessária, perda de controle,
+        // debuff saiu do mob, ou o canal não está pegando (2,5 s sem o mob perder vida nem eu ganhar) → 10 s no 1 e tenta de novo.
+        void Channel()
+        {
+            Step = "Canalizando " + channelName;
+            WaitGcd();
+            if (!HostileAlive(Cap())) return;
+            Key(cfg.KeyChannel); lastSpellAt = DateTime.Now;
+            var start = DateTime.Now; var end = start.AddMilliseconds(5600);
+            double lastT = 2, best = -1; var lastProgress = DateTime.Now; var nextDebuffCheck = DateTime.Now.AddSeconds(1);
+            while (DateTime.Now < end)
+            {
+                Wait(150);
+                var g = Cap();
+                double t = Vision.TargetHp(g), me = Vision.PlayerHp(g);
+                if (t <= 0) return;
+                DeathRisk(g, t);
+                if (t < lastT - 0.004) { lastT = t; lastProgress = DateTime.Now; }
+                if (me > best + 0.004) { if (best >= 0) lastProgress = DateTime.Now; best = me; }
+                if (HardCc || Silenced) return;   // a luta cuida (1 se silenciado) e volta a canalizar depois
+                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext) return;   // pedra primeiro
+                if (Vision.ErrorText(g) && (DateTime.Now - start).TotalMilliseconds > 400)
+                {
+                    string ek = ErrorKind(g);
+                    if (ek == "frente") { Point? p = null; FixFacing(ref p, cfg.KeyChannel); return; }
+                    if (ek == "alcance") { if (DropIfOutOfRange(g, ek, null)) return; return; }
+                }
+                if (DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.12 && MissingKeys(Vision.TargetDebuffSigs(g)).Count > 0) return; }
+                if ((DateTime.Now - lastProgress).TotalSeconds > 2.5)
+                {
+                    Log("O " + channelName + " não está pegando — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info);
+                    channelNext = DateTime.Now.AddSeconds(10);
+                    loopActiveAt = DateTime.MinValue; EnsureLoopOn();
+                    return;
+                }
+            }
         }
 
         DateTime drainLifeNext = DateTime.MinValue, soulAskNext = DateTime.MinValue, keepNext = DateTime.MinValue;

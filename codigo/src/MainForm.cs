@@ -826,6 +826,7 @@ namespace NvsHunting
                     if (SpellBook.IsDrainLife(name) && cfg.DrainOnlyHp > 0) return "vida < " + cfg.DrainOnlyHp + "%: só ele até matar (" + (cfg.DrainKeepKey.Length > 0 ? cfg.DrainKeepKey + " no mob" : "nada mais") + ")";
                     return "vida < " + cfg.StoneHp + "%";
                 case SpellRole.MakeStone: return "fora de luta, sem pedra";
+                case SpellRole.Channel: return "a luta toda · sem mana/silenciado: " + cfg.KeyLoop;
             }
             return SpellBook.RoleNames[(int)r];
         }
@@ -1842,7 +1843,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.29";
+        public const string Version = "3.30";
         [STAThread]
         static void Main(string[] args)
         {
