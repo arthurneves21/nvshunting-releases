@@ -450,9 +450,12 @@ namespace NvsHunting
         volatile string ccKind = ""; DateTime ccUntil = DateTime.MinValue, nextCcScan = DateTime.MinValue, nextCcOcr = DateTime.MinValue, ccLoggedAt = DateTime.MinValue;
         bool CcOn { get { return DateTime.Now < ccUntil; } }
         bool HardCc { get { return CcOn && ccKind == "hard"; } }
-        bool Silenced { get { return CcOn && (ccKind == "silence" || ccKind == ""); } }   // sem saber o tipo: age como silêncio (o 1 ainda tenta)
-        bool Rooted { get { return CcOn && (ccKind == "root" || ccKind == "hard"); } }
-        public string CcText { get { return CcOn ? (ccKind == "hard" ? "Atordoado" : ccKind == "root" ? "Preso" : ccKind == "disarm" ? "Desarmado" : "Silenciado") : ""; } }
+        // 3.27 (09/12: "fico Enraizado e ele para de soltar o 1 ou alguma habilidade"): quando a leitura do aviso falhava, o tipo
+        // ficava "" e contava como SILÊNCIO — ele parava as magias o tempo do aviso. Agora tipo desconhecido age como PRESO:
+        // continua tacando tudo (se for silêncio de verdade o WoW só recusa) e não anda.
+        bool Silenced { get { return CcOn && ccKind == "silence"; } }
+        bool Rooted { get { return CcOn && (ccKind == "root" || ccKind == "hard" || ccKind == ""); } }
+        public string CcText { get { return CcOn ? (ccKind == "hard" ? "Atordoado" : ccKind == "root" ? "Preso" : ccKind == "disarm" ? "Desarmado" : ccKind == "silence" ? "Silenciado" : "Perda de controle") : ""; } }
 
         void ScanCc(Frame f)
         {
@@ -471,7 +474,7 @@ namespace NvsHunting
                 {
                     ccLoggedAt = DateTime.Now;
                     string what = ccKind == "hard" ? "não consigo fazer nada — espero passar" : ccKind == "root" ? "preso no lugar — não ando, mas taco magia"
-                                : ccKind == "disarm" ? "desarmado" : "sem magia — só o " + cfg.KeyLoop + " (varinha) até passar";
+                                : ccKind == "disarm" ? "desarmado" : ccKind == "silence" ? "sem magia — só o " + cfg.KeyLoop + " (varinha) até passar" : "não sei o tipo — não ando, mas taco magia";
                     Log(CcText + (secs > 0 ? string.Format(" ({0:0.#} s)", secs) : "") + ": " + what, LogKind.Warn);
                 }
             }
@@ -2738,6 +2741,7 @@ namespace NvsHunting
                 if (!HostileAlive(f)) return false;
                 // 3.12 (pedido de 08/12: "andou com mob batendo"): levou dano andando até o mob = para e luta daqui
                 if (walked > 0 && HitSince(walkStart)) { Log("Levei dano andando até o mob — paro de andar e luto daqui", LogKind.Warn); return true; }
+                if (Rooted) { Log("Preso no lugar — não dá para andar até o mob; ataco daqui", LogKind.Warn); return true; }   // 3.27
                 var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                 if (tp != null)
                 {
@@ -2777,6 +2781,8 @@ namespace NvsHunting
         bool DropIfOutOfRange(Frame f, string kind, Point? plate)
         {
             if (kind != "alcance") return false;
+            // 3.27: preso (Enraizado) e fora de alcance: andar não adianta — segurava o W até 8 s sem tacar nada. Fica tacando.
+            if (Rooted) { lastFaceAt = DateTime.Now; Step = "Preso — longe do mob, espero soltar"; return false; }
             NoteOutOfRange(f, Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget));
             // 3.12: alvo longe e alguém me batendo agora = é outro mob → não anda até o alvo; larga e luta com quem bate
             if (MeAttacked && (DateTime.Now - lastMeHit).TotalSeconds < 1.5)
