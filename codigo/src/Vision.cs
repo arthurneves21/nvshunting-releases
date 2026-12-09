@@ -101,6 +101,8 @@ namespace NvsHunting
         // Fileira de debuffs embaixo do quadro do alvo (células de 23 px), mesma posição relativa da 1ª gravação.
         public const int TargetDebuffX0 = TargetBarLeft - 3, TargetDebuffY0 = TargetBarY + 24, TargetDebuffY1 = TargetBarY + 45;
         public const int PetBarLeft = 1086, PetBarRight = 1153, PetBarY = 919;
+        // 3.31: barra de conjuração do personagem ("Canalizando", verde) — medida no print de 09/12 20:38 (interior 858–1065, centro y 849)
+        public const int CastBarLeft = 858, CastBarRight = 1065, CastBarY = 849;
         // Mana (barra azul embaixo da vida, y868-874) — medida nos prints de 30/11 e 03/12.
         public const int PlayerManaY = 871;
         // Barra roxa de EXP: miolo x384-975, faixa clara em y937 (print de 03/12: cheia até x657 ≈ 46%).
@@ -467,6 +469,11 @@ namespace NvsHunting
 
         public static double PlayerHp(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false); }
         public static double TargetHp(Frame f) { return BarFill(f, Ref.TargetBarLeft, Ref.TargetBarRight, Ref.TargetBarY); }
+        // 3.31: está canalizando? -1 = sem barra verde de canal; senão quanto falta (1 = começou, 0 = acabando).
+        // O canal encolhe da direita para a esquerda e, se o mob bate, pula para a frente — por isso o bot olha a barra.
+        static bool IsChannelGreen(int c) { int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c); return g >= 80 && g > b + 40 && g > r * 1.3; }
+        public static double ChannelBar(Frame f) { return BarFill(f, Ref.CastBarLeft, Ref.CastBarRight, Ref.CastBarY, IsChannelGreen, 0, false); }
+
         public static double PetHp(Frame f) { return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true); }
 
         static double RedFraction(Frame f, int rx0, int rx1, int ry0, int ry1, int minR, double ratio)

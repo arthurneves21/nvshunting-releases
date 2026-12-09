@@ -2944,7 +2944,7 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; castBarMisses = 0; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             lastResortDone = false;
             int iter = 0;
@@ -3599,40 +3599,67 @@ namespace NvsHunting
         }
         // Canaliza uma vez (até ~5,5 s); quem chama refaz na hora. Para: mob morreu, pedra/cura necessária, perda de controle,
         // debuff saiu do mob, ou o canal não está pegando (2,5 s sem o mob perder vida nem eu ganhar) → 10 s no 1 e tenta de novo.
+        // 3.31 (print de 09/12 20:38): o tempo do canal não é fixo — se o mob bate, a barra "Canalizando" pula para a frente
+        // e o canal acaba antes; com o tempo fixo de 5,6 s ele ficava parado esperando. Agora olha a barra verde embaixo do
+        // personagem: sumiu = acabou → refaz na hora. Sem ver a barra (interface diferente), cai no jeito antigo (pelo tempo).
+        bool castBarSeen;          // já viu a barra de canal alguma vez nesta caçada
+        int castBarMisses;
         void Channel()
         {
             Step = "Canalizando " + channelName;
             WaitGcd();
             if (!HostileAlive(Cap())) return;
             Key(cfg.KeyChannel); lastSpellAt = DateTime.Now;
-            var start = DateTime.Now; var end = start.AddMilliseconds(5600);
+            ChannelWatch(cfg.KeyChannel, channelName, () => { channelNext = DateTime.Now.AddSeconds(10); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); }, true);
+        }
+
+        // Acompanha um canal já apertado. true = acabou normalmente (barra sumiu / tempo); false = parou por outro motivo.
+        bool ChannelWatch(string key, string name, Action notTaking, bool checkDebuffs)
+        {
+            var start = DateTime.Now;
             double lastT = 2, best = -1; var lastProgress = DateTime.Now; var nextDebuffCheck = DateTime.Now.AddSeconds(1);
-            while (DateTime.Now < end)
+            bool barOn = false; DateTime barOffSince = DateTime.MinValue;
+            while ((DateTime.Now - start).TotalSeconds < (castBarSeen ? 9 : 5.6))
             {
-                Wait(150);
+                Wait(100);
                 var g = Cap();
                 double t = Vision.TargetHp(g), me = Vision.PlayerHp(g);
-                if (t <= 0) return;
+                if (t <= 0) return true;
                 DeathRisk(g, t);
+                double bar = Vision.ChannelBar(g);
+                if (bar >= 0) { barOn = true; barOffSince = DateTime.MinValue; if (!castBarSeen) { castBarSeen = true; Log("Vendo a barra \"Canalizando\" — refaço o canal assim que ela acabar", LogKind.Good); } }
+                else if (barOn)
+                {
+                    // a barra sumiu: 2 leituras seguidas (~0,2 s) = o canal acabou → refaz já
+                    if (barOffSince == DateTime.MinValue) barOffSince = DateTime.Now;
+                    else return true;
+                }
+                else if (castBarSeen && (DateTime.Now - start).TotalMilliseconds > 1200)
+                {
+                    // apertou e a barra não apareceu: não saiu (sem mana, longe, fora de visão…)
+                    if (++castBarMisses >= 2) { castBarMisses = 0; Log("O " + name + " não começou a canalizar — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info); notTaking(); return false; }
+                    return false;
+                }
+                if (barOn) castBarMisses = 0;
                 if (t < lastT - 0.004) { lastT = t; lastProgress = DateTime.Now; }
                 if (me > best + 0.004) { if (best >= 0) lastProgress = DateTime.Now; best = me; }
-                if (HardCc || Silenced) return;   // a luta cuida (1 se silenciado) e volta a canalizar depois
-                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext) return;   // pedra primeiro
+                if (HardCc || Silenced) return false;
+                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext) return false;   // pedra primeiro
                 if (Vision.ErrorText(g) && (DateTime.Now - start).TotalMilliseconds > 400)
                 {
                     string ek = ErrorKind(g);
-                    if (ek == "frente") { Point? p = null; FixFacing(ref p, cfg.KeyChannel); return; }
-                    if (ek == "alcance") { if (DropIfOutOfRange(g, ek, null)) return; return; }
+                    if (ek == "frente") { Point? p = null; FixFacing(ref p, key); return false; }
+                    if (ek == "alcance") { DropIfOutOfRange(g, ek, null); return false; }
                 }
-                if (DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.12 && MissingKeys(Vision.TargetDebuffSigs(g)).Count > 0) return; }
-                if ((DateTime.Now - lastProgress).TotalSeconds > 2.5)
+                if (checkDebuffs && DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.12 && MissingKeys(Vision.TargetDebuffSigs(g)).Count > 0) return false; }
+                if (!castBarSeen && (DateTime.Now - lastProgress).TotalSeconds > 2.5)
                 {
-                    Log("O " + channelName + " não está pegando — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info);
-                    channelNext = DateTime.Now.AddSeconds(10);
-                    loopActiveAt = DateTime.MinValue; EnsureLoopOn();
-                    return;
+                    Log("O " + name + " não está pegando — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info);
+                    notTaking();
+                    return false;
                 }
             }
+            return true;
         }
 
         DateTime drainLifeNext = DateTime.MinValue, soulAskNext = DateTime.MinValue, keepNext = DateTime.MinValue;
@@ -3641,24 +3668,14 @@ namespace NvsHunting
         void DrainLife(double me0, bool finisher)
         {
             Step = lifeName;
-            Log(string.Format(finisher ? "Mob com menos de {1}% — {2} ({3})" : "Vida em {0:0}% — {2} para curar ({3})", me0 * 100, cfg.FinisherHp, lifeName, cfg.KeyDrainLife), LogKind.Action);
+            if (!drainOnly || finisher) Log(string.Format(finisher ? "Mob com menos de {1}% — {2} ({3})" : "Vida em {0:0}% — {2} para curar ({3})", me0 * 100, cfg.FinisherHp, lifeName, cfg.KeyDrainLife), LogKind.Action);
             drainLifeNext = drainOnly ? DateTime.MinValue : DateTime.Now.AddSeconds(4);   // 3.25: na regra, recanaliza na hora
             if (!WaitCc(cfg.KeyDrainLife)) return;
             WaitGcd();
             Key(cfg.KeyDrainLife); lastSpellAt = DateTime.Now;
-            var end = DateTime.Now.AddMilliseconds(5500);
-            double lastT = 2, best = me0; var lastProgress = DateTime.Now;
-            while (DateTime.Now < end)
-            {
-                Wait(200);
-                var g = Cap();
-                double t = Vision.TargetHp(g), me = Vision.PlayerHp(g);
-                if (t <= 0) break;
-                if (t < lastT - 0.004) { lastT = t; lastProgress = DateTime.Now; }
-                if (me > best + 0.004) { best = me; lastProgress = DateTime.Now; }
-                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext) break;   // a pedra vem primeiro
-                if ((DateTime.Now - lastProgress).TotalSeconds > 2.5) { Log("O " + lifeName + " não está pegando — volto ao " + cfg.KeyLoop, LogKind.Info); drainLifeNext = DateTime.Now.AddSeconds(15); break; }
-            }
+            // 3.31: acompanha pela barra "Canalizando" (refaz assim que acaba)
+            ChannelWatch(cfg.KeyDrainLife, lifeName, () => { drainLifeNext = DateTime.Now.AddSeconds(15); }, false);
+            if (drainOnly) return;   // na regra, a luta refaz o canal na hora (sem ligar o 1 no meio)
             loopActiveAt = DateTime.MinValue;
             if (HostileAlive(Cap())) EnsureLoopOn();
         }
