@@ -24,7 +24,29 @@ namespace NvsHunting
         public static string TocForever { get { return Toc.Replace(Toc.Substring(0, Toc.IndexOf("\r\n")), "## Interface: 16001"); } }
 
         // 1.88: o .lua fica em addon/NvsBeacon.lua (fonte); aqui é a cópia embutida que o app instala.
-        public const string Lua = @"local B = CreateFrame(""Frame"", ""NvsBeaconFrame"", UIParent)
+        public const string Lua = @"-- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
+-- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
+-- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
+NvsDiag = { v = ""3.36"", errs = {}, step = ""inicio"" }
+local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. "": "" .. tostring(e) end end
+NvsErr = nvsErr
+do
+  local prev = geterrorhandler and geterrorhandler()
+  if seterrorhandler and prev then
+    seterrorhandler(function(e, ...) if tostring(e):find(""NvsBeacon"") then nvsErr(""lua"", e) end return prev(e, ...) end)
+  end
+  local D = CreateFrame(""Frame"")
+  D:RegisterEvent(""PLAYER_LOGOUT"")
+  D:SetScript(""OnEvent"", function()
+    NvsBeaconDB = NvsBeaconDB or {}
+    local cf = {}
+    for i = 1, 6 do local f = _G[""ContainerFrame"" .. i]; if f then cf[#cf + 1] = ""CF"" .. i .. "" id="" .. tostring(f.GetBagID and f:GetBagID() or f:GetID()) .. "" shown="" .. tostring(f:IsShown()) end end
+    NvsDiag.frames = table.concat(cf, ""; "") .. "" | combined="" .. tostring(ContainerFrameCombinedBags ~= nil)
+    NvsDiag.api = ""C_Container="" .. tostring(C_Container ~= nil) .. "" C_Item.GetItemInfo="" .. tostring(C_Item and C_Item.GetItemInfo ~= nil) .. "" GetSpellTabInfo="" .. tostring(GetSpellTabInfo ~= nil) .. "" C_SpellBook="" .. tostring(C_SpellBook ~= nil) .. "" C_Map="" .. tostring(C_Map ~= nil) .. "" build="" .. tostring(select(4, GetBuildInfo()))
+    NvsBeaconDB.diag = NvsDiag
+  end)
+end
+local B = CreateFrame(""Frame"", ""NvsBeaconFrame"", UIParent)
 B:SetFrameStrata(""TOOLTIP"")
 B:SetFrameLevel(9999)
 B:SetPoint(""TOPLEFT"", UIParent, ""TOPLEFT"", 0, 0)
@@ -47,6 +69,7 @@ local function enc(t, v)
 end
 layout()
 setc(sq[1], 255, 0, 255)
+NvsDiag.step = ""farol""
 local acc, lay = 0, 0
 B:SetScript(""OnUpdate"", function(self, el)
   acc = acc + el; lay = lay + el
@@ -137,6 +160,7 @@ local function export()
   NvsSpells = list
   NvsBeaconDB.classes[cls] = { name = locName, char = UnitName(""player""), at = time(), spells = list }
 end
+NvsDiag.step = ""magias""
 local E = CreateFrame(""Frame"")
 E:RegisterEvent(""PLAYER_LOGIN"")
 E:RegisterEvent(""SPELLS_CHANGED"")
@@ -145,7 +169,7 @@ local pend = false
 E:SetScript(""OnEvent"", function()
   if pend then return end
   pend = true
-  C_Timer.After(2, function() pend = false; pcall(export) end)
+  C_Timer.After(2, function() pend = false; local ok, e = pcall(export); if not ok then nvsErr(""export"", e) end end)
 end)
 
 -- ""/nvs icones"": mostra os ícones das magias em grade no canto de cima à esquerda, cada um com o número da magia
@@ -216,6 +240,7 @@ end)
 -- O WoW só deixa usar item com tecla apertada, então o addon deixa um botão seguro pronto com ""/use bolsa espaço""
 -- do próximo item que abre, ligado na tecla que o app grava em NvsNeed.lua (NvsOpenKey). O app aperta essa tecla
 -- fora de luta e vê no 5º quadradinho quantos ainda faltam. Item trancado (cofre) fica de fora.
+NvsDiag.step = ""abrir bolsa""
 NvsBag = { hi = 0, lo = 0 }
 local O = CreateFrame(""Button"", ""NvsBeaconOpen"", UIParent, ""SecureActionButtonTemplate"")
 O:SetAttribute(""type"", ""macro""); O:SetAttribute(""macrotext"", """")
@@ -278,10 +303,11 @@ K:SetScript(""OnEvent"", function(_, ev)
   if ev == ""PLAYER_ENTERING_WORLD"" or ev == ""PLAYER_REGEN_ENABLED"" then pcall(bindKey) end
   if scanPend then return end
   scanPend = true
-  C_Timer.After(0.3, function() scanPend = false; pcall(scanBags) end)
+  C_Timer.After(0.3, function() scanPend = false; local ok, e = pcall(scanBags); if not ok then nvsErr(""scanBags"", e) end end)
 end)
 -- 3.34: quanto a bolsa vale no vendedor (pedido de 09/12). Quadrinho escuro à esquerda da mochila quando ela está aberta:
 -- total que o NPC paga por tudo + quanto disso é lixo (itens cinza). /nvs bolsa escreve no chat.
+NvsDiag.step = ""valor bolsa""
 local V = CreateFrame(""Frame"", ""NvsBagValue"", UIParent, BackdropTemplateMixin and ""BackdropTemplate"" or nil)
 V:SetFrameStrata(""HIGH""); V:Hide()
 if V.SetBackdrop then V:SetBackdrop({ bgFile = ""Interface\\Tooltips\\UI-Tooltip-Background"", edgeFile = ""Interface\\Tooltips\\UI-Tooltip-Border"", edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } }); V:SetBackdropColor(0, 0, 0, 0.85) end
@@ -360,7 +386,7 @@ local function vTick()
   if vDirty or not V:IsShown() then
     vDirty = false
     local ok, s = pcall(bagText)
-    if ok then VT:SetText(s); V:SetSize(VT:GetStringWidth() + 16, VT:GetStringHeight() + 14) end
+    if ok then VT:SetText(s); V:SetSize(VT:GetStringWidth() + 16, VT:GetStringHeight() + 14) else nvsErr(""bagText"", s) end
   end
   V:Show()
 end
@@ -369,6 +395,7 @@ V.D:SetScript(""OnUpdate"", function(_, el)
   if vAcc < 0.25 then return end
   vAcc = 0
   local ok, e = pcall(vTick)
+  if not ok then nvsErr(""bolsa"", e) end
   if not ok and not vErr then vErr = true; print(""|cffb48cffNvs Hunting|r: erro no valor da bolsa: "" .. tostring(e)) end
 end)
 local vHello = false
@@ -376,6 +403,7 @@ V.D:HookScript(""OnEvent"", function(_, ev)
   if ev == ""PLAYER_ENTERING_WORLD"" and not vHello then vHello = true; print(""|cffb48cffNvs Hunting|r: valor da bolsa ligado (abra a mochila ou digite /nvs bolsa)."") end
 end)
 NvsBagText = bagText
+NvsDiag.step = ""fim""
 ";
 
         // Lê o farol. pos em unidades do mapa (0..100, igual ao texto do minimapa); facing em graus (0 = norte, cresce virando para a ESQUERDA).
