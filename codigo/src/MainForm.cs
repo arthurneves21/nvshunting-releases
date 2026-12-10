@@ -634,7 +634,7 @@ namespace NvsHunting
             Cycler("Mobs aceitos", y, new[] { 1, 2, 3 }, 0, () => cfg.MobLevels, v => cfg.MobLevels = v, v => new[] { "", "Verde · amarelo", "Até laranja", "Todos" }[Math.Max(1, Math.Min(3, v))]); y += 26;
             Toggle("Não puxar mob em grupo", cfg.GroupAvoid, y, v => cfg.GroupAvoid = v); y += 26;
             Cycler("Espera o grupo separar", y, new[] { 10, 25, 45, 60 }, 1, () => cfg.GroupWaitSec, v => cfg.GroupWaitSec = v, v => "até " + v + " s"); y += 26;
-            Cycler("Longe do ponto, no máximo", y, new[] { 0.8, 1.0, 1.5, 2.0, 3.0 }, 2, () => cfg.MaxRoam, v => cfg.MaxRoam = v, v => v.ToString("0.0")); y += 26;
+            Cycler("Longe do ponto, no máximo", y, new[] { 0.4, 0.6, 0.8, 1.0, 1.5, 2.0, 3.0 }, 4, () => cfg.MaxRoam, v => cfg.MaxRoam = v, v => v.ToString("0.0")); y += 26;
             Toggle("Voltar ao ponto de partida", cfg.ReturnHome, y, v => cfg.ReturnHome = v);
             FitCard(c1);
 
@@ -1869,7 +1869,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.48";
+        public const string Version = "3.49";
         [STAThread]
         static void Main(string[] args)
         {

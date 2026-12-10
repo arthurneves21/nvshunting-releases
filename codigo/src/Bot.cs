@@ -1961,7 +1961,9 @@ namespace NvsHunting
         bool routeWalking;   // andando de um ponto da rota para outro
         // 2.15: pedido de 08/12 "se ele só tiver passado próximo do waypoint já está bom": raio de chegada da rota
         // (cfg.RouteReach, padrão 0,6 no mapa; nunca menor que a tolerância do ponto inicial)
-        double RouteReach { get { return Math.Max(cfg.HomeTolerance + 0.15, cfg.RouteReach); } }
+        // 3.49: nunca maior que a coleira ("Longe do ponto, no máximo", que agora vai até 0,4 — pedido de 10/12 12:01): com a
+        // coleira 0,4 e o "chegou" 0,6 ele ficava entre os dois — longe demais para puxar e perto demais para voltar ao ponto
+        double RouteReach { get { return Math.Max(cfg.HomeTolerance + 0.15, Math.Min(cfg.RouteReach, cfg.MaxRoam * 0.9)); } }
         MapPos? legFrom;     // 2.09: de onde saiu o trecho atual da rota (ponto anterior ou onde apertou Iniciar)
 
         // 2.09: pedido de 08/12 "enquanto vai para o waypoint, vê um mob que dá para atacar, mata, depois continua".
