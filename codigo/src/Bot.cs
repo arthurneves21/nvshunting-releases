@@ -179,6 +179,7 @@ namespace NvsHunting
             var old = worker;
             if (old != null && old.IsAlive && old != Thread.CurrentThread) old.Join(3000);
             FreshState();
+            NewLogFile();
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN; labelBase.Clear(); labelSeenRed = false; nextLabelBase = DateTime.MinValue; rangeKeySlot = -1;
             home = null; lifeTaps = 0; StonesUsed = 0; StonesMade = 0; stoneHave = true; makeStoneNext = DateTime.MinValue; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
@@ -283,11 +284,47 @@ namespace NvsHunting
                 recent.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + msg, k));
                 if (recent.Count > 40) recent.RemoveAt(0);
             }
+            // 3.37: o Ao vivo também vai para um arquivo só (%AppData%\NvsHunting\ao_vivo_ultima.txt), com vida/mana/pet/alvo
+            // em cada linha — sem pasta de sessão (pedido de 29/11). Com ele dá para ver o que aconteceu num print como o de
+            // 09/12 21:37 (troca de alvo, pedra, loot) sem o usuário ter de filmar. Recomeça a cada Iniciar; passa de 4 MB → .old.
+            try
+            {
+                var sn = Snap;
+                string line = DateTime.Now.ToString("HH:mm:ss.f") + "  [" + Step + "]"
+                    + (sn != null ? string.Format("  v{0} m{1} p{2} a{3}", Pct(sn.Hp), Pct(sn.Mana), Pct(sn.PetHp), Pct(sn.TargetHp)) : "")
+                    + "  " + msg + Environment.NewLine;
+                lock (logFileLock)
+                {
+                    var lp = LogFilePath;
+                    var fi = new System.IO.FileInfo(lp);
+                    if (fi.Exists && fi.Length > 4 * 1024 * 1024) { try { System.IO.File.Delete(lp + ".old"); } catch { } System.IO.File.Move(lp, lp + ".old"); }
+                    System.IO.File.AppendAllText(lp, line);
+                }
+            }
+            catch { }
             try
             {
                 if (sessionDir != null)
                     System.IO.File.AppendAllText(System.IO.Path.Combine(sessionDir, "ao_vivo.txt"),
                         DateTime.Now.ToString("HH:mm:ss.f") + "  [" + Step + "]  " + msg + Environment.NewLine);
+            }
+            catch { }
+        }
+
+        static readonly object logFileLock = new object();
+        public static string LogFilePath { get { return System.IO.Path.Combine(Config.Dir, "ao_vivo_ultima.txt"); } }
+        static string Pct(double v) { return v < 0 ? "-" : ((int)Math.Round(v * 100)).ToString(); }
+        void NewLogFile()
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(Config.Dir);
+                lock (logFileLock)
+                {
+                    var lp = LogFilePath;
+                    if (System.IO.File.Exists(lp)) { try { System.IO.File.Delete(lp + ".old"); } catch { } System.IO.File.Move(lp, lp + ".old"); }
+                    System.IO.File.WriteAllText(lp, "Nvs Hunting " + Program.Version + " — caçada de " + DateTime.Now.ToString("dd/MM HH:mm") + "  (v = vida, m = mana, p = pet, a = alvo, em %)" + Environment.NewLine);
+                }
             }
             catch { }
         }
@@ -2939,6 +2976,7 @@ namespace NvsHunting
 
         int reapplies; DateTime debuffLowSince = DateTime.MaxValue, lastReapply = DateTime.MinValue;
 
+        DateTime swapCheckNext = DateTime.MinValue;
         void Fight(Point? plate)
         {
             Step = "Matando o mob";
@@ -2959,6 +2997,22 @@ namespace NvsHunting
                 if (hp > 0)
                 {
                     goneCount = 0; frameSeen = true;
+                    // 3.37 (print de 09/12 21:37: 2 mobs, largou um com 25% e foi bater no de vida cheia): mob não cura 25% de
+                    // uma vez — se a vida do alvo PULA para cima, o alvo mudou (Medo/Sedução no 2º, clique, TAB do WoW).
+                    // Volta ao mob machucado com o "último alvo" (G) e confere; se não der, segue no que está.
+                    if (lastHp <= 1.0 && hp > lastHp + 0.25 && DateTime.Now >= swapCheckNext && !string.IsNullOrEmpty(cfg.LastTargetKey))
+                    {
+                        swapCheckNext = DateTime.Now.AddSeconds(3);
+                        Log(string.Format("O alvo mudou no meio da luta (mob com {0:0}% virou {1:0}%) — volto ao machucado ({2})", lastHp * 100, hp * 100, cfg.LastTargetKey), LogKind.Warn);
+                        Key(cfg.LastTargetKey); Wait(220);
+                        double back = Vision.TargetHp(Cap());
+                        if (back > 0 && back <= lastHp + 0.10) { Log(string.Format("De volta ao mob com {0:0}%", back * 100), LogKind.Good); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); lastChange = DateTime.Now; continue; }
+                        if (back <= 0) { Key(cfg.LastTargetKey); Wait(220); back = Vision.TargetHp(Cap()); }
+                        if (back > 0 && back <= lastHp + 0.10) { Log(string.Format("De volta ao mob com {0:0}%", back * 100), LogKind.Good); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); lastChange = DateTime.Now; continue; }
+                        Log("Não consegui voltar ao mob machucado — sigo neste", LogKind.Warn);
+                        lastHp = back > 0 ? back : hp; lastChange = DateTime.Now; reapplies = 0; drainOnly = false;
+                        continue;
+                    }
                     if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
                     DeathRisk(f, hp);
                     WatchLoop(f);
@@ -3489,20 +3543,35 @@ namespace NvsHunting
                 // 3.22 (09/12 "não usa corretamente a pedra"): com 2 mobs batendo a vida caía de novo antes da conferência
                 // (800 ms) e ele achava que a pedra não curou → "sem pedra", não usava mais e queria criar outra tendo uma.
                 // Agora: olha a vida a cada 100 ms e qualquer SALTO de 5%+ entre duas leituras = a pedra pegou.
+                // 3.37 (print de 09/12 21:37: "não conseguiu usar a pedra; achou que tinha usado e tentou fazer outra"): o Drenar
+                // Vida também cura — um tique dele virava "a pedra pegou". Agora a prova é o NÚMERO em cima do botão da pedra
+                // (1 → 0). Só se não der para ler o número vale o salto de vida, e maior (12%: a pedra cura ~20% da vida dele).
+                int cnt0 = StoneCount(Cap());
                 double after = -1; bool healed = false;
                 for (int tries = 0; tries < 3 && !healed; tries++)
                 {
+                    StopChannel();   // canalizando (Drenar Vida/Alma), o aperto do item pode não pegar
                     Key(cfg.KeyStone);
                     double prev = me;
                     for (int k = 0; k < 10 && !healed; k++)
                     {
                         Wait(100);
-                        double v = Vision.PlayerHp(Cap());
+                        var g = Cap();
+                        double v = Vision.PlayerHp(g);
+                        if (cnt0 > 0 && k % 3 == 2) { int c = StoneCount(g); if (c >= 0 && c < cnt0) healed = true; }
                         if (v < 0) continue;
-                        if (v - prev >= 0.05 || v - me >= 0.08) healed = true;
+                        if (cnt0 <= 0 && (v - prev >= 0.12 || v - me >= 0.15)) healed = true;
                         prev = v; after = v;
                     }
-                    if (!healed && tries < 2) Log("A pedra não pegou ainda (recarga?) — aperto de novo", LogKind.Info);
+                    if (!healed && cnt0 > 0) { int c = StoneCount(Cap()); if (c >= 0 && c < cnt0) healed = true; }
+                    if (!healed && tries < 2) Log("A pedra não pegou ainda (recarga? canalizando?) — aperto de novo", LogKind.Info);
+                }
+                if (!healed && cnt0 > 0 && StoneCount(Cap()) == cnt0)
+                {
+                    // o número não baixou: a pedra continua na bolsa (não pegou) — não cria outra, tenta de novo em 8 s
+                    stoneNext = DateTime.Now.AddSeconds(8);
+                    Log("A Pedra de Vida não pegou (o botão " + cfg.KeyStone + " ainda mostra " + cnt0 + ") — tento de novo em 8 s", LogKind.Warn);
+                    return true;
                 }
                 // 1.92: a pedra é de UM uso — usou (ou não curou = não tinha) → sem pedra até criar outra fora de luta
                 stoneHave = false;
@@ -3511,6 +3580,14 @@ namespace NvsHunting
                 return true;
             }
             return false;
+        }
+
+        // 3.37: corta um canal (barra "Canalizando" na tela) com um toque curto no S — para a pedra/medo pegarem na hora
+        void StopChannel()
+        {
+            if (Vision.ChannelBar(Cap()) <= 0) return;
+            Hold("S", 70);
+            Wait(60);
         }
 
         bool WarlockFight2(Frame f, double targetHp, double me, double pet)
