@@ -1767,9 +1767,10 @@ namespace NvsHunting
             }
             return false;
         }
-        DateTime leashCheckAt = DateTime.MinValue, leashLogAt = DateTime.MinValue;
+        DateTime leashCheckAt = DateTime.MinValue, leashLogAt = DateTime.MinValue, whyNotLogAt = DateTime.MinValue;
         Nameplate PickNameplate(Frame f, bool far = false)
         {
+            bool farCall = far;   // 3.50: o "por que não puxo" sai na 2ª chamada (a de longe), que é a decisão final
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
             // 1.82: coleira — longe demais do ponto inicial não puxa nada (volta primeiro)
             if (home.HasValue && HasPos)
@@ -1791,17 +1792,19 @@ namespace NvsHunting
             // Nunca puxa outro mais longe com um mob do lado (ele entraria na luta).
             var nearMe = plates.Where(o => PlateDist(f, o) < NearMeDist && Vision.PlateLevel(f, o) != Vision.Difficulty.Grey)   // cinza não vem atrás
                 .OrderBy(o => PlateDist(f, o)).FirstOrDefault();
+            // 3.50 (pedido de 10/12 12:03): plaquinha vermelha na tela e nenhuma escolhida → diz por quê no Ao vivo
+            int nFar = 0, nGroup = 0, nPath = 0, nBad = 0, nOther = 0, nWin = 0, nLevel = 0, nNear = 0;
             foreach (var np in plates)
             {
-                if (nearMe != null && np != nearMe) continue;
+                if (nearMe != null && np != nearMe) { nNear++; continue; }
                 // limite de distância (Ajustes → Distância máx.) e o que o bot aprendeu que é longe demais
                 double dist = PlateDist(f, np);
-                if (!far && dist > HuntLimit()) continue;
+                if (!far && dist > HuntLimit()) { nFar++; continue; }
                 if (far)
                 {
-                    if (dist > 0.95) continue;
+                    if (dist > 0.95) { nFar++; continue; }
                     int need = learn.WalkMsFor(dist);
-                    if (need > FarWalkMaxMs) continue;
+                    if (need > FarWalkMaxMs) { nFar++; continue; }
                 }
                 // não puxa mob que está junto de outro (grupo): outra plaquinha perto dele na tela.
                 // 2.10 (bug de 08/12: "acabei de juntar 3 mobs"): a distância na tela depende da profundidade — mob perto
@@ -1811,7 +1814,7 @@ namespace NvsHunting
                 // 2.12: na vertical o raio é menor — plaquinha bem mais acima/abaixo é mob atrás/na frente, não do lado
                 if (plates.Any(o => o != np && Math.Abs(o.FullCx - np.FullCx) < f.L(300) * gk && Math.Abs(o.Cy - np.Cy) < f.L(100) * gk))
                 {
-                    groupSeenAt = DateTime.Now;
+                    groupSeenAt = DateTime.Now; nGroup++;
                     continue;
                 }
                 // 3.12 (morte de 08/12: "foi para o meio de 2 aranhas e puxou mais uma"): outro mob entre mim e o alvo,
@@ -1819,13 +1822,13 @@ namespace NvsHunting
                 if (MobInPath(f, plates, np))
                 {
                     if ((DateTime.Now - pathBlockedAt).TotalSeconds > 20) Log("Tem outro mob no caminho até o alvo — não puxo esse (passaria do lado e puxaria os dois)", LogKind.Info);
-                    pathBlockedAt = DateTime.Now; continue;
+                    pathBlockedAt = DateTime.Now; nPath++; continue;
                 }
-                if (badSpots.Any(kv => Math.Abs(kv.Key.X - np.FullCx) < f.L(40) && Math.Abs(kv.Key.Y - np.Cy) < f.L(25))) continue;
+                if (badSpots.Any(kv => Math.Abs(kv.Key.X - np.FullCx) < f.L(40) && Math.Abs(kv.Key.Y - np.Cy) < f.L(25))) { nBad++; continue; }
                 // vida já caindo sem ter sido a gente = outro jogador está matando: não rouba
-                if (!RecentlyOurs && (np.X1 - np.X0 + 1) < f.L(Ref.NpWidth) * 0.97) continue;
+                if (!RecentlyOurs && (np.X1 - np.X0 + 1) < f.L(Ref.NpWidth) * 0.97) { nOther++; continue; }
                 var av = Avoid; av.Inflate(f.L(70), f.L(20));
-                if (av.Contains(Scr(f, np.FullCx, np.Cy))) continue;   // under (or next to) the Nvs Hunting window
+                if (av.Contains(Scr(f, np.FullCx, np.Cy))) { nWin++; continue; }   // under (or next to) the Nvs Hunting window
                 // cor do nível (Ajustes → Mobs): laranja/vermelho = forte demais; cinza = não dá EXP
                 if (cfg.MobLevels < 3)
                 {
@@ -1840,7 +1843,7 @@ namespace NvsHunting
                             Log(strong ? "Pulei um mob forte (nível " + (lv == Vision.Difficulty.Red ? "vermelho" : lv == Vision.Difficulty.Unknown ? "?? / caveira" : "laranja") + ")"
                                        : "Pulei um mob cinza (fraco demais, não dá EXP)", LogKind.Info);
                         }
-                        continue;
+                        nLevel++; continue;
                     }
                 }
                 double score = np.Cy - 0.15 * Math.Abs(np.FullCx - f.W / 2);
@@ -1850,6 +1853,23 @@ namespace NvsHunting
             {
                 nearMeLogAt = DateTime.Now;
                 Log("Tem um mob colado em mim que não dá para puxar (grupo, forte ou de outro jogador) — não puxo outro enquanto ele estiver aqui", LogKind.Info);
+            }
+            if (best == null && plates.Count > 0 && farCall && (DateTime.Now - whyNotLogAt).TotalSeconds > 20)
+            {
+                var why = new List<string>();
+                if (nFar > 0) why.Add(nFar + " longe demais (Distância para puxar)");
+                if (nGroup > 0) why.Add(nGroup + " em grupo");
+                if (nPath > 0) why.Add(nPath + " com outro mob no caminho");
+                if (nBad > 0) why.Add(nBad + " que já larguei");
+                if (nOther > 0) why.Add(nOther + " de outro jogador (vida caindo)");
+                if (nLevel > 0) why.Add(nLevel + " forte/cinza");
+                if (nWin > 0) why.Add(nWin + " embaixo da janela do bot");
+                if (nNear > 0) why.Add(nNear + " porque tem um mob colado em mim");
+                if (why.Count > 0)
+                {
+                    whyNotLogAt = DateTime.Now;
+                    Log("Vejo " + plates.Count + " mob(s) com barra vermelha e não puxo: " + string.Join(", ", why.ToArray()), LogKind.Info);
+                }
             }
             return best;
         }
@@ -3796,15 +3816,45 @@ namespace NvsHunting
             Wait(220);
             var g = Cap();
             if (!HostileAlive(g)) { Key(cfg.LastTargetKey); Wait(200); ctlNext = DateTime.Now.AddSeconds(4); return true; }
+            if (!usePet && !FearMana(g)) { ReturnToMain(mobHp, add); ctlNext = DateTime.Now.AddSeconds(5); return true; }
             Key(key);
             if (!usePet) { lastSpellAt = DateTime.Now; int cast = CastMs(key); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700)); }
-            else Wait(350);
+            else
+            {
+                Wait(350);
+                // 3.50 (13:42:22: "O feitiço ainda não está pronto" na Sedução e o 2º mob ficou batendo): Sedução recusada →
+                // Medo (6) no mesmo mob, se der (tecla marcada, mana, não silenciado)
+                var e = Cap();
+                string em = Vision.ErrorText(e) && WinOcr.Available ? GameText.ReadErrorText(e).ToLowerInvariant() : "";
+                if (em.Contains("pronto") || em.Contains("inválido") || em.Contains("invalido"))
+                {
+                    seduceUntil = DateTime.Now.AddSeconds(10);
+                    string fk = Silenced || IsAttackKey(cfg.KeyControl) ? "" : cfg.KeyControl;
+                    if (!string.IsNullOrEmpty(fk) && HostileAlive(e) && FearMana(e))
+                    {
+                        Log("A Sedução não saiu (" + em.Trim() + ") — Medo (" + fk + ") no 2º mob", LogKind.Warn);
+                        Step = "Medo no 2º mob";
+                        WaitGcd(); Key(fk); lastSpellAt = DateTime.Now;
+                        int cast = CastMs(fk); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700));
+                        usePet = false;
+                    }
+                }
+            }
             // 3.39 (09/12 21:50 e 22:08: o G deixava o alvo no mob seduzido e o bot jogava 4/3/2 nele): volta e CONFERE
             // pela vida — o principal é o que estava com mobHp; o controlado está quase cheio
             if (!ReturnToMain(mobHp, add)) Log("Não consegui voltar ao mob principal depois do controle — não ataco o controlado; procuro o principal", LogKind.Warn);
             ctlNext = DateTime.Now.AddSeconds(usePet ? 14 : 10);
-            if (usePet) seduceUntil = DateTime.Now.AddSeconds(14);
+            if (usePet && seduceUntil < DateTime.Now.AddSeconds(14)) seduceUntil = DateTime.Now.AddSeconds(14);
             loopActiveAt = DateTime.MinValue; EnsureLoopOn();
+            return true;
+        }
+
+        // 3.50 (pedido de 10/12 16:37: "o Medo (6) não está funcionando"): nas caçadas de hoje ele só foi apertado 1 vez, às
+        // 13:42:57, com 3% de mana — o WoW não conjura. Sem mana para ele não aperta (e avisa), para não perder 1,7 s parado.
+        bool FearMana(Frame f)
+        {
+            double mn = Vision.PlayerMana(f);
+            if (mn >= 0 && mn < 0.05) { Log(string.Format("Sem mana para o Medo ({0:0}%) — não aperto", mn * 100), LogKind.Warn); return false; }
             return true;
         }
 
@@ -3853,6 +3903,7 @@ namespace NvsHunting
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
             if (!string.IsNullOrEmpty(cfg.KeyControl) && !IsAttackKey(cfg.KeyControl) && !Silenced && !HardCc)
             {
+                if (!FearMana(f)) return true;
                 WaitGcd();
                 Key(cfg.KeyControl); lastSpellAt = DateTime.Now;
                 int cast = CastMs(cfg.KeyControl); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700));

@@ -1869,7 +1869,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.49";
+        public const string Version = "3.50";
         [STAThread]
         static void Main(string[] args)
         {
