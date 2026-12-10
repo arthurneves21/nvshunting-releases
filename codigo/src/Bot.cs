@@ -1624,9 +1624,20 @@ namespace NvsHunting
         {
             Input.ReleaseAll();
             if (string.IsNullOrEmpty(cfg.KeyCamera)) { WarnOnce("nocam", "Marque em Ajustes → Descanso a tecla \"Visão 1\" da câmera do WoW (Opções → Atalhos → Câmera) para eu pôr a câmera atrás do personagem quando ela entortar.", 900); return; }
+            // 3.44: trava — se a tecla da câmera for a mesma de uma magia/ação (ex.: "3" em vez de "NUM3"), não aperta: taca a magia
+            var other = new List<string> { cfg.KeyControl, cfg.KeyPetControl, cfg.KeyPet, cfg.KeyEmerg, cfg.KeySit, cfg.InteractKey, cfg.LastTargetKey };
+            if (IsAttackKey(cfg.KeyCamera) || other.Any(o => !string.IsNullOrEmpty(o) && string.Equals(o.Trim(), cfg.KeyCamera.Trim(), StringComparison.OrdinalIgnoreCase)))
+            { WarnOnce("camclash", "A tecla da câmera (" + cfg.KeyCamera + ") é a mesma de uma magia/ação — não aperto. Em Ajustes → Descanso use a tecla da \"Visão 1\" (ex.: NUM3, do teclado numérico).", 900); return; }
             if ((DateTime.Now - lastCamReset).TotalSeconds < 3) return;
             lastCamReset = DateTime.Now;
             Key(cfg.KeyCamera); Wait(250);
+        }
+
+        // 3.44 (pedido de 10/12 00:09): a cada ida para o próximo ponto da rota, põe a câmera na "Visão 1" (tecla de Ajustes → Descanso)
+        void CameraLeg()
+        {
+            if (string.IsNullOrEmpty(cfg.KeyCamera)) return;
+            CameraReset();
         }
 
         void FaceHome() { if (!double.IsNaN(homeFacing)) TurnToFacing(homeFacing, 8); }
@@ -2157,6 +2168,7 @@ namespace NvsHunting
             Log(string.Format("Ponto mais perto de mim: {0} de {1} — começo por ele ({2})", near + 1, routePts.Count, home.Value), LogKind.Action);
             // 3.23: com vida/mana/pet baixos (ex.: Iniciar logo depois de morrer) descansa antes; a coleira leva ao ponto depois
             if (!FitToTravel(Cap())) { wpArrivedAt = DateTime.Now; return; }
+            CameraLeg();
             WalkToWaypoint();
         }
 
@@ -2186,6 +2198,7 @@ namespace NvsHunting
             var s = Snap; s.Home = home.Value.ToString();
             Step = "Indo para " + WpName(next);
             Log(string.Format("Indo para {0} ({1})", WpName(next), home.Value), LogKind.Action);
+            CameraLeg();
             WalkToWaypoint();   // mob ou ataque no caminho: luta e depois continua até o ponto
         }
 
@@ -2457,8 +2470,18 @@ namespace NvsHunting
         }
 
         // Liga o 1 e confere em até 3 s que o ícone começou a piscar/girar; tenta 2 vezes.
+        // 3.44 (10/12 00:11: "O Drenar Alma não terminou — voltando ao 1" com 57% de vida; o Drenar Vida só veio 2 s depois):
+        // a vida está na faixa do Drenar Vida (até 70%, ou drenando até 80%)? Só vale com o papel "Canalizar" e o limite < 100%.
+        bool LifeForChannel(double me)
+        {
+            return !string.IsNullOrEmpty(cfg.KeyChannel) && cfg.ChannelBelowHp > 0 && cfg.ChannelBelowHp < 100 && me >= 0
+                && (hpDrainMode || me <= cfg.ChannelBelowHp / 100.0);
+        }
+
         void EnsureLoopOn()
         {
+            // 3.44: antes de ligar o 1, confere a regra do Drenar Vida — se ela manda drenar, não liga (o canal entra na próxima volta da luta)
+            { var fc = Cap(); double th = Vision.TargetHp(fc); if (th > 0 && ChannelReady(fc, th)) return; }
             for (int attempt = 1; attempt <= 2; attempt++)
             {
                 if (LoopOn == true) return;
@@ -3911,7 +3934,8 @@ namespace NvsHunting
                 return true;
             }
             if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < FinisherAt()
-                && (me < 0 || me > 0.30) && !dangerNow && DateTime.Now >= soulAskNext)   // 3.24: em perigo não canaliza Drenar Alma
+                && (me < 0 || me > 0.30) && !dangerNow && DateTime.Now >= soulAskNext
+                && !LifeForChannel(me))   // 3.44: com a vida até 70% é Drenar Vida, não Drenar Alma   // 3.24: em perigo não canaliza Drenar Alma
             {
                 // 3.23: o SoulWanted lê o número de almas 2× (OCR); com 14 almas ele era chamado a cada volta da luta (~80 ms)
                 // no último terço de todo mob — a luta ficava lenta. Agora pergunta no máximo a cada 5 s.
@@ -4107,6 +4131,8 @@ namespace NvsHunting
                 // 3.24 (morte de 09/12): canalizou o Drenar Alma com 2 mobs em cima, a vida foi de 54% a 34% — para se a vida cair
                 // abaixo do "Drenar Vida para curar" ou se a luta virar perigo, para a cura/pedra/controle entrarem
                 if (me >= 0 && ((cfg.DrainOnlyHp > 0 && !string.IsNullOrEmpty(cfg.KeyDrainLife) && me < cfg.DrainOnlyHp / 100.0) || (dangerNow && me < 0.60))) break;
+                // 3.44: a vida caiu para a faixa do Drenar Vida (70%) — corta o Drenar Alma e vai drenar vida
+                if (LifeForChannel(me)) { Log(string.Format("Vida em {0:0}% — paro o {1} e vou para o Drenar Vida", me * 100, finisherName), LogKind.Info); return; }
             }
             Log("O " + finisherName + " não terminou o mob — voltando ao " + cfg.KeyLoop, LogKind.Info);
             loopActiveAt = DateTime.MinValue;
