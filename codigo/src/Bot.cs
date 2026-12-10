@@ -925,6 +925,14 @@ namespace NvsHunting
             Ref.MainRowX = pick.Value[0]; Ref.MainRowY = pick.Value[1]; Ref.SlotPitch = pick.Value[2]; Ref.IconSize = pick.Value[3];
             Ref.TopRowX = pick.Value[4]; Ref.TopRowY = pick.Value[5]; Ref.TopCount = pick.Value[6];
             var bars = pick.Key;
+            // 3.41: só aceita a busca se ela bater com o que medi no print dele; senão usa a medida
+            if (Math.Abs(Ref.MainRowX - Ref.MeasMainX) > 10 || Math.Abs(Ref.MainRowY - Ref.MeasMainY) > 8 || Math.Abs(Ref.SlotPitch - Ref.MeasPitch) > 4)
+            {
+                Log("A busca das barras achou outra coisa (" + (bars ?? "nada") + ") — uso as posições medidas no seu print (2 barras, principal em 684,798, botões a cada 42 px). Se você mudou as barras de lugar, me mande um print.", LogKind.Info);
+                Ref.MainRowX = Ref.MeasMainX; Ref.MainRowY = Ref.MeasMainY; Ref.SlotPitch = Ref.MeasPitch; Ref.IconSize = Ref.MeasIcon;
+                Ref.TopRowX = Ref.MeasMainX; Ref.TopRowY = Ref.MeasTopY; Ref.TopCount = 12;
+                bars = null;
+            }
             if (votes.Select(v => v.Value[3] + "/" + v.Value[2] + "/" + v.Value[6]).Distinct().Count() > 1) Log("Leitura das barras variou entre quadros — fiquei com a que mais repetiu", LogKind.Info);
             try { using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(Config.Dir, "barras_inicio.png"), System.Drawing.Imaging.ImageFormat.Png); } catch { }
             if (bars != null) Log(bars, LogKind.Good);
@@ -2209,6 +2217,12 @@ namespace NvsHunting
             // the mob fighting the pet already lost life: click its bar directly (faster than TAB)
             var f0 = Cap();
             var hurt = DamagedPlate(f0);
+            // 3.41 (morte de 23:10: o TAB escolheu o Rastejante lá de trás e o bot andou até ele, com o Andarilho batendo
+            // colado): primeiro clica no mob MAIS PERTO de mim (plaquinha na parte de baixo da tela); o TAB fica de reserva.
+            var nearest = Vision.FindNameplates(f0).Where(n => n.Cy > f0.H * 0.30 && !Avoid.Contains(Scr(f0, n.FullCx, n.Cy))
+                    && !badSpots.Any(kv => kv.Value > DateTime.Now && Math.Abs(kv.Key.X - n.FullCx) < f0.L(60) && Math.Abs(kv.Key.Y - n.Cy) < f0.L(40)))
+                .OrderBy(n => PlateDist(f0, n)).FirstOrDefault();
+            if (nearest != null && PlateDist(f0, nearest) < NearMeDist * 2.2 && (hurt == null || PlateDist(f0, nearest) < PlateDist(f0, hurt) - 0.04)) hurt = nearest;
             if (hurt != null)
             {
                 ClickAt(Scr(f0, hurt.FullCx, hurt.Cy), false);
@@ -2222,6 +2236,9 @@ namespace NvsHunting
                 Key("TAB"); Wait(250);
                 var f = Cap();
                 if (!HostileAlive(f)) continue;
+                // 3.41: o TAB pega o de trás com frequência — alvo longe (fora do alcance aprendido) não serve, tenta o próximo
+                var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp != null && PlateDist(f, tp) > HuntLimit()) continue;
                 any = true;
                 if (Vision.TargetHp(f) < 0.995) { AttackCurrent(); return; }
             }
@@ -3073,8 +3090,11 @@ namespace NvsHunting
             if (InRangeNow(f, tp) != false) return true;
             if (aggro)
             {
+                // 3.41 (morte de 23:10, e o pedido de 08/12 "andou com mob batendo"): bruxo bate de longe — com mob batendo,
+                // NÃO anda até o alvo. Espera até 6 s ele chegar; se não chegou, é que não é ele quem bate: larga e o laço
+                // pega o mais perto.
                 Step = "Esperando o mob chegar";
-                var until = DateTime.Now.AddSeconds(3);
+                var until = DateTime.Now.AddSeconds(6);
                 while (DateTime.Now < until)
                 {
                     Wait(250);
@@ -3083,6 +3103,10 @@ namespace NvsHunting
                     tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                     if (InRangeNow(f, tp) != false) return true;
                 }
+                Log("O mob selecionado não veio até mim — não ando até ele; largo e pego quem está batendo", LogKind.Info);
+                if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(20)));
+                ClearTarget();
+                return false;
             }
             if (maxWalk < 0)
             {
@@ -3553,7 +3577,22 @@ namespace NvsHunting
         public volatile float TtdSec = float.NaN, TtkSec = float.NaN;   // segundos até eu cair / o mob cair (NaN = sem ritmo)
         public DateTime RiskAt = DateTime.MinValue;
         public bool RiskLive { get { return (DateTime.Now - RiskAt).TotalSeconds < 3; } }
-        public bool StoneReady { get { return !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext; } }
+        public bool StoneReady { get { return !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext && !StoneCooling(lastFrame); } }
+
+        // 3.41 (morte de 09/12 23:10: a pedra foi apertada a 33% e o WoW disse "O item ainda não está pronto" — estava em
+        // recarga e o bot entrou na briga contando com ela). Duas provas de recarga: (1) o WoW disse que o item não está pronto
+        // (vale 60 s); (2) o botão da pedra escurecido pela sombra da recarga (como o 1 "girando"): brilho abaixo de 62% do
+        // mais claro já visto nesse botão.
+        double stoneBright = double.NaN; DateTime stoneCdUntil = DateTime.MinValue;
+        bool StoneCooling(Frame f)
+        {
+            if (DateTime.Now < stoneCdUntil) return true;
+            bool top; int idx;
+            if (f == null || string.IsNullOrEmpty(cfg.KeyStone) || !Vision.KeySlot(cfg.KeyStone, out top, out idx)) return false;
+            double b, rg; Vision.IconLook(f, (top ? Ref.TopRowX : Ref.MainRowX) + idx * Ref.SlotPitch, top ? Ref.TopRowY : Ref.MainRowY, out b, out rg);
+            if (double.IsNaN(stoneBright) || b > stoneBright) stoneBright = b;
+            return b < stoneBright * 0.62;
+        }
         int attackers; DateTime attackersAt = DateTime.MinValue;
         static double RatePerSec(List<KeyValuePair<DateTime, double>> h)
         {
@@ -3701,6 +3740,8 @@ namespace NvsHunting
         // pedra/poção é item: vale mesmo silenciado (atordoado não)
         bool UseStoneIfLow(double me)
         {
+            if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc
+                && StoneCooling(Cap())) { WarnOnce("stonecd", "Vida baixa e a Pedra de Vida está em recarga — não aperto (o WoW não deixa); sigo com Drenar Vida/Medo", 20); return false; }
             if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
             {
                 // 3.12 (morte de 08/12): a pedra divide a recarga com as magias — se acabou de lançar algo, o aperto não pega.
@@ -3728,6 +3769,16 @@ namespace NvsHunting
                         if (cnt0 > 0 && k % 3 == 2) { int c = StoneCount(g); if (c >= 0 && c < cnt0) healed = true; }
                         if (v < 0) continue;
                         if (cnt0 <= 0 && (v - prev >= 0.12 || v - me >= 0.15)) healed = true;
+                        if (!healed && Vision.ErrorText(g) && WinOcr.Available)
+                        {
+                            string em = GameText.ReadErrorText(g).ToLowerInvariant();
+                            if (em.Contains("item") && em.Contains("pronto"))
+                            {
+                                stoneCdUntil = DateTime.Now.AddSeconds(60);
+                                Log("O WoW diz que a Pedra de Vida ainda está em recarga — não aperto de novo por 60 s", LogKind.Warn);
+                                return false;
+                            }
+                        }
                         prev = v; after = v;
                     }
                     if (!healed && cnt0 > 0) { int c = StoneCount(Cap()); if (c >= 0 && c < cnt0) healed = true; }
@@ -4027,6 +4078,18 @@ namespace NvsHunting
             return n;
         }
 
+        // 3.41: tem pedra mas ela está em recarga = não puxa o próximo mob ainda (no máx. 3 min esperando). Morte de 23:10.
+        DateTime stoneWaitSince = DateTime.MinValue;
+        bool WaitStoneCooldown(Frame f)
+        {
+            if (string.IsNullOrEmpty(cfg.KeyStone) || !stoneHave || !StoneCooling(f)) { stoneWaitSince = DateTime.MinValue; return false; }
+            if (stoneWaitSince == DateTime.MinValue) { stoneWaitSince = DateTime.Now; Log("A Pedra de Vida está em recarga — espero ela ficar pronta antes de puxar o próximo mob", LogKind.Info); }
+            if ((DateTime.Now - stoneWaitSince).TotalMinutes > 3) return false;
+            Step = "Esperando a Pedra de Vida sair da recarga";
+            SitIfResting();
+            return true;
+        }
+
         // 3.32: piso de mana dos Ajustes (0 = Auto, sem piso)
         double ManaFloor { get { return cfg.RestManaPct > 0 ? cfg.RestManaPct / 100.0 : 0; } }
 
@@ -4047,7 +4110,8 @@ namespace NvsHunting
         {
             // 3.32 (09/12 "mesmo marcando para não caçar com menos de 60% de mana, ele está buscando mob"): o piso de mana
             // dos Ajustes vale sempre — antes, com o "Descansar antes de puxar" desligado, ele era pulado inteiro
-            if (!cfg.RestBeforePull) { resting = false; return ManaFloorOk(f); }
+            if (!cfg.RestBeforePull) { resting = false; return ManaFloorOk(f) && !WaitStoneCooldown(f); }
+            if (WaitStoneCooldown(f)) return false;
             var cur = new[] { Vision.PlayerHp(f), Vision.PlayerMana(f), Vision.PetHp(f) };
             if (ManaFloor > 0 && cur[1] < 0) WarnOnce("manaread", "Não acho a barra de mana (azul embaixo da vida) — o \"Só caça com mana acima de " + cfg.RestManaPct + "%\" não tem como valer; me mande um print.", 300);
             var low = new List<string>();

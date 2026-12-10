@@ -105,6 +105,10 @@ namespace NvsHunting
         public const int CastBarLeft = 858, CastBarRight = 1065, CastBarY = 849;
         // Mana (barra azul embaixo da vida, y868-874) — medida nos prints de 30/11 e 03/12.
         public const int PlayerManaY = 871;
+        // 3.41: barras de ação MEDIDAS no print do usuário (barras_inicio.png, 09/12 23:06, 1920x1080): fileira de cima (F1–F4,
+        // a-1..a-8) com moldura em y 735–773, fileira de baixo (1..=) em y 780–817; 12 botões, divisórias a cada ~42,3 px,
+        // 1º botão centrado em x 684. A busca automática errava a cada Iniciar ("1 barra em 682,752" = pegava a de cima como principal).
+        public const int MeasMainX = 684, MeasMainY = 798, MeasTopY = 754, MeasPitch = 42, MeasIcon = 38;
         // Barra roxa de EXP: miolo x384-975, faixa clara em y937 (print de 03/12: cheia até x657 ≈ 46%).
         public const int XpBarLeft = 384, XpBarRight = 975, XpBarY = 937;
 
