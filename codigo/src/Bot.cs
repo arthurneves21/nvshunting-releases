@@ -902,7 +902,23 @@ namespace NvsHunting
             if (Math.Abs(f.W / (double)f.H - 16.0 / 9.0) > 0.05)
                 Log("A tela não é 16:9 — as posições foram medidas em 1920x1080; confira o Ao vivo.", LogKind.Warn);
 
-            var bars = Vision.LocateBars(f);
+            // 3.39 (09/12: um Iniciar leu "1 barra, ícones de 42 px", o seguinte "2 barras, 34 px" — e aí não lia a pedra, as
+            // almas nem o pet): lê as barras em 5 quadros e fica com a leitura que mais se repete. Guarda um print inteiro
+            // (barras_inicio.png em %AppData%\NvsHunting) para conferir as medidas.
+            var votes = new List<KeyValuePair<string, int[]>>();
+            for (int vi = 0; vi < 5; vi++)
+            {
+                var fv = vi == 0 ? f : Cap();
+                string r = Vision.LocateBars(fv);
+                votes.Add(new KeyValuePair<string, int[]>(r, new[] { Ref.MainRowX, Ref.MainRowY, Ref.SlotPitch, Ref.IconSize, Ref.TopRowX, Ref.TopRowY, Ref.TopCount }));
+                if (vi < 4) Wait(150);
+            }
+            var pick = votes.GroupBy(v => v.Value[3] + "/" + v.Value[2] + "/" + v.Value[6]).OrderByDescending(g => g.Count()).First().First();
+            Ref.MainRowX = pick.Value[0]; Ref.MainRowY = pick.Value[1]; Ref.SlotPitch = pick.Value[2]; Ref.IconSize = pick.Value[3];
+            Ref.TopRowX = pick.Value[4]; Ref.TopRowY = pick.Value[5]; Ref.TopCount = pick.Value[6];
+            var bars = pick.Key;
+            if (votes.Select(v => v.Value[3] + "/" + v.Value[2] + "/" + v.Value[6]).Distinct().Count() > 1) Log("Leitura das barras variou entre quadros — fiquei com a que mais repetiu", LogKind.Info);
+            try { using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(Config.Dir, "barras_inicio.png"), System.Drawing.Imaging.ImageFormat.Png); } catch { }
             if (bars != null) Log(bars, LogKind.Good);
             else Log("Não achei barras de 12 botões separados — usando as posições da 1ª gravação.", LogKind.Info);
             var barRect = Rectangle.FromLTRB(Vision.SlotCenter(f, false, 0).X - f.L(Ref.IconSize), Math.Min(Vision.SlotCenter(f, true, 0).Y, Vision.SlotCenter(f, false, 0).Y) - f.L(Ref.IconSize),
@@ -964,6 +980,11 @@ namespace NvsHunting
             }
             LoadSpellSetup();
             CheckStone(Cap(), true);
+            // 3.39 (09/12 21:54 "ainda não fez outra pedra"): sem ler o número do botão, ele achava que tinha pedra e nunca
+            // criava. Agora tenta criar uma fora de luta — se já tiver, o WoW recusa ("já tem") e ele conta como tendo.
+            if (StoneCount(Cap()) < 0 && !string.IsNullOrEmpty(cfg.KeyMakeStone) && !string.IsNullOrEmpty(cfg.KeyStone))
+            { stoneHave = false; makeStoneNext = DateTime.MinValue; Log("Não consigo ler o número da Pedra de Vida no botão " + cfg.KeyStone + " — vou criar uma (se já tiver, o WoW avisa e eu sigo)", LogKind.Info); }
+            CheckKeyClash();
             if (cfg.HasPetSlot) { ReadShards(Cap()); Log(Shards >= 0 ? "Fragmentos de alma: " + Shards + "/14 (número em cima do botão do pet)" : "Não consegui ler o número de almas em cima do botão do pet (marcado com F8)", Shards >= 0 ? LogKind.Good : LogKind.Info); }
             if (WinOcr.Available || Beacon.Active)
             {
@@ -1534,6 +1555,16 @@ namespace NvsHunting
                 }
                 still = 0;
                 double sp = moved / w; speed = speed < 0 ? sp : speed * 0.6 + sp * 0.4;
+                // 3.39 (pedido de 09/12 21:55: "anda de lado às vezes — ele tem que perceber e ajeitar a câmera"): o farol dá
+                // para onde o personagem olha (fa) e para onde ele andou (a → p). Mais de 35° de diferença = de lado
+                // (tecla A/D presa, câmera torta): solta tudo, põe a câmera atrás e vira de novo para o caminho.
+                if (moved > 0.02 && !double.IsNaN(fa))
+                {
+                    double heading = Math.Atan2(-(p.X - a.X), -(p.Y - a.Y)) * 180 / Math.PI;
+                    double dd = heading - fa; while (dd > 180) dd -= 360; while (dd < -180) dd += 360;
+                    if (Math.Abs(dd) > 35) { if (++sideways >= 2) { sideways = 0; Log(string.Format("Andando de lado ({0:0}° fora do rumo) — solto as teclas e ajeito a câmera", Math.Abs(dd)), LogKind.Warn); CameraReset(); } }
+                    else sideways = 0;
+                }
             }
             journal.Clear();
             // 3.23: se o farol falhar nesse quadro, não usa a posição vazia (dava "Parei a 70 do ponto" e travava a coleira)
@@ -1543,6 +1574,18 @@ namespace NvsHunting
             FaceHome();
             Log(d <= tol + 0.03 ? string.Format("No ponto inicial pelo farol ({0} = {1})", p, home.Value) : string.Format("Parei a {0:0.00} do ponto inicial", d), d <= tol + 0.03 ? LogKind.Good : LogKind.Warn);
             return true;
+        }
+
+        int sideways;
+        DateTime lastCamReset = DateTime.MinValue;
+        // 3.39: solta qualquer tecla presa e aperta a "Visão 1" da câmera do WoW (se marcada nos Ajustes)
+        void CameraReset()
+        {
+            Input.ReleaseAll();
+            if (string.IsNullOrEmpty(cfg.KeyCamera)) { WarnOnce("nocam", "Marque em Ajustes → Descanso a tecla \"Visão 1\" da câmera do WoW (Opções → Atalhos → Câmera) para eu pôr a câmera atrás do personagem quando ela entortar.", 900); return; }
+            if ((DateTime.Now - lastCamReset).TotalSeconds < 3) return;
+            lastCamReset = DateTime.Now;
+            Key(cfg.KeyCamera); Wait(250);
         }
 
         void FaceHome() { if (!double.IsNaN(homeFacing)) TurnToFacing(homeFacing, 8); }
@@ -1869,7 +1912,7 @@ namespace NvsHunting
         {
             double hp = Vision.PlayerHp(f), mana = Vision.PlayerMana(f), pet = Vision.PetHp(f);
             var cur = new[] { hp, mana, pet };
-            var goal = new[] { cfg.RestHpPct / 100.0, Math.Min(0.92, Need(1)), Math.Min(0.92, Need(2)) };
+            var goal = new[] { cfg.RestHpPct / 100.0, ManaFloor > 0 ? ManaFloor : Math.Min(0.92, Need(1)), Math.Min(0.92, Need(2)) };   // 3.39: mana mínima marcada = até ela
             var low = new List<string>();
             for (int i = 0; i < 3; i++)
             {
@@ -2176,6 +2219,7 @@ namespace NvsHunting
             }
             if (any && MeHitForSure) { AttackCurrent(); return; }   // "Só se defender": alvo de vida cheia só com queda grande da minha vida
             if (any) ClearTarget();
+            UseStoneIfLow(Vision.PlayerHp(Cap()));   // 3.39: apanhando sem achar quem — a pedra vale aqui também
             // the attacker may be behind the camera: turn a bit and try again next loop
             Log("Algo está atacando mas o TAB não achou — virando um pouco", LogKind.Warn);
             Shot("tab_nao_achou");
@@ -2192,6 +2236,37 @@ namespace NvsHunting
             return Vision.FindNameplates(f).FirstOrDefault(n =>
                 n.Cy > f.H * 0.22 && (n.X1 - n.X0 + 1) < full * 0.85 && !av.Contains(Scr(f, n.FullCx, n.Cy))
                 && !badSpots.Any(kv => Math.Abs(kv.Key.X - n.FullCx) < f.L(60) && Math.Abs(kv.Key.Y - n.Cy) < f.L(40)));
+        }
+
+        // 3.39 (09/12: o OCR lê "Rastcintc cias rlnic", "Filhotc dc Urubu da", "Andarilho do"…): cada leitura virava um tipo de
+        // mob novo no aprendizado. Junta no nome já conhecido mais parecido (até ~35% das letras diferentes, ou começo igual).
+        string KnownName(string n)
+        {
+            if (string.IsNullOrEmpty(n)) return n;
+            List<KeyValuePair<string, Learning.MobStat>> all; lock (learn.Mobs) all = learn.Mobs.ToList();
+            if (all.Any(kv => string.Equals(kv.Key, n, StringComparison.OrdinalIgnoreCase) && kv.Value.Fights >= 3)) return n;
+            string best = null; double bestD = 1; int bestF = 0;
+            foreach (var kv in all)
+            {
+                if (kv.Value.Fights < 2 || string.Equals(kv.Key, n, StringComparison.OrdinalIgnoreCase)) continue;
+                string a = n.ToLowerInvariant(), b = kv.Key.ToLowerInvariant();
+                double d = Lev(a, b) / (double)Math.Max(a.Length, b.Length);
+                if (a.Length >= 8 && b.StartsWith(a)) d = Math.Min(d, 0.2);          // nome cortado ("Andarilho do")
+                // o quadro do alvo corta nomes compridos: compara com o começo do nome conhecido (mesmo tamanho), com margem maior
+                if (a.Length >= 12 && b.Length > a.Length) d = Math.Min(d, Math.Max(0.0, Lev(a, b.Substring(0, a.Length)) / (double)a.Length - 0.10));
+                if (d < bestD - 0.02 || (Math.Abs(d - bestD) <= 0.02 && kv.Value.Fights > bestF)) { bestD = d; best = kv.Key; bestF = kv.Value.Fights; }
+            }
+            return best != null && bestD <= 0.35 ? best : n;
+        }
+        static int Lev(string a, string b)
+        {
+            var d = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                    d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            return d[a.Length, b.Length];
         }
 
         // A hostile target already selected (aggro / TAB): it is coming to us, never walk.
@@ -2217,6 +2292,7 @@ namespace NvsHunting
             // 3.22/3.23: o nome é lido com o alvo já na mira (a leitura de fundo da 3.14 pegava a tela de antes de mirar)
             string nameNow = null;
             try { nameNow = GameText.ReadTargetName(Cap()); } catch { }
+            nameNow = KnownName(nameNow);   // 3.39: "Rastcintc cias rlnic" → "Rastejante das Planícies" (o nome já conhecido mais parecido)
             fightName = nameNow;
             var ms = learn.Mob(fightName);
             if (!aggro && ms != null)
@@ -2251,7 +2327,7 @@ namespace NvsHunting
             engageAt = DateTime.MinValue;
             if (!Opener()) { fightName = null; return; }
             loopActiveAt = DateTime.MinValue;
-            if (string.IsNullOrEmpty(cfg.KeyChannel)) EnsureLoopOn();   // 3.30: com "Canalizar", a luta começa canalizando
+            if (!ChannelReady(Cap(), 1)) EnsureLoopOn();   // 3.30: com "Canalizar", a luta começa canalizando (3.39: só se a regra deixar)
             Fight(plate);
             JoinXp(2500);   // 3.14b: o EXP deste mob (lido em paralelo com o loot) entra antes de guardar o aprendizado
             if (ms != null)
@@ -2453,6 +2529,8 @@ namespace NvsHunting
         // (senão o 1 cancelaria o feitiço). Tenta de novo se não pegou. false = o mob morreu/foi largado.
         bool NextSpell(string key, bool first = false)
         {
+            // 3.39 (09/12 21:51: vida 35% → 25% na abertura e a pedra não veio — só o laço da luta conferia)
+            UseStoneIfLow(Vision.PlayerHp(Cap()));
             WaitGcd();
             int tries = first ? 4 : 3;
             for (int attempt = 1; attempt <= tries; attempt++)
@@ -2469,12 +2547,16 @@ namespace NvsHunting
                 // menos o tempo de conjurar (lido do jogo) + 0,9 s.
                 int castMs = CastMs(key);
                 var end = DateTime.Now.AddMilliseconds(Math.Max(castMs > 0 ? castMs + 900 : 0, first ? Math.Max(700, cfg.OpenerDelayMs) : Math.Max(700, cfg.SecondDelayMs)));
+                var hardEnd = DateTime.Now.AddMilliseconds((castMs > 0 ? castMs : 1500) + 3500);
                 bool retry = false;
                 while (DateTime.Now < end)
                 {
                     Wait(120);
                     var f = Cap();
                     if (!HostileAlive(f)) return false;
+                    // 3.39 (print 21:59:36: barra "Corrupção 0,3 s" ainda enchendo e o bot já "não pegou — de novo"): apanhando,
+                    // a conjuração atrasa. Com a barra de conjuração na tela, espera ela acabar antes de julgar.
+                    if (Vision.Casting(f) && DateTime.Now < hardEnd) end = Max(end, DateTime.Now.AddMilliseconds(400));
                     if (Landed(key, before, Vision.TargetDebuffSigs(f)))
                     {
                         sigMiss[key] = 0;
@@ -2503,6 +2585,7 @@ namespace NvsHunting
             return true;
         }
         readonly Dictionary<string, int> sigMiss = new Dictionary<string, int>();
+        static DateTime Max(DateTime a, DateTime b) { return a > b ? a : b; }
 
         int OpenerSlot()
         {
@@ -2639,8 +2722,13 @@ namespace NvsHunting
             return false;
         }
 
+        DateTime lastFixFacing = DateTime.MinValue;
         void FixFacing(ref Point? plate, string attackKey)
         {
+            // 3.39 (09/12 22:17: "O alvo precisa estar à sua frente" 4x com o mob no meio da tela): a câmera não está atrás do
+            // personagem — o meio da tela não é a frente dele. Na 2ª vez seguida, ajeita a câmera antes de virar.
+            if ((DateTime.Now - lastFixFacing).TotalSeconds < 15) CameraReset();
+            lastFixFacing = DateTime.Now;
             lastFaceAt = DateTime.Now;
             var f = Cap();
             var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
@@ -3040,17 +3128,15 @@ namespace NvsHunting
                     // 3.37 (print de 09/12 21:37: 2 mobs, largou um com 25% e foi bater no de vida cheia): mob não cura 25% de
                     // uma vez — se a vida do alvo PULA para cima, o alvo mudou (Medo/Sedução no 2º, clique, TAB do WoW).
                     // Volta ao mob machucado com o "último alvo" (G) e confere; se não der, segue no que está.
-                    if (lastHp <= 1.0 && hp > lastHp + 0.25 && DateTime.Now >= swapCheckNext && !string.IsNullOrEmpty(cfg.LastTargetKey))
+                    // 3.39: +15% (era +25%: 66% → 88% às 21:50 passou batido) e volta pelo ReturnToMain (G, plaquinha, TAB)
+                    if (lastHp <= 1.0 && hp > lastHp + 0.15 && DateTime.Now >= swapCheckNext)
                     {
                         swapCheckNext = DateTime.Now.AddSeconds(3);
-                        Log(string.Format("O alvo mudou no meio da luta (mob com {0:0}% virou {1:0}%) — volto ao machucado ({2})", lastHp * 100, hp * 100, cfg.LastTargetKey), LogKind.Warn);
-                        Key(cfg.LastTargetKey); Wait(220);
-                        double back = Vision.TargetHp(Cap());
-                        if (back > 0 && back <= lastHp + 0.10) { Log(string.Format("De volta ao mob com {0:0}%", back * 100), LogKind.Good); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); lastChange = DateTime.Now; continue; }
-                        if (back <= 0) { Key(cfg.LastTargetKey); Wait(220); back = Vision.TargetHp(Cap()); }
-                        if (back > 0 && back <= lastHp + 0.10) { Log(string.Format("De volta ao mob com {0:0}%", back * 100), LogKind.Good); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); lastChange = DateTime.Now; continue; }
+                        Log(string.Format("O alvo mudou no meio da luta (mob com {0:0}% virou {1:0}%) — volto ao machucado", lastHp * 100, hp * 100), LogKind.Warn);
+                        if (ReturnToMain(lastHp, null)) { double back = Vision.TargetHp(Cap()); Log(string.Format("De volta ao mob com {0:0}%", back * 100), LogKind.Good); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); lastChange = DateTime.Now; continue; }
                         Log("Não consegui voltar ao mob machucado — sigo neste", LogKind.Warn);
-                        lastHp = back > 0 ? back : hp; lastChange = DateTime.Now; reapplies = 0; drainOnly = false;
+                        double nowT = Vision.TargetHp(Cap());
+                        lastHp = nowT > 0 ? nowT : hp; lastChange = DateTime.Now; reapplies = 0; drainOnly = false;
                         continue;
                     }
                     if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
@@ -3077,7 +3163,7 @@ namespace NvsHunting
                     if (missing.Count > 0) { if (debuffLowSince == DateTime.MaxValue) debuffLowSince = DateTime.Now; }
                     else debuffLowSince = DateTime.MaxValue;
                     if (debuffLowSince != DateTime.MaxValue && (DateTime.Now - debuffLowSince).TotalSeconds > 1.0
-                        && hp > 0.12 && (DateTime.Now - lastReapply).TotalSeconds > 4 && reapplies < 8)
+                        && hp > 0.25 && (DateTime.Now - lastReapply).TotalSeconds > 4 && reapplies < 8)   // 3.39: era 12% (relançava a Corrupção a 14% e 3%)
                     {
                         lastReapply = DateTime.Now; debuffLowSince = DateTime.MaxValue; reapplies++;
                         Log("Não está no mob: " + string.Join(" e ", missing.ToArray()) + " — aplicando de novo", LogKind.Action);
@@ -3203,7 +3289,7 @@ namespace NvsHunting
                     if (kv.Value.Value.Length == 0) continue;
                     var e = SpellBook.Find(cd, kv.Key); if (e == null) continue;
                     // 3.26: Drenar Vida marcado como "Emergência" também vale (print de 09/12)
-                    if (kv.Value.Key == SpellRole.Emergency && SpellBook.IsDrainLife(e.Name)) { if (lifeK == null) lifeK = kv.Value.Value; anyFin = true; continue; }
+                    if ((kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.Channel) && SpellBook.IsDrainLife(e.Name)) { if (lifeK == null) lifeK = kv.Value.Value; anyFin = true; continue; }   // 3.39: + Canalizar
                     if (kv.Value.Key != SpellRole.Finisher) continue;
                     anyFin = true;
                     if ((e.Name ?? "").IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0) { if (soulK == null) soulK = kv.Value.Value; }
@@ -3524,7 +3610,7 @@ namespace NvsHunting
             if (add == null) return false;
             double pet = Vision.PetHp(f);
             bool usePet = !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
-            string key = usePet ? cfg.KeyPetControl : (Silenced ? "" : cfg.KeyControl);
+            string key = usePet ? cfg.KeyPetControl : (Silenced || IsAttackKey(cfg.KeyControl) ? "" : cfg.KeyControl);
             if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(cfg.LastTargetKey)) { ctlNext = DateTime.Now.AddSeconds(5); return false; }
             Log(usePet ? "2º mob na luta — Sedução da Súcubo nele (" + key + ") e volto ao alvo" : "2º mob na luta — Medo nele (" + key + ") e volto ao alvo", LogKind.Warn);
             Step = usePet ? "Sedução no 2º mob" : "Medo no 2º mob";
@@ -3536,12 +3622,45 @@ namespace NvsHunting
             Key(key);
             if (!usePet) { lastSpellAt = DateTime.Now; int cast = CastMs(key); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700)); }
             else Wait(350);
-            Key(cfg.LastTargetKey); Wait(220);              // volta ao mob principal
-            if (!HostileAlive(Cap())) { Key(cfg.LastTargetKey); Wait(220); }
+            // 3.39 (09/12 21:50 e 22:08: o G deixava o alvo no mob seduzido e o bot jogava 4/3/2 nele): volta e CONFERE
+            // pela vida — o principal é o que estava com mobHp; o controlado está quase cheio
+            if (!ReturnToMain(mobHp, add)) Log("Não consegui voltar ao mob principal depois do controle — não ataco o controlado; procuro o principal", LogKind.Warn);
             ctlNext = DateTime.Now.AddSeconds(usePet ? 14 : 10);
             if (usePet) seduceUntil = DateTime.Now.AddSeconds(14);
             loopActiveAt = DateTime.MinValue; EnsureLoopOn();
             return true;
+        }
+
+        // 3.39: duas funções na mesma tecla (09/12: Medo = ALT+2 = Drenar Vida). Avisa ao iniciar; o controle não usa tecla de ataque.
+        bool IsAttackKey(string k)
+        {
+            if (string.IsNullOrEmpty(k)) return false;
+            var atk = new List<string> { cfg.KeyChannel, cfg.KeyDrainLife, cfg.KeyDrainSoul, cfg.KeyLoop, cfg.KeyStone, cfg.KeyMakeStone, cfg.KeyFunnel, cfg.KeyLifeTap };
+            atk.AddRange(OpenerKeys);
+            return atk.Any(a => !string.IsNullOrEmpty(a) && string.Equals(a.Trim(), k.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+        void CheckKeyClash()
+        {
+            if (IsAttackKey(cfg.KeyControl))
+                WarnOnce("ctlclash", "A tecla do Medo (" + cfg.KeyControl + ") é a mesma de outra magia de ataque — não uso Medo até você trocar em Classe → Medo (o seu era o 6?).", 600);
+        }
+
+        // 3.39: volta ao mob da luta (vida perto de mainHp). Ordem: confere → G → clica na plaquinha com a vida mais parecida
+        // (que não seja a do mob controlado) → TAB até 5x. true = está nele.
+        bool ReturnToMain(double mainHp, Nameplate controlled)
+        {
+            Func<bool> ok = () => { double t = Vision.TargetHp(Cap()); return t > 0 && t <= mainHp + 0.10; };
+            if (ok()) return true;
+            if (!string.IsNullOrEmpty(cfg.LastTargetKey)) { Key(cfg.LastTargetKey); Wait(220); if (ok()) return true; }
+            var f = Cap(); int full = f.L(Ref.NpWidth);
+            var cand = Vision.FindNameplates(f)
+                .Where(n => controlled == null || Math.Abs(n.FullCx - controlled.FullCx) > f.L(40) || Math.Abs(n.Cy - controlled.Cy) > f.L(25))
+                .Select(n => new { n, hp = (n.X1 - n.X0 + 1) / (double)full })
+                .Where(x => x.hp <= mainHp + 0.12)
+                .OrderBy(x => Math.Abs(x.hp - mainHp)).FirstOrDefault();
+            if (cand != null) { ClickAt(Scr(f, cand.n.FullCx, cand.n.Cy), false); ParkMouse(f); Wait(220); if (ok()) { Log("De volta ao mob principal (cliquei na plaquinha dele)", LogKind.Good); return true; } }
+            for (int i = 0; i < 5; i++) { Key("TAB"); Wait(250); if (ok()) { Log("De volta ao mob principal (TAB)", LogKind.Good); return true; } }
+            return false;
         }
 
         // Vida crítica (< 25%), risco alto e sem pedra/cura pronta: Medo no próprio alvo (ganha tempo, os debuffs continuam)
@@ -3555,7 +3674,7 @@ namespace NvsHunting
             lastResortDone = true;
             Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — Medo no mob para ganhar tempo e alarme", me * 100), LogKind.Error);
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
-            if (!string.IsNullOrEmpty(cfg.KeyControl) && !Silenced && !HardCc)
+            if (!string.IsNullOrEmpty(cfg.KeyControl) && !IsAttackKey(cfg.KeyControl) && !Silenced && !HardCc)
             {
                 WaitGcd();
                 Key(cfg.KeyControl); lastSpellAt = DateTime.Now;
@@ -3707,6 +3826,10 @@ namespace NvsHunting
         bool ChannelReady(Frame f, double targetHp)
         {
             if (string.IsNullOrEmpty(cfg.KeyChannel) || targetHp <= 0 || DateTime.Now < channelNext || Silenced || HardCc) return false;
+            // 3.39 (pedido de 09/12 22:24): canaliza só com a vida em 60% ou menos, ou com 2 mobs batendo em nós; senão, varinha
+            double meNow = Vision.PlayerHp(f);
+            bool twoMobs = attackers >= 1 && (MeAttacked || PetAttacked);
+            if (!(meNow >= 0 && meNow <= cfg.ChannelBelowHp / 100.0) && !twoMobs) return false;
             double mana = Vision.PlayerMana(f);
             if (mana >= 0 && mana < 0.04)
             {
@@ -3770,7 +3893,7 @@ namespace NvsHunting
                     if (ek == "frente") { Point? p = null; FixFacing(ref p, key); return false; }
                     if (ek == "alcance") { DropIfOutOfRange(g, ek, null); return false; }
                 }
-                if (checkDebuffs && DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.12 && MissingKeys(Vision.TargetDebuffSigs(g)).Count > 0) return false; }
+                if (checkDebuffs && DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.25 && MissingKeys(Vision.TargetDebuffSigs(g)).Count > 0) return false; }
                 if (!castBarSeen && (DateTime.Now - lastProgress).TotalSeconds > 2.5)
                 {
                     Log("O " + name + " não está pegando — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info);
@@ -3928,6 +4051,7 @@ namespace NvsHunting
                 // 1.75: descansando, enche o que estava baixo até dar para mais uma luta com folga (Need + 10%), não mais até 95% sempre
                 // 3.23: no máximo 92% — barra cheia com o número em cima pode ser lida como 95–96% e nunca "encher"
                 double goal = resting && restLow[i] ? Math.Min(0.92, Need(i) + 0.10) : Math.Min(0.92, Need(i));
+                if (i == 1 && ManaFloor > 0) goal = ManaFloor;     // 3.39: com a mana mínima marcada, descansa só até ela (não +10%)
                 if (DateTime.Now < barIgnoreUntil[i])             // 3.23: leitura dessa barra não subia — ignorada por um tempo
                 {
                     if (i != 1 || ManaFloor <= 0) continue;
@@ -3977,6 +4101,7 @@ namespace NvsHunting
                 {
                     if (cur[i] < 0 || DateTime.Now < barIgnoreUntil[i]) continue;
                     double goal = i == 0 ? LifeGoal : Math.Min(0.92, Need(i) + (restLow[i] ? 0.10 : 0));
+                    if (i == 1 && ManaFloor > 0) goal = ManaFloor;
                     if (cur[i] >= goal) { restRise[i].Reset(cur[i]); continue; }
                     if (i == 0) hpLow = true;
                     restRise[i].See(cur[i]);
@@ -4037,12 +4162,23 @@ namespace NvsHunting
             if (d < 0.002 || per <= 0) return false;
             int got = (int)Math.Round(d * per);
             if (got <= 0) return false;
-            GainXp(got);
-            Log("+" + got + " EXP (pela barra — não achei a linha no chat)", LogKind.Good);
+            // 3.39 (09/12 22:00: "+1 EXP (pela barra)" com "EXP: 215" na tela): o "EXP por nível" aprendido pode estar errado.
+            // Conta pela barra fora do normal (< 30% ou > 3× a mediana das últimas lutas lidas no chat) = usa a mediana.
+            bool est = false;
+            List<int> rg; lock (recentGains) rg = recentGains.OrderBy(x => x).ToList();
+            if (rg.Count >= 3) { int med = rg[rg.Count / 2]; if (got < med * 0.3 || got > med * 3) { got = med; est = true; } }
+            GainXp(got, false);
+            Log("+" + got + " EXP (" + (est ? "estimado pelas últimas lutas" : "pela barra") + " — não achei a linha no chat)", LogKind.Good);
             return true;
         }
 
-        void GainXp(int n) { Xp += n; LastXpGain = n; LastXpAt = DateTime.Now; }
+        readonly List<int> recentGains = new List<int>();
+        void GainXp(int n) { GainXp(n, true); }
+        void GainXp(int n, bool fromChat)
+        {
+            Xp += n; LastXpGain = n; LastXpAt = DateTime.Now;
+            if (fromChat && n > 0) lock (recentGains) { recentGains.Add(n); if (recentGains.Count > 10) recentGains.RemoveAt(0); }
+        }
 
         // 1.80: rede de segurança pelo "EXP: 139" roxo que sobe do mob morto (print do usuário de 06/12).
         // A cada volta do laço: se esse texto aparece e nenhum kill foi contado nos últimos 6 s, o mob morreu sem o bot

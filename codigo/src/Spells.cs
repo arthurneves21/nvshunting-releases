@@ -357,7 +357,7 @@ namespace NvsHunting
             // 3.26 (print de 09/12: Drenar Vida marcado como "Emergência"): o Drenar Vida vale com qualquer um desses papéis
             if (data != null && cfg.KeyDrainLife.Length == 0)
                 foreach (var kv in b)
-                    if ((kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.Finisher) && data.Spells.Any(e => e.Matches(kv.Key) && SpellBook.IsDrainLife(e.Name)))
+                    if ((kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.Channel) && data.Spells.Any(e => e.Matches(kv.Key) && SpellBook.IsDrainLife(e.Name)))   // 3.39: + Canalizar
                     { cfg.KeyDrainLife = kv.Value.Value; break; }
             if (cfg.KeyDrainSoul.Length > 0) msgs.Add("fim do mob " + cfg.KeyDrainSoul);
             if (cfg.KeyDrainLife.Length > 0) msgs.Add("drenar vida " + cfg.KeyDrainLife);

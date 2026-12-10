@@ -472,6 +472,9 @@ namespace NvsHunting
         // 3.31: está canalizando? -1 = sem barra verde de canal; senão quanto falta (1 = começou, 0 = acabando).
         // O canal encolhe da direita para a esquerda e, se o mob bate, pula para a frente — por isso o bot olha a barra.
         static bool IsChannelGreen(int c) { int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c); return g >= 80 && g > b + 40 && g > r * 1.3; }
+        // 3.39: barra de conjuração amarela (print 09/12 21:59: "Corrupção 0,3 s"), mesmo lugar da barra de canal
+        static bool IsCastGold(int c) { int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c); return r >= 150 && g >= 105 && b < 90 && r >= g && r > b * 2; }
+        public static bool Casting(Frame f) { return BarFill(f, Ref.CastBarLeft, Ref.CastBarRight, Ref.CastBarY, IsCastGold, 0, false) >= 0 || ChannelBar(f) >= 0; }
         public static double ChannelBar(Frame f) { return BarFill(f, Ref.CastBarLeft, Ref.CastBarRight, Ref.CastBarY, IsChannelGreen, 0, false); }
 
         public static double PetHp(Frame f) { return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true); }

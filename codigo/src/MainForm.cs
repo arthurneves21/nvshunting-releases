@@ -638,6 +638,7 @@ namespace NvsHunting
             RowLbl("Tecla de comer/beber (opcional)", y); KBox(cfg.RestKey, y, v => cfg.RestKey = v.Trim()); y += 26;
             Toggle("Sentar quando descansar", cfg.SitRest, y, v => cfg.SitRest = v); y += 26;   // 3.28
             RowLbl("Tecla de sentar do WoW", y); KBox(cfg.KeySit, y, v => cfg.KeySit = v.Trim()); y += 26;
+            RowLbl("Tecla \"Visão 1\" da câmera (WoW)", y); KBox(cfg.KeyCamera, y, v => cfg.KeyCamera = v.Trim()); y += 26;   // 3.39
             RowLbl("Tecla da Pedra de Vida/poção", y); KBox(cfg.KeyStone, y, v => cfg.KeyStone = v.Trim()); y += 26;
             Cycler("Usa a pedra com vida abaixo de", y, new[] { 20, 25, 30, 35, 40, 50 }, 3, () => cfg.StoneHp, v => cfg.StoneHp = v, v => v + "%"); y += 26;
             Cycler("Em perigo, usa mais cedo", y, new[] { 0, 50, 60, 70 }, 2, () => cfg.DangerHp, v => cfg.DangerHp = v, v => v == 0 ? "não" : v + "%");
@@ -768,6 +769,8 @@ namespace NvsHunting
             y += 28;
             Cycler("Fim do mob (Drenar)", y, new[] { 10, 15, 20, 25, 30 }, 1, () => cfg.FinisherHp, v => cfg.FinisherHp = v, v => "mob < " + v + "%");
             y += 28; Cycler("Só Drenar Vida (até matar)", y, new[] { 0, 30, 35, 40, 50, 60 }, 3, () => cfg.DrainOnlyHp, v => cfg.DrainOnlyHp = v, v => v == 0 ? "desligado" : "vida < " + v + "%");
+            // 3.39 (pedido de 09/12 22:24): o "Canalizar" (Drenar Vida) só com a vida até X% ou com 2 mobs batendo; senão o loop (varinha)
+            y += 28; Cycler("Canalizar só com vida até", y, new[] { 40, 50, 60, 70, 80, 100 }, 2, () => cfg.ChannelBelowHp, v => cfg.ChannelBelowHp = v, v => v >= 100 ? "sempre" : v + "% (ou 2 mobs)");
             FitCard(c1);
 
             // quando usar
@@ -1858,7 +1861,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.38";
+        public const string Version = "3.39";
         [STAThread]
         static void Main(string[] args)
         {

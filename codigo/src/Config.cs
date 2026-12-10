@@ -105,6 +105,8 @@ namespace NvsHunting
         public int GroupWaitSec = 25;          // 3.00: quanto tempo espera o grupo se separar
         public bool DeathCam = true;
         public bool ObsPrints = true;          // 3.38: prints pequenos em %AppData%\NvsHunting\prints (a cada 20 s e nos momentos importantes), últimos 300
+        public int ChannelBelowHp = 60;        // 3.39: Canalizar (Drenar Vida) só com a vida nisso ou menos, ou com 2 mobs batendo
+        public string KeyCamera = "";          // 3.39: tecla do WoW "Visão 1" da câmera (Atalhos → Câmera) — põe a câmera atrás do personagem
         public bool ControlAdds = true;          // 3.16: 2º mob na luta → Sedução do pet (ou Medo) nele
         public string KeyControl = "6";          // 3.16: Medo (o usuário: "medo fica no 6"); também vem do papel "Controle" na caixa de magias
         public string KeyPetControl = "UP";      // 3.16: Sedução da Súcubo ("fica na seta para cima")           // 3.11: câmera de morte (vídeo dos últimos 30 s em Vídeos\Nvs Hunting)
@@ -216,6 +218,8 @@ namespace NvsHunting
                 sb.AppendLine("RestManaPct=" + RestManaPct);
                 sb.AppendLine("DeathCam=" + DeathCam);
                 sb.AppendLine("ObsPrints=" + ObsPrints);
+                sb.AppendLine("ChannelBelowHp=" + ChannelBelowHp);
+                sb.AppendLine("KeyCamera=" + KeyCamera);
                 sb.AppendLine("ControlAdds=" + ControlAdds);
                 sb.AppendLine("KeyControl=" + KeyControl);
                 sb.AppendLine("KeyPetControl=" + KeyPetControl);
@@ -327,6 +331,8 @@ namespace NvsHunting
                 if (kv.TryGetValue("GroupWaitSec", out v) && int.TryParse(v, out n)) c.GroupWaitSec = Math.Max(5, Math.Min(120, n));
                 if (kv.TryGetValue("DeathCam", out v) && bool.TryParse(v, out b)) c.DeathCam = b;
                 if (kv.TryGetValue("ObsPrints", out v) && bool.TryParse(v, out b)) c.ObsPrints = b;
+                if (kv.TryGetValue("ChannelBelowHp", out v) && int.TryParse(v, out n)) c.ChannelBelowHp = Math.Max(0, Math.Min(100, n));
+                if (kv.TryGetValue("KeyCamera", out v)) c.KeyCamera = v.Trim();
                 if (kv.TryGetValue("ControlAdds", out v) && bool.TryParse(v, out b)) c.ControlAdds = b;
                 if (kv.TryGetValue("KeyControl", out v)) c.KeyControl = v.Trim();
                 if (kv.TryGetValue("KeyPetControl", out v)) c.KeyPetControl = v.Trim();
