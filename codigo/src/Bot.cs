@@ -279,6 +279,7 @@ namespace NvsHunting
         void Log(string msg, LogKind k = LogKind.Info)
         {
             var h = OnLog; if (h != null) h(msg, k);
+            if (k != LogKind.Info && state == RunState.Running) ObsPrint(k.ToString());
             lock (recent)
             {
                 recent.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + msg, k));
@@ -448,6 +449,7 @@ namespace NvsHunting
                 if (f != null)
                 {
                     Sense(f); FeedRadar(f); lastFrame = f;
+                    if (cfg.ObsPrints && DateTime.Now >= obsNext) ObsPrint("tela");
                     if (cfg.DeathCam) DeathCam.Feed(f, Snap, Step, RiskLive ? Risk : -1);   // 3.11: câmera de morte (últimos ~35 s)
                     return f;
                 }
@@ -457,6 +459,44 @@ namespace NvsHunting
         }
 
         Frame lastFrame;
+
+        // 3.38 (pedido de 09/12: "assista minha tela por uma hora" — o WoW não pode ser visto pelo acesso à tela):
+        // o bot guarda um print pequeno (960 px, JPG) do que ELE vê, a cada 20 s e em cada ação/aviso do Ao vivo, em
+        // %AppData%\NvsHunting\prints. O nome tem o horário (HHmmss.f) igual ao do ao_vivo_ultima.txt. Fica só com os 300 últimos.
+        DateTime obsNext = DateTime.MinValue, obsLast = DateTime.MinValue;
+        int obsSaved;
+        static string ObsDir { get { return System.IO.Path.Combine(Config.Dir, "prints"); } }
+        void ObsPrint(string tag)
+        {
+            var f = lastFrame;
+            if (f == null || !cfg.ObsPrints) return;
+            var now = DateTime.Now;
+            if ((now - obsLast).TotalMilliseconds < 1500) return;
+            obsLast = now; obsNext = now.AddSeconds(20);
+            string name = now.ToString("HHmmss.f") + "_" + new string((tag ?? "").Where(char.IsLetterOrDigit).Take(24).ToArray()) + ".jpg";
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    System.IO.Directory.CreateDirectory(ObsDir);
+                    using (var full = f.Crop(0, 0, f.W, f.H))
+                    using (var small = new System.Drawing.Bitmap(960, (int)Math.Round(960.0 * f.H / f.W)))
+                    {
+                        using (var g = System.Drawing.Graphics.FromImage(small)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; g.DrawImage(full, 0, 0, small.Width, small.Height); }
+                        var enc = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                        var ep = new System.Drawing.Imaging.EncoderParameters(1);
+                        ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 72L);
+                        small.Save(System.IO.Path.Combine(ObsDir, name), enc, ep);
+                    }
+                    if (Interlocked.Increment(ref obsSaved) % 25 == 0)
+                    {
+                        var all = new System.IO.DirectoryInfo(ObsDir).GetFiles("*.jpg").OrderByDescending(x => x.LastWriteTime).Skip(300).ToList();
+                        foreach (var x in all) { try { x.Delete(); } catch { } }
+                    }
+                }
+                catch { }
+            });
+        }
         bool InCombat { get { return (DateTime.Now - lastCombatFlash).TotalSeconds < 2.5; } }
         // Atacado DE NOVO depois do último kill (vida sua ou do pet caindo agora). O "em combate" (faixa vermelha)
         // continua aceso uns segundos depois de todo kill e NÃO serve para decidir loot — bug de 05/12: o loot
