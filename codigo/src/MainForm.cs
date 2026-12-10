@@ -341,7 +341,7 @@ namespace NvsHunting
         readonly ListBox log = new SmoothList();
         readonly Panel settings = new Panel(), routePanel = new Panel(), classPanel = new Panel();
         Panel host;   // onde os Lbl/Box/KBox/Check entram (o cartão aberto agora)
-        readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton(), btnDeath = new FlatButton();
+        readonly FlatButton btnStart = new FlatButton(), btnPause = new FlatButton(), btnStop = new FlatButton(), btnDeath = new FlatButton(), btnReset = new FlatButton();
         string deathVideo; DateTime deathCheckAt = DateTime.MinValue;
         void OpenDeathVideo()
         {
@@ -404,8 +404,15 @@ namespace NvsHunting
             });
             Btn(btnStop, "Parar", "\uE71A", Theme.Red, new Rectangle(26 + 2 * (bw + 6), by, bw, 28), (s, e) => bot.Stop());
             // 3.11: abre o vídeo da última morte (aparece quando existe um)
-            Btn(btnDeath, "Última morte", "\uE714", Theme.Red, new Rectangle(14 + CW - 12 - 116, StatusTop + 8, 116, 22), (s, e) => OpenDeathVideo());
+            Btn(btnDeath, "Última morte", "\uE714", Theme.Red, new Rectangle(14 + CW - 12 - 64 - 6 - 116, StatusTop + 8, 116, 22), (s, e) => OpenDeathVideo());
             btnDeath.Font = Theme.F(7.5f, FontStyle.Bold); btnDeath.Visible = false;
+            // 3.47 (pedido de 10/12 01:13): zerar o tempo/mobs/EXP da caçada — a de antes fica no Histórico
+            Btn(btnReset, "Zerar", "\uE72C", Theme.Amber, new Rectangle(14 + CW - 12 - 64, StatusTop + 8, 64, 22), (s, e) =>
+            {
+                if (MessageBox.Show(this, "Zerar a caçada? O tempo, os mobs, a EXP e o loot recomeçam do zero.\nOs números de agora ficam guardados no Histórico.", "Nvs Hunting", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                bot.ResetHunt(); Invalidate();
+            });
+            btnReset.Font = Theme.F(7.5f, FontStyle.Bold);
             foreach (var bb in new[] { btnStart, btnPause, btnStop }) bb.Font = Theme.F(8.5f, FontStyle.Bold);
 
             log.Bounds = new Rectangle(16, LogTop + 36, CW - 4, LiveH - 30 - (LogTop + 36) - 4);
@@ -496,6 +503,7 @@ namespace NvsHunting
             log.Visible = live;
             foreach (var bb in new Control[] { btnStart, btnPause, btnStop }) bb.Visible = live;
             btnDeath.Visible = live && deathVideo != null;
+            btnReset.Visible = live;
             settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; classPanel.Visible = tab == 3 && !compact;
             var panel = tab == 1 ? settings : tab == 2 ? routePanel : tab == 3 ? classPanel : null;
             var wa = Screen.FromControl(this).WorkingArea;
@@ -1363,7 +1371,7 @@ namespace NvsHunting
                 using (var b = new SolidBrush(Color.FromArgb((int)(120 * (1 - ph)), sc))) g.FillEllipse(b, dx - 4 - 5 * ph, dy - 4 - 5 * ph, 8 + 10 * ph, 8 + 10 * ph);
             }
             using (var b = new SolidBrush(sc)) g.FillEllipse(b, dx - 4, dy - 4, 8, 8);
-            using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(StateLine(st), f, b, new RectangleF(38, StatusTop + 9, CW - 40 - (btnDeath.Visible ? 124 : 0), 16), nowrap);
+            using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(StateLine(st), f, b, new RectangleF(38, StatusTop + 9, CW - 40 - 70 - (btnDeath.Visible ? 122 : 0), 16), nowrap);
             string big = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
             using (var f = Theme.F(12f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(big, f, b, new RectangleF(24, StatusTop + 26, CW - 20, 24), nowrap);
             var parts = new List<string>();
@@ -1861,7 +1869,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.46";
+        public const string Version = "3.47";
         [STAThread]
         static void Main(string[] args)
         {

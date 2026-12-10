@@ -249,6 +249,20 @@ namespace NvsHunting
             catch { }
         }
 
+        // 3.47 (pedido de 10/12 01:13: "botão para resetar o tempo etc. de caçada"): guarda a caçada de agora no Histórico e
+        // recomeça tempo, mobs, EXP, loot e contadores do zero — rodando, pausado ou parado (e o próximo Iniciar não "continua" a antiga)
+        public void ResetHunt()
+        {
+            try { History.Save(CurrentHunt()); } catch { }
+            try { if (System.IO.File.Exists(ResumePath)) System.IO.File.Delete(ResumePath); } catch { }
+            bool run = clock.IsRunning; clock.Reset(); if (run) clock.Start(); clockBase = TimeSpan.Zero;
+            huntStart = state == RunState.Stopped ? default(DateTime) : DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
+            Kills = 0; Xp = 0; Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; levelUps = 0;
+            StonesUsed = 0; StonesMade = 0; FunnelsUsed = 0; SoulsDrained = 0; lifeTaps = 0;
+            lock (killTimes) killTimes.Clear();
+            Log("Caçada zerada — tempo, mobs, EXP e loot recomeçam do zero (a anterior ficou no Histórico)", LogKind.Good);
+        }
+
         public void Pause()
         {
             if (state != RunState.Running) return;
