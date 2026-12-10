@@ -329,24 +329,33 @@ local function bagText()
   return s
 end
 local vAcc, vDirty, vAnchor = 0, true, nil
+-- 3.35: 1ª versão (3.34) não apareceu no jogo dele: a mochila pode não ter GetID 0 no cliente do Forever.
+-- Agora: mochila (GetBagID/GetID = 0) > qualquer bolsa aberta > mochila aberta sem quadro conhecido (canto de baixo à direita).
 local function bagFrame()
   if ContainerFrameCombinedBags and ContainerFrameCombinedBags:IsShown() then return ContainerFrameCombinedBags end
+  local any
   for i = 1, (NUM_CONTAINER_FRAMES or 13) do
     local f = _G[""ContainerFrame"" .. i]
-    if f and f:IsShown() and f:GetID() == 0 then return f end
+    if f and f:IsShown() then
+      local id = (f.GetBagID and f:GetBagID()) or f:GetID()
+      if id == 0 then return f end
+      any = any or f
+    end
   end
+  if any then return any end
+  if IsBagOpen and IsBagOpen(0) then return UIParent end
 end
 V.D = CreateFrame(""Frame"")
 V.D:RegisterEvent(""BAG_UPDATE""); V.D:RegisterEvent(""GET_ITEM_INFO_RECEIVED""); V.D:RegisterEvent(""PLAYER_ENTERING_WORLD"")
 V.D:SetScript(""OnEvent"", function() vDirty = true end)
-V.D:SetScript(""OnUpdate"", function(_, el)
-  vAcc = vAcc + el
-  if vAcc < 0.25 then return end
-  vAcc = 0
+local vErr = false
+local function vTick()
   local bf = bagFrame()
   if not bf then V:Hide(); vAnchor = nil; return end
   if vAnchor ~= bf then
-    vAnchor = bf; V:ClearAllPoints(); V:SetPoint(""TOPRIGHT"", bf, ""TOPLEFT"", -2, -4)
+    vAnchor = bf; V:ClearAllPoints()
+    if bf == UIParent then V:SetPoint(""BOTTOMRIGHT"", UIParent, ""BOTTOMRIGHT"", -260, 140)
+    else V:SetPoint(""TOPRIGHT"", bf, ""TOPLEFT"", -2, -4) end
   end
   if vDirty or not V:IsShown() then
     vDirty = false
@@ -354,6 +363,17 @@ V.D:SetScript(""OnUpdate"", function(_, el)
     if ok then VT:SetText(s); V:SetSize(VT:GetStringWidth() + 16, VT:GetStringHeight() + 14) end
   end
   V:Show()
+end
+V.D:SetScript(""OnUpdate"", function(_, el)
+  vAcc = vAcc + el
+  if vAcc < 0.25 then return end
+  vAcc = 0
+  local ok, e = pcall(vTick)
+  if not ok and not vErr then vErr = true; print(""|cffb48cffNvs Hunting|r: erro no valor da bolsa: "" .. tostring(e)) end
+end)
+local vHello = false
+V.D:HookScript(""OnEvent"", function(_, ev)
+  if ev == ""PLAYER_ENTERING_WORLD"" and not vHello then vHello = true; print(""|cffb48cffNvs Hunting|r: valor da bolsa ligado (abra a mochila ou digite /nvs bolsa)."") end
 end)
 NvsBagText = bagText
 ";
