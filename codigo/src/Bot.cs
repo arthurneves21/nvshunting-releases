@@ -3842,7 +3842,15 @@ namespace NvsHunting
             }
             // 3.39 (09/12 21:50 e 22:08: o G deixava o alvo no mob seduzido e o bot jogava 4/3/2 nele): volta e CONFERE
             // pela vida — o principal é o que estava com mobHp; o controlado está quase cheio
-            if (!ReturnToMain(mobHp, add)) Log("Não consegui voltar ao mob principal depois do controle — não ataco o controlado; procuro o principal", LogKind.Warn);
+            bool back = ReturnToMain(mobHp, add);
+            if (!back) Log("Não consegui voltar ao mob principal depois do controle — não ataco o controlado; procuro o principal", LogKind.Warn);
+            // 3.51 (pedido de 10/12 17:39): com o Medo o pet ia atrás do mob que fugiu, puxava outros e às vezes morria.
+            // Já de volta ao principal: "Atacar" do pet (SHIFT+F1) nele. Só aqui — o pet atacar primeiro continua fora.
+            if (!usePet && back && !string.IsNullOrEmpty(cfg.KeyPetAttack) && Vision.PetHp(Cap()) > 0)
+            {
+                Key(cfg.KeyPetAttack);
+                Log("Pet: atacar o mob principal (" + cfg.KeyPetAttack + ") — não vai atrás do que fugiu com o Medo", LogKind.Action);
+            }
             ctlNext = DateTime.Now.AddSeconds(usePet ? 14 : 10);
             if (usePet && seduceUntil < DateTime.Now.AddSeconds(14)) seduceUntil = DateTime.Now.AddSeconds(14);
             loopActiveAt = DateTime.MinValue; EnsureLoopOn();

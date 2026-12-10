@@ -24,7 +24,7 @@ As preferências de trabalho e de conversa do usuário estão em `docs/instrucoe
 - Teclas dele: W frente, S trás, **Q/E giram**, A/D andam de lado, 3 = ataque inicial (instantâneo, debuff), 2 = segundo ataque, 1 = varinha em loop (apertar de novo desliga), F = interagir, G = último inimigo, TAB.
 - Comportamento: modo "Só se defender" (ataca quem bate nele/no pet) ou caçar sozinho (puxa mob isolado dentro da distância, descansa se vida/mana/pet não aguentam mais um, olha em volta com E a cada 25 s); não roubar mob de outro jogador; buff (tecla 0) e pet só parado; nada interrompe luta/loot.
 - Loot: "Mover por clique" ligado no WoW — G (corpo) + F anda sozinho até o corpo; o bot volta desfazendo os movimentos. Ver HANDOFF 1.36–1.42.
-- O usuário pediu para REMOVER o pet atacar primeiro (CTRL+1): não recolocar sem ele pedir.
+- O usuário pediu para REMOVER o pet atacar primeiro (CTRL+1): não recolocar sem ele pedir. Exceção pedida em 10/12 (3.51): depois do Medo no 2º mob, o "Atacar" do pet (SHIFT+F1, tecla dele) manda o pet de volta ao mob principal.
 - Antes de dizer que algo funciona: build com código de saída real; "não verificado no jogo" até ver vídeo/print dele (não existe mais pasta de sessão — ele não quer).
 
 ## Build

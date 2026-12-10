@@ -129,6 +129,7 @@ namespace NvsHunting
         public string SpellBinds = "";       // WARLOCK|Corrupção=debuff:3¦...
         public string WowDir = "";           // pasta do WoW (para achar o WTF com a lista)
         public string KeyAttacks = "";       // magias "Ataque" (uma vez na abertura, depois dos debuffs)
+        public string KeyPetAttack = "SHIFT+F1"; // 3.51 (pedido de 10/12 17:39; tecla dita por ele: SHIFT+F1): "Atacar" do pet — SÓ depois do Medo no 2º mob, para o pet voltar ao principal (o pet atacar primeiro continua fora)
         public string KeyPet = "";           // 1.91: magia de invocar o pet (Classe e magias → Invocar pet); vazio = clique no ícone marcado (F8)
         public string KeyEmerg = "";
         public string KeyMakeStone = "";     // 1.92: Criar Pedra de Vida (fora de luta, sem pedra e com alma)         // magia de "Emergência" (cura) com a vida baixa
@@ -242,6 +243,7 @@ namespace NvsHunting
                 sb.AppendLine("KeyAttacks=" + KeyAttacks);
                 sb.AppendLine("KeyEmerg=" + KeyEmerg);
                 sb.AppendLine("KeyPet=" + KeyPet);
+                sb.AppendLine("KeyPetAttack=" + KeyPetAttack);
                 sb.AppendLine("KeyMakeStone=" + KeyMakeStone);
                 sb.AppendLine("HuntRange=" + HuntRange);
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
@@ -361,6 +363,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("KeyAttacks", out v)) c.KeyAttacks = v.Trim();
                 if (kv.TryGetValue("KeyEmerg", out v)) c.KeyEmerg = v.Trim();
                 if (kv.TryGetValue("KeyPet", out v)) c.KeyPet = v.Trim();
+                if (kv.TryGetValue("KeyPetAttack", out v)) c.KeyPetAttack = v.Trim();
                 if (kv.TryGetValue("KeyMakeStone", out v)) c.KeyMakeStone = v.Trim();
                 if (kv.TryGetValue("DrainSoulEvery", out v) && int.TryParse(v, out n)) c.DrainSoulEvery = Math.Max(1, Math.Min(50, n));
                 if (kv.TryGetValue("ClickMoveLoot", out v) && bool.TryParse(v, out b)) c.ClickMoveLoot = b;
