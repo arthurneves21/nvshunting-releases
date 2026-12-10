@@ -162,7 +162,7 @@ namespace NvsHunting
         Bitmap buffIcon;              // what the buff looks like
         Learning learn = Learning.Load();   // alcance, velocidade e ícones aprendidos jogando
         double rangeBase = double.NaN; // icon colour ratio of the opener with no out-of-range tint
-        DateTime lastCombatFlash = DateTime.MinValue, petMissingSince = DateTime.MaxValue, deadSince = DateTime.MaxValue;
+        DateTime lastCombatFlash = DateTime.MinValue, petMissingSince = DateTime.MaxValue, deadSince = DateTime.MaxValue, hpGoneSince = DateTime.MaxValue;
         DateTime nextBuffCheck = DateTime.MinValue, buffRetryAfter = DateTime.MinValue, petRetryAfter = DateTime.MinValue;
         bool buffOn = true;
         MapPos? home;
@@ -694,9 +694,23 @@ namespace NvsHunting
                     if (drop >= 0.04) lastMeHitStrong = now;
                 }   // queda grande de verdade (não tremida da leitura)
             }
-            if (hp < 0) { if (deadSince == DateTime.MaxValue) deadSince = DateTime.Now; }
-            else deadSince = DateTime.MaxValue;
             double mana = Vision.PlayerMana(f);
+            // 3.48 (10/12 11:29: parou "morto" com 50 de 2.780 de vida — a barra de ~2% não é lida — e a mana em 2–3% SUBINDO;
+            // gravou um lugar perigoso e uma morte falsa). Morto no WoW fica com a mana zerada (vídeos das mortes de 09/12 e 10/12:
+            // "0 / 2.500" nas duas barras). Agora morte = sem barra de vida E sem barra de mana. Rede de segurança: sem barra de
+            // vida por mais de 20 s conta como morte mesmo com mana (vivo com 2% a vida volta a aparecer antes disso).
+            if (hp < 0)
+            {
+                if (hpGoneSince == DateTime.MaxValue) hpGoneSince = DateTime.Now;
+                if (mana < 0 || (DateTime.Now - hpGoneSince).TotalSeconds > 20)
+                { if (deadSince == DateTime.MaxValue) deadSince = mana < 0 ? DateTime.Now : hpGoneSince; }
+                else
+                {
+                    if (deadSince != DateTime.MaxValue) deadSince = DateTime.MaxValue;
+                    WarnOnce("hpfina", string.Format("Não leio a barra de vida (vida muito baixa?) — a mana está em {0:0}%, então estou vivo: sigo", mana * 100), 30);
+                }
+            }
+            else { hpGoneSince = DateTime.MaxValue; deadSince = DateTime.MaxValue; }
             TrackLevel(f);
             var s = new Sensors
             {
@@ -1110,7 +1124,16 @@ namespace NvsHunting
         {
             if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(15); ReadShards(f); }
             if (DateTime.Now >= nextLabelBase) { nextLabelBase = DateTime.Now.AddSeconds(20); MeasureLabelBase(f); }
-            if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available) { LootSweep(); return true; }
+            // 3.48: a volta do loot (corpos que ficaram na luta) só sai com vida e mana nos mínimos de caça — antes de descansar
+            // ela andava até o corpo quase morto; agora descansa primeiro (o descanso abaixo) e pega depois. Mesma volta de sempre
+            // (G + F, um corpo, e volta desfazendo o caminho) — não procura mais longe.
+            if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available)
+            {
+                double meS = Vision.PlayerHp(f), mnS = Vision.PlayerMana(f);
+                bool fit = (meS < 0 || meS >= cfg.RestHpPct / 100.0) && (mnS < 0 || mnS >= cfg.RestManaPct / 100.0) && !MustFightNow;
+                if (fit) { LootSweep(); return true; }
+                WarnOnce("sweepwait", "Loot que ficou para trás: pego depois de descansar", 60);
+            }
             lootPending = WinOcr.Available ? lootPending : 0;
             // 2.14: na rota, depois da luta DESCANSA ONDE ESTÁ antes de andar (pedido de 08/12: "só para pra descansar quando
             // chega no waypoint; se lá tiver nascido mob, vai ter mais uma luta sem vida"); e não desfaz o caminho até onde
@@ -1368,6 +1391,22 @@ namespace NvsHunting
         // Saída em escada, cada vez mais aberta e alternando o lado: pula → contorna pela direita (50°, 1 s) →
         // pela esquerda (80°, 1,6 s) → pela direita (110°, 2,2 s) → desiste. Tudo vai para o diário (a volta refaz).
         // Depois de cada contorno quem chamou vira de novo para o mob (WalkIntoRange mira pela plaquinha a cada passo).
+        // 3.48 (print de 10/12 11:42: pedra/morro alto no caminho da rota — ele ficava travado): na rota/volta, cada vez que
+        // não sai do lugar a saída abre mais, alternando o lado: pula + 45° direita 0,5 s (o que já fazia) → 60° esquerda 1,2 s →
+        // 90° direita 2 s → 120° esquerda 2,5 s → desiste (antes desistia na 3ª). Depois de cada uma o laço vira de novo para o
+        // ponto. Não muda nada para morro que ele já sobe: só entra quando as coordenadas não mudam.
+        static readonly int[] escDeg = { 45, -60, 90, -120 }, escMs = { 500, 1200, 2000, 2500 };
+        bool PathEscape(int still, DateTime walkStart)
+        {
+            if (still > escDeg.Length) return false;
+            Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }   // pula o obstáculo
+            int d = escDeg[still - 1];
+            if (still >= 2) Log("Obstáculo no caminho — contornando pela " + (d > 0 ? "direita" : "esquerda") + " (" + still + "ª tentativa)", LogKind.Action);
+            TurnMs(Math.Sign(d) * (int)(Math.Abs(d) / cfg.TurnDegPerSec * 1000));
+            WalkW(escMs[still - 1], walkStart);
+            return true;
+        }
+
         bool StuckAfterWalk(int ms)
         {
             // 06/12 (v1.60): na 1.54 a cena "parada" sozinha já contava como preso — em grama escura/árvores balançando
@@ -1546,9 +1585,7 @@ namespace NvsHunting
                 }
                 if (moved < 0.02)
                 {
-                    if (++still >= 3) { Log("Preso voltando pelo mapa — parei aqui", LogKind.Warn); break; }
-                    Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }   // pula o obstáculo
-                    Hold(still == 1 ? cfg.TurnRightKey : cfg.TurnLeftKey, (int)(45 / cfg.TurnDegPerSec * 1000));
+                    if (!PathEscape(++still, walkStart)) { Log("Preso voltando pelo mapa — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
                     continue;
                 }
                 still = 0;
@@ -1602,10 +1639,7 @@ namespace NvsHunting
                 double moved = a.Dist(p);
                 if (moved < 0.005)
                 {
-                    if (++still >= 3) { Log("Preso voltando pelo farol — parei aqui", LogKind.Warn); break; }
-                    Input.Down("W"); try { Wait(80); Key("SPACE"); Wait(620); } finally { Input.Up("W"); }   // pula o obstáculo
-                    TurnMs((still == 1 ? 1 : -1) * (int)(45 / cfg.TurnDegPerSec * 1000));
-                    WalkW(500, walkStart);
+                    if (!PathEscape(++still, walkStart)) { Log("Preso voltando pelo farol — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
                     continue;
                 }
                 still = 0;
@@ -4668,7 +4702,9 @@ namespace NvsHunting
             var fl = Cap(); double meL = Vision.PlayerHp(fl), mnL = Vision.PlayerMana(fl);
             if ((meL >= 0 && meL < 0.30) || (mnL >= 0 && mnL < 0.15))
             {
-                Log(string.Format("Vida {0:0}% / mana {1:0}% — não vou até o corpo agora (risco de pegar outro mob); deixo esse loot", meL * 100, mnL * 100), LogKind.Warn);
+                // 3.48: não abandona mais — fica para a volta do loot, que só sai depois de descansar até os mínimos
+                if (WinOcr.Available) lootPending++;
+                Log(string.Format("Vida {0} / mana {1:0}% — não vou até o corpo agora (risco de pegar outro mob); pego depois de descansar", meL >= 0 ? (meL * 100).ToString("0") + "%" : "baixa", mnL * 100), LogKind.Warn);
                 return;
             }
             bool[][] before = WinOcr.Available ? GameText.ChatInk(Cap()) : null;
