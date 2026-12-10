@@ -1796,11 +1796,12 @@ namespace NvsHunting
             var low = new List<string>();
             for (int i = 0; i < 3; i++)
             {
-                if (cur[i] < 0 || DateTime.Now < barIgnoreUntil[i] || cur[i] >= goal[i]) { travelRise[i].Reset(cur[i]); continue; }
+                bool underFloor = i == 1 && cur[i] >= 0 && cur[i] < ManaFloor;   // 3.32: o piso de mana do usuário nunca é ignorado
+                if (cur[i] < 0 || (DateTime.Now < barIgnoreUntil[i] && !underFloor) || cur[i] >= goal[i]) { travelRise[i].Reset(cur[i]); continue; }
                 travelRise[i].See(cur[i]);
                 // 3.23: mesma autoconferência do descanso — mana/pet parados por 45 s = leitura errada: ignora só ela
                 // (a vida nunca é ignorada: não anda pela rota com a vida baixa)
-                if (i > 0 && travelWaitSince != DateTime.MinValue && travelRise[i].StillSec > 45)
+                if (i > 0 && !underFloor && travelWaitSince != DateTime.MinValue && travelRise[i].StillSec > 45)
                 {
                     barIgnoreUntil[i] = DateTime.Now.AddMinutes(5); travelRise[i].Reset(cur[i]);
                     Log("Autoconferência: a " + ResName[i] + " ficou em " + (int)(cur[i] * 100) + "% por 45 s sem subir — ignoro essa leitura por 5 min", LogKind.Warn);
@@ -1820,6 +1821,7 @@ namespace NvsHunting
             if ((DateTime.Now - travelWaitSince).TotalMinutes > 10)
             {
                 if (hp >= 0 && hp < goal[0] && DateTime.Now >= barIgnoreUntil[0]) WarnOnce("hp10r", "Descansando há 10 min antes de andar e a vida ainda não chegou — não ando pela rota com a vida baixa; confira o WoW.", 300);
+                else if (mana >= 0 && mana < ManaFloor) WarnOnce("mana10r", "Descansando há 10 min antes de andar e a mana ainda está abaixo dos " + cfg.RestManaPct + "% que você marcou — não ando; confira o WoW.", 300);
                 else { Log("Descansei 10 min e não encheu — sigo a rota assim mesmo", LogKind.Warn); travelWaitSince = DateTime.MinValue; return true; }
             }
             Step = "Descansando antes de andar: " + string.Join(" · ", low.ToArray());
@@ -3777,21 +3779,43 @@ namespace NvsHunting
             return n;
         }
 
+        // 3.32: piso de mana dos Ajustes (0 = Auto, sem piso)
+        double ManaFloor { get { return cfg.RestManaPct > 0 ? cfg.RestManaPct / 100.0 : 0; } }
+
+        // 3.32: com o "Descansar antes de puxar" desligado, só o piso de mana segura o próximo mob
+        bool ManaFloorOk(Frame f)
+        {
+            if (ManaFloor <= 0) return true;
+            double m = Vision.PlayerMana(f);
+            if (m < 0) { WarnOnce("manaread", "Não acho a barra de mana (azul embaixo da vida) — o \"Só caça com mana acima de " + cfg.RestManaPct + "%\" não tem como valer; me mande um print.", 300); return true; }
+            if (m >= ManaFloor) return true;
+            Step = "Esperando mana: " + (int)(m * 100) + "% → " + cfg.RestManaPct + "%";
+            SitIfResting();
+            return false;
+        }
+
         // true = pode puxar. false = descansando (Step mostra o porquê).
         bool ReadyToPull(Frame f)
         {
-            if (!cfg.RestBeforePull) { resting = false; return true; }
+            // 3.32 (09/12 "mesmo marcando para não caçar com menos de 60% de mana, ele está buscando mob"): o piso de mana
+            // dos Ajustes vale sempre — antes, com o "Descansar antes de puxar" desligado, ele era pulado inteiro
+            if (!cfg.RestBeforePull) { resting = false; return ManaFloorOk(f); }
             var cur = new[] { Vision.PlayerHp(f), Vision.PlayerMana(f), Vision.PetHp(f) };
+            if (ManaFloor > 0 && cur[1] < 0) WarnOnce("manaread", "Não acho a barra de mana (azul embaixo da vida) — o \"Só caça com mana acima de " + cfg.RestManaPct + "%\" não tem como valer; me mande um print.", 300);
             var low = new List<string>();
             bool any = false;
             double etaMax = 0;
             for (int i = 0; i < 3; i++)
             {
                 if (cur[i] < 0) continue;                        // barra não achada: não trava a caçada por ela
-                if (DateTime.Now < barIgnoreUntil[i]) continue;   // 3.23: leitura dessa barra não subia — ignorada por um tempo
                 // 1.75: descansando, enche o que estava baixo até dar para mais uma luta com folga (Need + 10%), não mais até 95% sempre
                 // 3.23: no máximo 92% — barra cheia com o número em cima pode ser lida como 95–96% e nunca "encher"
                 double goal = resting && restLow[i] ? Math.Min(0.92, Need(i) + 0.10) : Math.Min(0.92, Need(i));
+                if (DateTime.Now < barIgnoreUntil[i])             // 3.23: leitura dessa barra não subia — ignorada por um tempo
+                {
+                    if (i != 1 || ManaFloor <= 0) continue;
+                    goal = ManaFloor;                               // 3.32: ...mas o piso de mana escolhido pelo usuário nunca é ignorado
+                }
                 if (i == 0) goal = LifeGoal;                       // vida: o número que o usuário escolheu (padrão 70%) ou o que o mob pede (3.16)
                 if (cur[i] < goal)
                 {
@@ -3829,7 +3853,7 @@ namespace NvsHunting
                 // ele desligava TODO o descanso por 5 min. Agora: mana ou pet baixos que não sobem 1% em 45 s = leitura errada,
                 // e só ELA é ignorada por 5 min. A VIDA nunca é ignorada (puxar com a vida baixa de verdade mata): parada,
                 // ele avisa e continua descansando.
-                bool hpLow = false;
+                bool hpLow = false, floorLow = ManaFloor > 0 && cur[1] >= 0 && cur[1] < ManaFloor;
                 for (int i = 0; i < 3; i++)
                 {
                     if (cur[i] < 0 || DateTime.Now < barIgnoreUntil[i]) continue;
@@ -3840,6 +3864,7 @@ namespace NvsHunting
                     if (restRise[i].StillSec > 45)
                     {
                         restRise[i].Reset(cur[i]);
+                        if (i == 1 && cur[i] < ManaFloor) { WarnOnce("manastill", "Descansando, a mana ficou em " + (int)(cur[i] * 100) + "% por 45 s sem subir — não caço abaixo dos " + cfg.RestManaPct + "% que você marcou; confira o WoW e me mande um print se a mana estiver cheia.", 300); continue; }
                         if (i == 0) { WarnOnce("hpstill", "Descansando, a vida ficou em " + (int)(cur[i] * 100) + "% por 45 s sem subir (em combate? veneno? leitura errada?) — continuo descansando; confira o WoW e me mande um print se a vida estiver cheia.", 300); continue; }
                         barIgnoreUntil[i] = DateTime.Now.AddMinutes(5);
                         Log("Autoconferência: descansando, a " + ResName[i] + " ficou em " + (int)(cur[i] * 100) + "% por 45 s sem subir — deve ser leitura errada (barra coberta ou mudou de lugar?). Ignoro só ela no descanso por 5 min; me mande um print se repetir.", LogKind.Warn);
@@ -3848,6 +3873,7 @@ namespace NvsHunting
                 if ((DateTime.Now - restSince).TotalMinutes > 10)
                 {
                     if (hpLow) WarnOnce("hp10", "Descansando há 10 min e a vida ainda não chegou no ponto — não puxo mob com a vida baixa; confira o WoW.", 300);
+                    else if (floorLow) WarnOnce("mana10", "Descansando há 10 min e a mana ainda está abaixo dos " + cfg.RestManaPct + "% que você marcou — não puxo mob; confira o WoW.", 300);
                     else
                     {
                         Log("Descansei 10 min e não encheu — voltando a caçar assim mesmo", LogKind.Warn);
