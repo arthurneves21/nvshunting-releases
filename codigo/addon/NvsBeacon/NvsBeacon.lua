@@ -166,6 +166,8 @@ SLASH_NVSHUNT1 = "/nvs"
 SlashCmdList["NVSHUNT"] = function(msg)
   msg = (msg or ""):lower()
   if msg:find("ico") then if G:IsShown() then G:Hide() else showIcons() end
+  elseif msg:find("bols") or msg:find("bag") or msg:find("vend") then
+    if NvsBagText then local ok, t = pcall(NvsBagText); if ok then print((t:gsub("\n", " · "))) end end
   else pcall(export); print("|cffb48cffNvs Hunting|r: magias lidas. Dê /reload para o app ver a lista nova. /nvs icones = mostrar os ícones para o app.") end
 end
 
@@ -252,3 +254,79 @@ K:SetScript("OnEvent", function(_, ev)
   scanPend = true
   C_Timer.After(0.3, function() scanPend = false; pcall(scanBags) end)
 end)
+-- 3.34: quanto a bolsa vale no vendedor (pedido de 09/12). Quadrinho escuro à esquerda da mochila quando ela está aberta:
+-- total que o NPC paga por tudo + quanto disso é lixo (itens cinza). /nvs bolsa escreve no chat.
+local V = CreateFrame("Frame", "NvsBagValue", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+V:SetFrameStrata("HIGH"); V:Hide()
+if V.SetBackdrop then V:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } }); V:SetBackdropColor(0, 0, 0, 0.85) end
+local VT = V:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+VT:SetPoint("TOPLEFT", V, "TOPLEFT", 8, -7); VT:SetJustifyH("LEFT")
+local itemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+local function coins(c)
+  if GetCoinTextureString then local ok, s = pcall(GetCoinTextureString, c); if ok and s then return s end end
+  local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  local t = ""
+  if g > 0 then t = g .. "o " end
+  if g > 0 or s > 0 then t = t .. s .. "p " end
+  return t .. k .. "c"
+end
+local function bagValue()
+  local total, junk, missing = 0, 0, false
+  for bag = 0, 4 do
+    for slot = 1, (numSlots(bag) or 0) do
+      local id, count, quality, novalue
+      if C_Container and C_Container.GetContainerItemInfo then
+        local t = C_Container.GetContainerItemInfo(bag, slot)
+        if t then id, count, quality, novalue = t.itemID, t.stackCount, t.quality, t.hasNoValue end
+      else
+        local _, c, _, q, _, _, link, _, nv, iid = GetContainerItemInfo(bag, slot)
+        count, quality, novalue, id = c, q, nv, iid
+        if not id and link then id = tonumber(link:match("item:(%d+)")) end
+      end
+      if id and not novalue then
+        local price = select(11, itemInfo(id))
+        if price == nil then missing = true
+        elseif price > 0 then
+          local v = price * (count or 1)
+          total = total + v
+          if quality == 0 then junk = junk + v end
+        end
+      end
+    end
+  end
+  return total, junk, missing
+end
+local function bagText()
+  local total, junk = bagValue()
+  local s = "|cffb48cffNvs|r  Vende no NPC: " .. coins(total)
+  if junk > 0 then s = s .. "\n|cff9d9d9dsó o lixo (cinza):|r " .. coins(junk) end
+  return s
+end
+local vAcc, vDirty, vAnchor = 0, true, nil
+local function bagFrame()
+  if ContainerFrameCombinedBags and ContainerFrameCombinedBags:IsShown() then return ContainerFrameCombinedBags end
+  for i = 1, (NUM_CONTAINER_FRAMES or 13) do
+    local f = _G["ContainerFrame" .. i]
+    if f and f:IsShown() and f:GetID() == 0 then return f end
+  end
+end
+V.D = CreateFrame("Frame")
+V.D:RegisterEvent("BAG_UPDATE"); V.D:RegisterEvent("GET_ITEM_INFO_RECEIVED"); V.D:RegisterEvent("PLAYER_ENTERING_WORLD")
+V.D:SetScript("OnEvent", function() vDirty = true end)
+V.D:SetScript("OnUpdate", function(_, el)
+  vAcc = vAcc + el
+  if vAcc < 0.25 then return end
+  vAcc = 0
+  local bf = bagFrame()
+  if not bf then V:Hide(); vAnchor = nil; return end
+  if vAnchor ~= bf then
+    vAnchor = bf; V:ClearAllPoints(); V:SetPoint("TOPRIGHT", bf, "TOPLEFT", -2, -4)
+  end
+  if vDirty or not V:IsShown() then
+    vDirty = false
+    local ok, s = pcall(bagText)
+    if ok then VT:SetText(s); V:SetSize(VT:GetStringWidth() + 16, VT:GetStringHeight() + 14) end
+  end
+  V:Show()
+end)
+NvsBagText = bagText
