@@ -1645,6 +1645,7 @@ namespace NvsHunting
         {
             if (on == compact) return;
             compact = on;
+            overWow = null;   // 3.52: régua sempre fixada — reavalia o "por cima do WoW" na próxima checagem
             if (on)
             {
                 normalBounds = Bounds;
@@ -1686,7 +1687,9 @@ namespace NvsHunting
             bool want;
             var fg = Native.GetForegroundWindow();
             if (fg == Handle || fg == IntPtr.Zero) return;
-            want = cfg.TopMost && Wow.ForegroundWow() != IntPtr.Zero;
+            // 3.52 (pedido de 10/12 20:10): a régua (versão minimizada) fica SEMPRE fixada por cima do WoW, com ou sem o alfinete;
+            // o alfinete só vale para a janela aberta
+            want = (cfg.TopMost || compact) && Wow.ForegroundWow() != IntPtr.Zero;
             if (overWow == want) return;
             overWow = want;
             const uint NOSIZE = 0x1, NOMOVE = 0x2, NOACTIVATE = 0x10;
@@ -1869,7 +1872,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.51";
+        public const string Version = "3.52";
         [STAThread]
         static void Main(string[] args)
         {
