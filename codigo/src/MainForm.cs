@@ -770,7 +770,7 @@ namespace NvsHunting
             Cycler("Fim do mob (Drenar)", y, new[] { 10, 15, 20, 25, 30 }, 1, () => cfg.FinisherHp, v => cfg.FinisherHp = v, v => "mob < " + v + "%");
             y += 28; Cycler("Só Drenar Vida (até matar)", y, new[] { 0, 30, 35, 40, 50, 60 }, 3, () => cfg.DrainOnlyHp, v => cfg.DrainOnlyHp = v, v => v == 0 ? "desligado" : "vida < " + v + "%");
             // 3.39 (pedido de 09/12 22:24): o "Canalizar" (Drenar Vida) só com a vida até X% ou com 2 mobs batendo; senão o loop (varinha)
-            y += 28; Cycler("Canalizar só com vida até", y, new[] { 40, 50, 60, 70, 80, 100 }, 3, () => cfg.ChannelBelowHp, v => cfg.ChannelBelowHp = v, v => v >= 100 ? "sempre" : v + "% (até " + Math.Min(100, v + 10) + "%; ou 2 mobs)");
+            y += 28; Cycler("Canalizar só com vida até", y, new[] { 40, 50, 60, 70, 80, 90, 100 }, 4, () => cfg.ChannelBelowHp, v => cfg.ChannelBelowHp = v, v => v >= 100 ? "sempre" : v + "% (até " + Math.Min(100, v + 10) + "%; ou 2 mobs)");
             FitCard(c1);
 
             // quando usar
@@ -1861,7 +1861,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.44";
+        public const string Version = "3.45";
         [STAThread]
         static void Main(string[] args)
         {
