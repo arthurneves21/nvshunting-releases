@@ -2517,7 +2517,7 @@ namespace NvsHunting
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
                 double meK = Vision.PlayerHp(f0);
-                if (SkipLow(k, meK)) { Log(string.Format("Vida em {0:0}% — não taco o {1} (com a vida até {2}% só as outras e o Drenar Vida)", meK * 100, k, cfg.ChannelBelowHp), LogKind.Info); continue; }
+                if (SkipLow(k, meK)) { Log(string.Format("Vida em {0:0}% — não taco o {1} (com menos de {2}% de vida só as outras)", meK * 100, k, cfg.LowSkipHp), LogKind.Info); continue; }
                 if (attacks.Contains(k)) { if (!CastOnce(k)) return false; firstDone = true; continue; }
                 if (KeyOnTarget(k, Vision.TargetDebuffSigs(f0)) == true) { Log("O " + k + " já está no mob — pulando", LogKind.Info); continue; }
                 if (!NextSpell(k, !firstDone)) return false;
@@ -2578,14 +2578,14 @@ namespace NvsHunting
             return DebuffSeq.Where(miss.Contains).ToList();
         }
 
-        // 3.42 (pedido de 09/12 23:52): com a vida até o "Canalizar só com vida até" (70%), ou drenando por causa da vida (até 80%),
-        // as teclas de "LowSkipKeys" (o 4) não são tacadas nem cobradas no mob — só o 3 e o 2 — e o Drenar Vida não espera por elas.
-        // (09/12 23:46: vida 61% → 47% em 13 s tentando o 4 cinco vezes, sem drenar nenhuma vez.)
+        // 3.42 (pedido de 09/12 23:52): com a vida baixa as teclas de "LowSkipKeys" (o 4) não são tacadas nem cobradas no mob —
+        // só o 3 e o 2 — e o Drenar Vida não espera por elas. (09/12 23:46: vida 61% → 47% em 13 s tentando o 4 cinco vezes.)
+        // 3.43 (correção de 09/12 23:58): "vida baixa" aqui é MENOS de 50% (cfg.LowSkipHp) — não os 70% do Drenar Vida.
         bool hpDrainMode;
         bool SkipLow(string key, double me)
         {
-            if (string.IsNullOrEmpty(cfg.LowSkipKeys) || cfg.ChannelBelowHp <= 0) return false;
-            if (!(hpDrainMode || (me >= 0 && me <= cfg.ChannelBelowHp / 100.0))) return false;
+            if (string.IsNullOrEmpty(cfg.LowSkipKeys) || cfg.LowSkipHp <= 0) return false;
+            if (!(me >= 0 && me < cfg.LowSkipHp / 100.0)) return false;
             return SpellBook.SplitKeys(cfg.LowSkipKeys).Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
         }
         List<string> MissingNow(List<double[]> icons, double me) { return MissingKeys(icons).Where(k => !SkipLow(k, me)).ToList(); }
