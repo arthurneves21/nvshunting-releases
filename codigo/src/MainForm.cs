@@ -1295,7 +1295,7 @@ namespace NvsHunting
         // (uma leitura errada solta não pisca a barra) e, se uma leitura falha, segura o último valor bom por até 2,5 s.
         // Só visual — o bot continua decidindo com a leitura da hora.
         readonly Dictionary<string, List<KeyValuePair<DateTime, double>>> steadyHist = new Dictionary<string, List<KeyValuePair<DateTime, double>>>();
-        double Steady(string key, double v)
+        double Steady(string key, double v, bool combat)
         {
             List<KeyValuePair<DateTime, double>> h;
             if (!steadyHist.TryGetValue(key, out h)) steadyHist[key] = h = new List<KeyValuePair<DateTime, double>>();
@@ -1305,8 +1305,23 @@ namespace NvsHunting
             if (h.Count == 0) return v;
             var recent = h.Where(kv => (now - kv.Key).TotalSeconds <= 1.0).Select(kv => kv.Value).OrderBy(x => x).ToList();
             if (recent.Count == 0) return h[h.Count - 1].Value;          // leitura falhou agora: mostra a última boa
-            return recent[recent.Count / 2];
+            double med = recent[recent.Count / 2];
+            // 3.33 (09/12 "eu nem gastei mana, ela só tende a subir, de repente sai de 55% para 54%, e eu sentado"): a barra tem
+            // ~118 px (1 px ≈ 0,85%) e o fim dela fica embaixo dos números brancos — quando um dígito muda, a sombra dele
+            // come 1 px e a leitura recua 1%. Fora de luta vida/mana/pet só sobem (descanso): queda pequena (< 3%) é tremida
+            // da leitura e não aparece; se durar 15 s, aí mostra (gastou de verdade: buff, Conversão).
+            double[] sh;
+            if (!steadyShown.TryGetValue(key, out sh)) steadyShown[key] = sh = new double[] { -1, 0 };   // [mostrado, desde quando a leitura está abaixo]
+            double nowS = now.Ticks / (double)TimeSpan.TicksPerSecond;
+            if (!combat && sh[0] >= 0 && med < sh[0] && sh[0] - med < 0.03)
+            {
+                if (sh[1] == 0) sh[1] = nowS;
+                if (nowS - sh[1] < 15) return sh[0];
+            }
+            sh[0] = med; sh[1] = 0;
+            return med;
         }
+        readonly Dictionary<string, double[]> steadyShown = new Dictionary<string, double[]>();
 
         static string Short(double v)
         {
@@ -1376,7 +1391,7 @@ namespace NvsHunting
             }
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
             string[] names = { "Você", "Mana", "Pet", "Mob" };
-            double[] vals = { Steady("hp", sn.Hp), Steady("mana", sn.Mana), Steady("pet", sn.PetHp), sn.TargetHp };
+            double[] vals = { Steady("hp", sn.Hp, sn.Combat), Steady("mana", sn.Mana, sn.Combat), Steady("pet", sn.PetHp, sn.Combat), sn.TargetHp };
             Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
             using (var f = Theme.F(8f)) using (var fb = Theme.F(8f, FontStyle.Bold))
                 for (int i = 0; i < 4; i++)
@@ -1561,7 +1576,7 @@ namespace NvsHunting
             float barsW = 190, bx = rx - barsW;
             // 3.09: vida do mob saiu da barra pequena (pedido) — só Você, Mana e Pet
             string[] names = { "Você", "Mana", "Pet" };
-            double[] vals = { Steady("hp", sn.Hp), Steady("mana", sn.Mana), Steady("pet", sn.PetHp) };
+            double[] vals = { Steady("hp", sn.Hp, sn.Combat), Steady("mana", sn.Mana, sn.Combat), Steady("pet", sn.PetHp, sn.Combat) };
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
             Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp) };
             float rowH = Math.Min(14, (H - 10) / 3f), y0 = cy - rowH * 1.5f;
@@ -1843,7 +1858,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.32";
+        public const string Version = "3.33";
         [STAThread]
         static void Main(string[] args)
         {

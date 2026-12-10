@@ -3826,7 +3826,9 @@ namespace NvsHunting
                         double secs = (DateTime.Now - restSince).TotalSeconds, rate = secs > 4 ? (cur[i] - restStart[i]) / secs : 0;
                         if (rate > 0.0005) { double e = (goal - cur[i]) / rate; etaMax = Math.Max(etaMax, e); eta = " (~" + (e >= 60 ? (int)(e / 60) + " min" : (int)Math.Ceiling(e) + " s") + ")"; }
                     }
-                    low.Add(ResName[i] + " " + (int)(cur[i] * 100) + "% → " + (int)Math.Round(goal * 100) + "%" + eta);
+                    // 3.33: no texto, uma queda de < 3% descansando é tremida da leitura (o número em cima da barra) — mostra o maior visto
+                    double show = resting && restRise[i].Best > cur[i] && restRise[i].Best - cur[i] < 0.03 ? restRise[i].Best : cur[i];
+                    low.Add(ResName[i] + " " + (int)(show * 100) + "% → " + (int)Math.Round(goal * 100) + "%" + eta);
                 }
             }
             if (!any)
@@ -3895,6 +3897,7 @@ namespace NvsHunting
             public void Reset(double v) { best = v; bestAt = DateTime.Now; }
             public void See(double v) { if (v < 0) return; if (best < 0 || v > best + 0.01) { best = v; bestAt = DateTime.Now; } }
             public double StillSec { get { return (DateTime.Now - bestAt).TotalSeconds; } }
+            public double Best { get { return best; } }
         }
         readonly RiseWatch[] restRise = { new RiseWatch(), new RiseWatch(), new RiseWatch() }, travelRise = { new RiseWatch(), new RiseWatch(), new RiseWatch() };
         readonly DateTime[] barIgnoreUntil = new DateTime[3];
