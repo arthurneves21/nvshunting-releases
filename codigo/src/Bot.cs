@@ -25,6 +25,9 @@ namespace NvsHunting
     }
 
     sealed class StopSignal : Exception { }
+    // 3.40 (morte de 09/12 22:38: morreu no meio da luta e o bot seguiu apertando 4/3/2 morto — só o laço principal
+    // conferia a morte): qualquer captura com a barra de vida sumida há 2,5 s joga isto, que volta ao laço principal.
+    sealed class DeadSignal : Exception { }
 
     public sealed class Bot
     {
@@ -451,6 +454,7 @@ namespace NvsHunting
                     Sense(f); FeedRadar(f); lastFrame = f;
                     if (cfg.ObsPrints && DateTime.Now >= obsNext) ObsPrint("tela");
                     if (cfg.DeathCam) DeathCam.Feed(f, Snap, Step, RiskLive ? Risk : -1);   // 3.11: câmera de morte (últimos ~35 s)
+                    if (!mainCap && deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 2.5) throw new DeadSignal();
                     return f;
                 }
                 Thread.Sleep(100);
@@ -459,6 +463,7 @@ namespace NvsHunting
         }
 
         Frame lastFrame;
+        [ThreadStatic] static bool mainCap;
 
         // 3.38 (pedido de 09/12: "assista minha tela por uma hora" — o WoW não pode ser visto pelo acesso à tela):
         // o bot guarda um print pequeno (960 px, JPG) do que ELE vê, a cada 20 s e em cada ação/aviso do Ao vivo, em
@@ -761,7 +766,8 @@ namespace NvsHunting
                 {
                   try
                   {
-                    var f = Cap();
+                    mainCap = true; Frame f;
+                    try { f = Cap(); } finally { mainCap = false; }
                     if (DateTime.Now >= nextHistorySave) { nextHistorySave = DateTime.Now.AddMinutes(2); History.Save(CurrentHunt()); learn.Save(); }
                     if ((DateTime.Now - lastPeriodicShot).TotalSeconds >= 60) { lastPeriodicShot = DateTime.Now; Shot("a_cada_minuto"); }
                     CatchMissedKill(f);
@@ -864,6 +870,7 @@ namespace NvsHunting
                     Wait(300);
                   }
                   catch (StopSignal) { throw; }
+                  catch (DeadSignal) { Input.ReleaseAll(); Step = "Personagem morto?"; continue; }   // 3.40: volta aqui e o bloco da morte decide
                   catch (Exception e)
                   {
                     // um erro passageiro (captura, OCR) não derruba a caçada: solta as teclas e segue
@@ -880,6 +887,7 @@ namespace NvsHunting
                 }
             }
             catch (StopSignal) { }
+            catch (DeadSignal) { Input.ReleaseAll(); Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error); state = RunState.Stopped; clock.Stop(); RaiseAlarm("Seu personagem morreu. O bot parou."); }
             catch (Exception e) { Log("Erro: " + e.Message, LogKind.Error); Shot("erro"); state = RunState.Stopped; clock.Stop(); RaiseAlert("O bot parou por erro: " + e.Message); }
             finally
             {
