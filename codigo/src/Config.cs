@@ -105,7 +105,8 @@ namespace NvsHunting
         public int GroupWaitSec = 25;          // 3.00: quanto tempo espera o grupo se separar
         public bool DeathCam = true;
         public bool ObsPrints = true;          // 3.38: prints pequenos em %AppData%\NvsHunting\prints (a cada 20 s e nos momentos importantes), últimos 300
-        public int ChannelBelowHp = 60;        // 3.39: Canalizar (Drenar Vida) só com a vida nisso ou menos, ou com 2 mobs batendo
+        public int ChannelBelowHp = 70;        // 3.39: Canalizar (Drenar Vida) só com a vida nisso ou menos, ou com 2 mobs batendo (3.42: 70%, pedido de 09/12 23:47)
+        public string LowSkipKeys = "4";       // 3.42 (pedido de 09/12 23:52): com a vida até o "Canalizar só com vida até", essas teclas NÃO são tacadas (só o 3 e o 2)
         public string KeyCamera = "";          // 3.39: tecla do WoW "Visão 1" da câmera (Atalhos → Câmera) — põe a câmera atrás do personagem
         public bool ControlAdds = true;          // 3.16: 2º mob na luta → Sedução do pet (ou Medo) nele
         public string KeyControl = "6";          // 3.16: Medo (o usuário: "medo fica no 6"); também vem do papel "Controle" na caixa de magias
@@ -219,6 +220,8 @@ namespace NvsHunting
                 sb.AppendLine("DeathCam=" + DeathCam);
                 sb.AppendLine("ObsPrints=" + ObsPrints);
                 sb.AppendLine("ChannelBelowHp=" + ChannelBelowHp);
+                sb.AppendLine("ChannelRev=342");
+                sb.AppendLine("LowSkipKeys=" + LowSkipKeys);
                 sb.AppendLine("KeyCamera=" + KeyCamera);
                 sb.AppendLine("ControlAdds=" + ControlAdds);
                 sb.AppendLine("KeyControl=" + KeyControl);
@@ -332,6 +335,9 @@ namespace NvsHunting
                 if (kv.TryGetValue("DeathCam", out v) && bool.TryParse(v, out b)) c.DeathCam = b;
                 if (kv.TryGetValue("ObsPrints", out v) && bool.TryParse(v, out b)) c.ObsPrints = b;
                 if (kv.TryGetValue("ChannelBelowHp", out v) && int.TryParse(v, out n)) c.ChannelBelowHp = Math.Max(0, Math.Min(100, n));
+                // 3.42: quem estava no padrão antigo (60%) passa para 70% uma vez (pedido de 09/12 23:47); depois vale o que ele escolher
+                if (!kv.ContainsKey("ChannelRev") && c.ChannelBelowHp == 60) c.ChannelBelowHp = 70;
+                if (kv.TryGetValue("LowSkipKeys", out v)) c.LowSkipKeys = v.Trim();
                 if (kv.TryGetValue("KeyCamera", out v)) c.KeyCamera = v.Trim();
                 if (kv.TryGetValue("ControlAdds", out v) && bool.TryParse(v, out b)) c.ControlAdds = b;
                 if (kv.TryGetValue("KeyControl", out v)) c.KeyControl = v.Trim();

@@ -98,6 +98,9 @@ namespace NvsHunting
         public const int TargetBarLeft = 1187, TargetBarRight = 1304, TargetBarY = 703;
         public const int TargetNameX0 = 1186, TargetNameX1 = 1312, TargetNameY0 = 679, TargetNameY1 = 696;   // 1.83: nome dourado no quadro do alvo (print 06/12 22:13)
         public const int TargetBannerX0 = 1191, TargetBannerX1 = 1299, TargetBannerY0 = 683, TargetBannerY1 = 692;
+        // 3.42: "Menu do jogo" (ESC) — coluna de botões vermelhos largos no meio da tela (print 09/12 23:41:24: Opções … Voltar ao jogo,
+        // x 865–1055, y 360–732). Mede faixas vermelhas que cobrem quase toda a largura do botão (plaquinha de mob é mais estreita).
+        public const int GameMenuX0 = 872, GameMenuX1 = 1052, GameMenuY0 = 300, GameMenuY1 = 780;
         // Fileira de debuffs embaixo do quadro do alvo (células de 23 px), mesma posição relativa da 1ª gravação.
         public const int TargetDebuffX0 = TargetBarLeft - 3, TargetDebuffY0 = TargetBarY + 24, TargetDebuffY1 = TargetBarY + 45;
         public const int PetBarLeft = 1086, PetBarRight = 1153, PetBarY = 919;
@@ -504,6 +507,51 @@ namespace NvsHunting
         }
 
         // Hostile target frame banner (dark red) – present even when the bar is empty.
+        // 3.42 (09/12 23:41, Planalto Arathi): o capim dourado atrás do quadro do alvo passa na regra da faixa do nome (medido nos
+        // prints: 0,98–1,00 SEM alvo) e o ESC sem alvo abria o Menu do jogo. Alvo de verdade = faixa do nome E (barra de vida verde
+        // OU a barra vazia escura de um alvo morto). Sem alvo, a linha da barra é chão (escuro em 0–21%; o alvo morto dá 66–70%).
+        public static bool TargetFrameReal(Frame f)
+        {
+            if (!TargetFramePresent(f)) return false;
+            if (TargetHp(f) > 0) return true;
+            int x0 = f.X(Ref.TargetBarLeft + 2, Anchor.Center), x1 = f.X(Ref.TargetBarRight - 2, Anchor.Center), yc = f.Y(Ref.TargetBarY), dy = f.L(2);
+            int n = 0, dark = 0;
+            for (int y = yc - dy; y <= yc + dy; y += Math.Max(1, dy))
+                for (int x = x0; x <= x1; x += 2)
+                {
+                    int c = f.Get(x, y); n++;
+                    if (Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))) < 45) dark++;
+                }
+            return n > 0 && dark / (double)n >= 0.45;
+        }
+
+        // 3.42: o "Menu do jogo" (ESC) está aberto? Linhas em que 60%+ da largura do botão é vermelho escuro; o menu dá ~12 faixas,
+        // a tela de caça no máximo 2 (barras de vida das plaquinhas). Medido nos 39 prints de 09/12.
+        public static bool GameMenuOpen(Frame f)
+        {
+            int x0 = f.X(Ref.GameMenuX0, Anchor.Center), x1 = f.X(Ref.GameMenuX1, Anchor.Center), y0 = f.Y(Ref.GameMenuY0), y1 = f.Y(Ref.GameMenuY1);
+            int step = Math.Max(1, f.L(4)), minRun = Math.Max(2, f.L(4));
+            int bands = 0, run = 0;
+            for (int y = y0; y <= y1 + 1; y++)
+            {
+                bool wide = false;
+                if (y <= y1)
+                {
+                    int n = 0, hit = 0;
+                    for (int x = x0; x <= x1; x += step)
+                    {
+                        int c = f.Get(x, y); n++;
+                        int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                        if (r >= 55 && r > 2.2 * g && r > 2.2 * b) hit++;
+                    }
+                    wide = n > 0 && hit / (double)n >= 0.6;
+                }
+                if (wide) run++;
+                else { if (run >= minRun) bands++; run = 0; }
+            }
+            return bands >= 6;
+        }
+
         public static bool TargetFramePresent(Frame f)
         {
             // Bug de 05/12 (print do usuário na floresta): a faixa do nome sai marrom-avermelhada (ex. 84,49,12) com a luz

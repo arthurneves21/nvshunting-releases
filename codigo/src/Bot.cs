@@ -455,6 +455,12 @@ namespace NvsHunting
                     if (cfg.ObsPrints && DateTime.Now >= obsNext) ObsPrint("tela");
                     if (cfg.DeathCam) DeathCam.Feed(f, Snap, Step, RiskLive ? Risk : -1);   // 3.11: câmera de morte (últimos ~35 s)
                     if (!mainCap && deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 2.5) throw new DeadSignal();
+                    // 3.42: Menu do jogo (ESC) aberto → fecha antes de qualquer clique/tecla (09/12 23:41: abriu AddOns e Macros)
+                    if (Thread.CurrentThread == worker && DateTime.Now >= menuCheckAt)
+                    {
+                        menuCheckAt = DateTime.Now.AddMilliseconds(700);
+                        if (CloseGameMenu(f)) continue;   // captura de novo, já sem o menu
+                    }
                     return f;
                 }
                 Thread.Sleep(100);
@@ -464,6 +470,23 @@ namespace NvsHunting
 
         Frame lastFrame;
         [ThreadStatic] static bool mainCap;
+
+        // 3.42 (09/12 23:41–23:44): o ESC sem alvo abria o "Menu do jogo" e o clique seguinte na plaquinha do mob caía em
+        // AddOns/Macros (a janela de Macros ficou com "4321" digitado). Visto aberto: ESC para fechar e aviso no Ao vivo.
+        DateTime menuCheckAt = DateTime.MinValue; bool menuGuarding; int menuClosed;
+        bool CloseGameMenu(Frame f)
+        {
+            if (menuGuarding || f == null || !Vision.GameMenuOpen(f)) return false;
+            menuGuarding = true;
+            try
+            {
+                menuClosed++;
+                Input.Down("ESC"); Thread.Sleep(45); Input.Up("ESC"); Thread.Sleep(250);
+                Log("O Menu do jogo (ESC) estava aberto — fechei com ESC antes de clicar/apertar qualquer coisa (" + menuClosed + "× na caçada)", LogKind.Warn);
+            }
+            finally { menuGuarding = false; }
+            return true;
+        }
 
         // 3.38 (pedido de 09/12: "assista minha tela por uma hora" — o WoW não pode ser visto pelo acesso à tela):
         // o bot guarda um print pequeno (960 px, JPG) do que ELE vê, a cada 20 s e em cada ação/aviso do Ao vivo, em
@@ -743,6 +766,8 @@ namespace NvsHunting
         void ClickAt(Point p, bool right, bool shift = false)
         {
             Gate();
+            // 3.42: nunca clica com o Menu do jogo aberto (o clique na plaquinha caía em "AddOns"/"Macros")
+            if (Thread.CurrentThread == worker) { try { CloseGameMenu(Wow.Capture(wowHwnd)); } catch { } }
             if (right) standAt = DateTime.Now;   // 3.28: botão direito (magia/pet/loot) levanta
             Input.MoveTo(p.X, p.Y);
             Thread.Sleep(70);
@@ -2204,7 +2229,9 @@ namespace NvsHunting
         void ClearTarget()
         {
             var f = Cap();
-            if (Vision.TargetHp(f) > 0 || Vision.TargetFramePresent(f)) Key("ESC");
+            // 3.42: "quadro do alvo" só vale com a barra (verde ou a vazia escura do alvo morto) — o capim do Planalto Arathi
+            // passava na faixa do nome e o ESC sem alvo abria o Menu do jogo
+            if (Vision.TargetHp(f) > 0 || Vision.TargetFrameReal(f)) Key("ESC");
         }
 
         static bool HostileAlive(Frame f) { return Vision.TargetHp(f) > 0 && Vision.TargetFramePresent(f); }
@@ -2310,6 +2337,17 @@ namespace NvsHunting
             xpFillAtStart = Vision.XpLevelFill(f0);
             if (WinOcr.Available) chatBase = GameText.ChatInk(f0);
             rangeWalked = 0;
+            hpDrainMode = false;
+            // 3.42 (09/12 23:41: "Pulei Rastejante… já me matou" 4–5× seguidas, andando até ele antes de ler o nome): o nome é lido
+            // ANTES de andar — mob ruim é largado na hora, com a plaquinha marcada por 2 min (sem andar, ela está no lugar certo)
+            if (!aggro)
+            {
+                string pre = null;
+                try { pre = KnownName(GameText.ReadTargetName(f0)); } catch { }
+                var pms = string.IsNullOrEmpty(pre) ? null : learn.Mob(pre);
+                string pbad = pms != null ? pms.Bad() : null;
+                if (pbad != null) { SkipBadMob(pre, pbad, plate, f0); return; }
+            }
             bool near = Approach(ref plate, aggro);
             pullDist = -1;
             if (!near) return;
@@ -2323,12 +2361,7 @@ namespace NvsHunting
             if (!aggro && ms != null)
             {
                 string bad = ms.Bad();
-                if (bad != null)
-                {
-                    Log("Pulei " + fightName + ": " + bad, LogKind.Warn);
-                    if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddMinutes(2)));
-                    ClearTarget(); fightName = null; return;
-                }
+                if (bad != null) { SkipBadMob(fightName, bad, plate, Cap()); fightName = null; return; }
             }
             // 3.16: descanso pelo tipo de mob — o que ele aprendeu que esse mob custa (pior luta, limitado a 1,5× a média) + 15%
             if (!aggro && ms != null && ms.Fights >= 2 && !cfg.OnlyDefend)
@@ -2368,6 +2401,15 @@ namespace NvsHunting
                 if (won) Log(string.Format("{0}: {1}ª luta · ~{2:0} s · ~{3:0}% de vida · {4:0} EXP em média", fightName, ms.Fights, ms.AvgSecs, ms.AvgHp * 100, ms.AvgXp), LogKind.Info);
             }
             lastFightName = fightName; lastFightAt = DateTime.Now; fightName = null;
+        }
+        // 3.42: larga o mob que o aprendizado diz ser ruim; marca a plaquinha dele por 2 min e avisa no máximo 1× por minuto por tipo
+        void SkipBadMob(string name, string bad, Point? plate, Frame f)
+        {
+            Point? at = plate;
+            if (!at.HasValue && f != null) { var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget); if (tp != null) at = new Point(tp.FullCx, tp.Cy); }
+            if (at.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(at.Value, DateTime.Now.AddMinutes(2)));
+            WarnOnce("pulei|" + name, "Pulei " + name + ": " + bad + " (não seleciono esse de novo por 2 min)", 60);
+            ClearTarget();
         }
         string fightName, lastFightName; DateTime lastFightAt = DateTime.MinValue;
         double pullHpNeed; DateTime pullHpNeedUntil = DateTime.MinValue;   // 3.16: vida pedida pelo tipo do último mob escolhido
@@ -2474,6 +2516,8 @@ namespace NvsHunting
                 string k = keys[i];
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
+                double meK = Vision.PlayerHp(f0);
+                if (SkipLow(k, meK)) { Log(string.Format("Vida em {0:0}% — não taco o {1} (com a vida até {2}% só as outras e o Drenar Vida)", meK * 100, k, cfg.ChannelBelowHp), LogKind.Info); continue; }
                 if (attacks.Contains(k)) { if (!CastOnce(k)) return false; firstDone = true; continue; }
                 if (KeyOnTarget(k, Vision.TargetDebuffSigs(f0)) == true) { Log("O " + k + " já está no mob — pulando", LogKind.Info); continue; }
                 if (!NextSpell(k, !firstDone)) return false;
@@ -2533,6 +2577,18 @@ namespace NvsHunting
             if (unknown.Count > 0 && icons.Count < DebuffSeq.Length) miss.AddRange(unknown);
             return DebuffSeq.Where(miss.Contains).ToList();
         }
+
+        // 3.42 (pedido de 09/12 23:52): com a vida até o "Canalizar só com vida até" (70%), ou drenando por causa da vida (até 80%),
+        // as teclas de "LowSkipKeys" (o 4) não são tacadas nem cobradas no mob — só o 3 e o 2 — e o Drenar Vida não espera por elas.
+        // (09/12 23:46: vida 61% → 47% em 13 s tentando o 4 cinco vezes, sem drenar nenhuma vez.)
+        bool hpDrainMode;
+        bool SkipLow(string key, double me)
+        {
+            if (string.IsNullOrEmpty(cfg.LowSkipKeys) || cfg.ChannelBelowHp <= 0) return false;
+            if (!(hpDrainMode || (me >= 0 && me <= cfg.ChannelBelowHp / 100.0))) return false;
+            return SpellBook.SplitKeys(cfg.LowSkipKeys).Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+        }
+        List<string> MissingNow(List<double[]> icons, double me) { return MissingKeys(icons).Where(k => !SkipLow(k, me)).ToList(); }
 
         // Depois de apertar a tecla: o ícone dela apareceu? Um ícone novo sozinho = é o dela (aprende/atualiza o desenho).
         bool Landed(string key, List<double[]> before, List<double[]> now)
@@ -3190,7 +3246,7 @@ namespace NvsHunting
                     if (ControlAdd(f, hp)) { lastChange = DateTime.Now; continue; }  // 3.16: 2º mob → Sedução / Medo
                     if (WarlockFight(f, hp)) { lastChange = DateTime.Now; continue; }
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
-                    var missing = MissingKeys(Vision.TargetDebuffSigs(f));
+                    var missing = MissingNow(Vision.TargetDebuffSigs(f), Vision.PlayerHp(f));   // 3.42: sem o 4 com a vida baixa
                     DebuffKeys = DebuffSeq; DebuffsOn = DebuffSeq.Where(k => !missing.Contains(k)).ToArray();
                     if (missing.Count > 0) { if (debuffLowSince == DateTime.MaxValue) debuffLowSince = DateTime.Now; }
                     else debuffLowSince = DateTime.MaxValue;
@@ -3205,7 +3261,8 @@ namespace NvsHunting
                         lastChange = DateTime.Now;
                         Wait(150); continue;
                     }
-                    if (LoopOn == false && (DateTime.Now - lastSpellAt).TotalSeconds > 3 && !ChannelReady(f, hp))
+                    // 3.42: religa em 1 s (era 3 s: depois de cada canal ficava parado) — nunca no meio de uma conjuração
+                    if (LoopOn == false && (DateTime.Now - lastSpellAt).TotalSeconds > 1 && !Vision.Casting(f) && !ChannelReady(f, hp))
                     {
                         Log("O " + cfg.KeyLoop + " desligou — ligando de novo", LogKind.Warn);
                         EnsureLoopOn();
@@ -3865,7 +3922,7 @@ namespace NvsHunting
             // estiver vivo; sem mana, silenciado ou atordoado, usa o 1; acabou, volta a drenar". Debuff que saiu do mob vem antes.
             if (ChannelReady(f, targetHp))
             {
-                if (MissingKeys(Vision.TargetDebuffSigs(f)).Count > 0 && targetHp > 0.12 && reapplies < 8) return false;   // a luta reaplica e volta aqui
+                if (MissingNow(Vision.TargetDebuffSigs(f), me).Count > 0 && targetHp > 0.12 && reapplies < 8) return false;   // a luta reaplica e volta aqui (3.42: o 4 não segura o canal com a vida baixa)
                 Channel();
                 return true;
             }
@@ -3888,7 +3945,18 @@ namespace NvsHunting
             // 3.39 (pedido de 09/12 22:24): canaliza só com a vida em 60% ou menos, ou com 2 mobs batendo em nós; senão, varinha
             double meNow = Vision.PlayerHp(f);
             bool twoMobs = attackers >= 1 && (MeAttacked || PetAttacked);
-            if (!(meNow >= 0 && meNow <= cfg.ChannelBelowHp / 100.0) && !twoMobs) return false;
+            // 3.42 (pedido de 09/12 23:47): começou a drenar pela vida (até 70%), segue drenando até 80% — o Drenar Vida cura e
+            // a vida passava do limite, voltava para o 1, caía e drenava de novo (cada troca perdia tempo)
+            if (meNow >= 0)
+            {
+                if (meNow <= cfg.ChannelBelowHp / 100.0)
+                {
+                    if (!hpDrainMode && cfg.ChannelBelowHp < 100) Log(string.Format("Vida em {0:0}% — {1} até {2}% (ou o mob morrer)", meNow * 100, channelName.Length > 0 ? channelName : "canal", Math.Min(100, cfg.ChannelBelowHp + 10)), LogKind.Info);
+                    hpDrainMode = true;
+                }
+                else if (meNow >= Math.Min(1.0, (cfg.ChannelBelowHp + 10) / 100.0)) hpDrainMode = false;
+            }
+            if (!hpDrainMode && !twoMobs) return false;
             double mana = Vision.PlayerMana(f);
             if (mana >= 0 && mana < 0.04)
             {
@@ -3952,7 +4020,7 @@ namespace NvsHunting
                     if (ek == "frente") { Point? p = null; FixFacing(ref p, key); return false; }
                     if (ek == "alcance") { DropIfOutOfRange(g, ek, null); return false; }
                 }
-                if (checkDebuffs && DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.25 && MissingKeys(Vision.TargetDebuffSigs(g)).Count > 0) return false; }
+                if (checkDebuffs && DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.25 && MissingNow(Vision.TargetDebuffSigs(g), me).Count > 0) return false; }
                 if (!castBarSeen && (DateTime.Now - lastProgress).TotalSeconds > 2.5)
                 {
                     Log("O " + name + " não está pegando — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info);
@@ -4555,6 +4623,14 @@ namespace NvsHunting
         void Loot(Point? plate)
         {
             if (BagFull) return;
+            // 3.42 (morte de 09/12 23:48): com 8–10% de vida e 14% de mana ele andou até o corpo e o 4º mob veio. Quase morto
+            // ou sem mana, não anda até o corpo: fica, se recupera e deixa esse loot.
+            var fl = Cap(); double meL = Vision.PlayerHp(fl), mnL = Vision.PlayerMana(fl);
+            if ((meL >= 0 && meL < 0.30) || (mnL >= 0 && mnL < 0.15))
+            {
+                Log(string.Format("Vida {0:0}% / mana {1:0}% — não vou até o corpo agora (risco de pegar outro mob); deixo esse loot", meL * 100, mnL * 100), LogKind.Warn);
+                return;
+            }
             bool[][] before = WinOcr.Available ? GameText.ChatInk(Cap()) : null;
             lootConfirmed = false;
             int pendingBefore = lootPending;
