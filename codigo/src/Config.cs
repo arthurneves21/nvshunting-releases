@@ -381,7 +381,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("PetSlotY", out v)) c.PetSlotY = PD(v);
                 if (kv.TryGetValue("PetWaitMs", out v) && int.TryParse(v, out n)) c.PetWaitMs = Math.Max(2000, Math.Min(60000, n));
                 if (kv.TryGetValue("HomeTolerance", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 0) c.HomeTolerance = d; }
-                if (kv.TryGetValue("MaxRoam", out v)) { d = PD(v); if (!double.IsNaN(d) && d >= 0.3 && d <= 10) c.MaxRoam = d; }
+                if (kv.TryGetValue("MaxRoam", out v)) { d = PD(v); if (!double.IsNaN(d) && d >= 0.1 && d <= 10) c.MaxRoam = d; /* 3.55: mínimo 0,1 */ }
                 if (kv.TryGetValue("TurnDegPerSec", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 30 && d < 1000) c.TurnDegPerSec = d; }
                 if (kv.TryGetValue("RangeTintDrop", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 0 && d < 1) c.RangeTintDrop = d; }
                 if (kv.TryGetValue("WindowX", out v) && int.TryParse(v, out n)) c.WindowX = n;

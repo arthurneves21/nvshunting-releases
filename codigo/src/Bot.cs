@@ -1151,7 +1151,7 @@ namespace NvsHunting
                 nextLeashCheck = DateTime.Now.AddSeconds(RouteActive ? 3 : 10);
                 var p = GameText.ReadCoords(f);
                 // 06/12: coleira apertada — parado fora do ponto (mais que a tolerância + 0,25) volta pelo mapa antes de seguir
-                if (p.HasValue && p.Value.Dist(home.Value) > (RouteActive ? RouteReach : cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25)) && p.Value.Dist(home.Value) < 30)
+                if (p.HasValue && p.Value.Dist(home.Value) > (RouteActive ? RouteReach : Math.Min(LeashLimit, cfg.HomeTolerance + (Beacon.Active ? 0.12 : 0.25))) && p.Value.Dist(home.Value) < 30)
                 {
                     routeWalking = RouteActive;   // 2.03: na rota, mob no caminho também interrompe a volta ao ponto
                     bool walked;
@@ -1777,8 +1777,9 @@ namespace NvsHunting
             {
                 if (DateTime.Now >= leashCheckAt) { leashCheckAt = DateTime.Now.AddSeconds(3); ReadPos(1); }
                 double hd = LeashDist();   // 2.09: na rota, distância até o caminho entre os pontos
-                if (hd > cfg.MaxRoam) { if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.0} do ponto inicial (limite {1:0.0}) — não puxo nada até voltar", hd, cfg.MaxRoam), LogKind.Warn); } return null; }
-                if (far && hd > cfg.MaxRoam * 0.6) far = false;   // perto do limite: nada de ir buscar mob longe
+                double lim = LeashLimit;
+                if (hd > lim) { if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.00} do ponto/caminho (limite {1:0.00}) — não puxo nada até voltar", hd, lim), LogKind.Warn); } return null; }
+                if (far && hd > lim * 0.6) far = false;   // perto do limite: nada de ir buscar mob longe
                 // perto de onde já morreu (guardas/elites): não puxa nem anda para lá
                 if (lastPos.HasValue && learn.Danger.Any(d => d.Dist(lastPos.Value) < 1.2 && d.Dist(home.Value) > 0.8))
                 {
@@ -1983,6 +1984,11 @@ namespace NvsHunting
         // (cfg.RouteReach, padrão 0,6 no mapa; nunca menor que a tolerância do ponto inicial)
         // 3.49: nunca maior que a coleira ("Longe do ponto, no máximo", que agora vai até 0,4 — pedido de 10/12 12:01): com a
         // coleira 0,4 e o "chegou" 0,6 ele ficava entre os dois — longe demais para puxar e perto demais para voltar ao ponto
+        // 3.55: pedido de 10/12 "longe do ponto, no máximo 0,1". Na rota vale o número dele (a coleira é medida até a linha
+        // entre os pontos e no ponto ele segue para o próximo em 1,5 s, então não trava). Sem rota (ponto fixo) a coleira nunca
+        // fica menor que a precisão da volta ao ponto (farol 0,08 / mapa 0,15) + 0,05 e ele volta assim que passar dela —
+        // senão ficava parado entre "longe demais para puxar" e "perto demais para voltar". De 0,4 para cima nada muda.
+        double LeashLimit { get { return RouteActive ? cfg.MaxRoam : Math.Max(cfg.MaxRoam, (Beacon.Active ? 0.08 : cfg.HomeTolerance) + 0.05); } }
         double RouteReach { get { return Math.Max(cfg.HomeTolerance + 0.15, Math.Min(cfg.RouteReach, cfg.MaxRoam * 0.9)); } }
         MapPos? legFrom;     // 2.09: de onde saiu o trecho atual da rota (ponto anterior ou onde apertou Iniciar)
 
