@@ -4694,6 +4694,9 @@ namespace NvsHunting
         // (andar para a frente se desfaz com 180° + W + 180°, pulando se travar). Isso não entra no diário.
         // Devolve 1 = pegou o loot, 2 = foi até o corpo e não veio loot, 0 = o F não fez o personagem andar.
         // Corpo selecionado? (quadro do alvo aberto e sem vida). Se não, aperta G (último inimigo) e confere de novo.
+        // 3.60 (11/12: "falhando loot até depois de 1 mob só" — caçada das 10:27, 13 de 23 corpos com "O G não selecionou o
+        // corpo"/"O corpo não está mais selecionado", e o print logo depois mostrava o corpo SELECIONADO, "Morto"): esperava
+        // só 300 ms depois do G e o quadro do alvo ainda não tinha aparecido. Agora acompanha até 1,2 s depois de cada G.
         bool SelectCorpse()
         {
             for (int i = 0; i < 2; i++)
@@ -4702,11 +4705,17 @@ namespace NvsHunting
                 if (HostileAlive(g)) { ClearTarget(); return false; }          // pegou um mob vivo: não é o corpo
                 if (Vision.TargetFramePresent(g) && Vision.TargetHp(g) <= 0) return true;
                 if (string.IsNullOrEmpty(cfg.LastTargetKey)) return false;
-                Key(cfg.LastTargetKey); Wait(300);
+                Key(cfg.LastTargetKey);
+                var until = DateTime.Now.AddMilliseconds(1200);
+                while (DateTime.Now < until)
+                {
+                    Wait(100);
+                    var h = Cap();
+                    if (HostileAlive(h)) { ClearTarget(); return false; }
+                    if (Vision.TargetFramePresent(h) && Vision.TargetHp(h) <= 0) return true;
+                }
             }
-            var h = Cap();
-            if (HostileAlive(h)) { ClearTarget(); return false; }
-            return Vision.TargetFramePresent(h) && Vision.TargetHp(h) <= 0;
+            return false;
         }
 
         // Loot com "Mover por clique" (pedido do usuário em 05/12): G → confere que o corpo está selecionado → F
@@ -4719,7 +4728,12 @@ namespace NvsHunting
             Step = "Indo até o corpo (Mover por clique)";
             for (int press = 1; press <= 2 && !got; press++)
             {
-                if (!SelectCorpse()) { Log(press == 1 ? "O G não selecionou o corpo" : "O corpo não está mais selecionado", LogKind.Info); break; }
+                if (!SelectCorpse())
+                {
+                    var d = Cap();   // 3.60: diagnóstico — o que o bot viu no quadro do alvo
+                    Log((press == 1 ? "O G não selecionou o corpo" : "O corpo não está mais selecionado") + string.Format(" (quadro do alvo: {0}, barra: {1})", Vision.TargetFramePresent(d) ? "sim" : "não", Vision.TargetHp(d) < 0 ? "?" : ((int)(Vision.TargetHp(d) * 100)).ToString() + "%"), LogKind.Warn);   // Warn = sai print na pasta prints
+                    break;
+                }
                 if (press == 2) Log("Não identifiquei o loot — corpo selecionado, apertando F de novo", LogKind.Action);
                 bool moved; int ms = ClickWalk(out got, out moved);
                 if (moved) anyMove = true;
