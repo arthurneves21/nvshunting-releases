@@ -2693,6 +2693,9 @@ namespace NvsHunting
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
                 double meK = Vision.PlayerHp(f0);
+                // 3.65 (vídeo 18:15:32: 2º mob com a mana em 9% — tentou o 3 e o 2 por 13 s, "não pegou" 7 vezes): sem mana, a
+                // abertura não taca nada — vai direto para o 1 / Drenar Vida (mesma regra da 3.53: volta às magias acima de 10%)
+                if (ManaOut(f0)) { Log("Mana acabando — pulo as magias de abertura e vou no " + cfg.KeyLoop, LogKind.Info); break; }
                 if (SkipLow(k, meK)) { Log(string.Format("Vida em {0:0}% — não taco o {1} (com menos de {2}% de vida só as outras)", meK * 100, k, cfg.LowSkipHp), LogKind.Info); continue; }
                 if (attacks.Contains(k)) { if (!CastOnce(k)) return false; firstDone = true; continue; }
                 if (KeyOnTarget(k, Vision.TargetDebuffSigs(f0)) == true) { Log("O " + k + " já está no mob — pulando", LogKind.Info); continue; }
@@ -2793,7 +2796,7 @@ namespace NvsHunting
             // 3.39 (09/12 21:51: vida 35% → 25% na abertura e a pedra não veio — só o laço da luta conferia)
             UseStoneIfLow(Vision.PlayerHp(Cap()));
             WaitGcd();
-            int tries = first ? 4 : 3;
+            int tries = first ? 4 : 3; int notReady = 0;
             for (int attempt = 1; attempt <= tries; attempt++)
             {
                 if (!WaitCc(key)) return false;
@@ -2830,6 +2833,13 @@ namespace NvsHunting
                     string ek = ErrorKind(f);
                     if (ek == "alcance") { if (DropIfOutOfRange(f, ek, null)) return false; retry = true; break; }
                     if (ek == "frente") { Point? p = null; FixFacing(ref p, key); retry = true; break; }
+                    if (ek == "outro" && (lastErrorLogged ?? "").ToLowerInvariant().Contains("pronto"))
+                    {
+                        // 3.65 (vídeo 18:15:34: "O feitiço ainda não está pronto" e ele insistiu 4× no 3 e 3× no 2): espera 1 s e
+                        // tenta mais uma vez só; se o WoW disser de novo, pula essa tecla agora.
+                        if (++notReady >= 2) { Log("O WoW diz que o " + key + " não está pronto — pulo ele agora", LogKind.Warn); notReady = 0; return true; }
+                        Wait(1000); retry = true; break;
+                    }
                     if (ek == "outro" && (DateTime.Now - lastSpellAt).TotalMilliseconds < 900) { Wait(600); retry = true; break; }   // "ainda não está pronto"
                 }
                 if (!retry && attempt < tries) Log("O " + key + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
@@ -3533,7 +3543,11 @@ namespace NvsHunting
             // então o 1º se perdia. Agora, se o 2º mob está preso (Sedução/Medo nos últimos 30 s) e ninguém está batendo em
             // mim, pego o loot do principal ANTES (G + F, poucos segundos) e só depois vou no 2º.
             mainLootedFirst = false;
-            if (cfg.AutoLoot && (DateTime.Now - addControlledAt).TotalSeconds <= 30 && !MeAttacked)
+            // 3.65 (vídeo 18:14–18:16): às 18:14:40 o 2º mob estava no MEDO (a Sedução não estava pronta), vida 42%, mana 34% —
+            // foi pegar o loot (6 s, e nem pegou), o mob voltou do Medo e a luta seguinte começou com 43% de vida. Agora só pega
+            // antes se o 2º está na SEDUÇÃO há menos de 10 s (ela segura ~15 s) e com vida ≥ 60% e mana ≥ 30%.
+            var lf = Cap(); double lme = Vision.PlayerHp(lf), lmn = Vision.PlayerMana(lf);
+            if (cfg.AutoLoot && addSeduced && (DateTime.Now - addControlledAt).TotalSeconds <= 10 && !MeAttacked && lme >= 0.60 && lmn >= 0.30)
             {
                 Log("O 2º mob está preso — pego o loot deste antes de ir nele", LogKind.Action);
                 Loot(plate); mainLootedFirst = true;
@@ -3955,7 +3969,8 @@ namespace NvsHunting
         // Seleciona ele, Sedução do pet (seta para cima) ou Medo (6), e volta ao alvo com Último alvo (G).
         DateTime addSeenAt = DateTime.MaxValue; Point addSeenPos;
         DateTime addControlledAt = DateTime.MinValue;
-        bool mainLootedFirst;                            // 3.64: o loot do principal já foi pego antes de ir no 2º mob   // 3.59: quando o 2º mob levou Sedução/Medo nesta luta
+        bool mainLootedFirst;
+        bool addSeduced;                                 // 3.65: o 2º mob está na Sedução (true) ou no Medo (false)                            // 3.64: o loot do principal já foi pego antes de ir no 2º mob   // 3.59: quando o 2º mob levou Sedução/Medo nesta luta
         bool ControlAdd(Frame f, double mobHp)
         {
             if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
@@ -4016,7 +4031,7 @@ namespace NvsHunting
             }
             // 3.39 (09/12 21:50 e 22:08: o G deixava o alvo no mob seduzido e o bot jogava 4/3/2 nele): volta e CONFERE
             // pela vida — o principal é o que estava com mobHp; o controlado está quase cheio
-            addControlledAt = DateTime.Now;
+            addControlledAt = DateTime.Now; addSeduced = usePet;
             bool back = ReturnToMain(mobHp, add);
             if (!back) Log("Não consegui voltar ao mob principal depois do controle — não ataco o controlado; procuro o principal", LogKind.Warn);
             // 3.51 (pedido de 10/12 17:39): com o Medo o pet ia atrás do mob que fugiu, puxava outros e às vezes morria.
