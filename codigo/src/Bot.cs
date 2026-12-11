@@ -4123,7 +4123,10 @@ namespace NvsHunting
             // estiver vivo; sem mana, silenciado ou atordoado, usa o 1; acabou, volta a drenar". Debuff que saiu do mob vem antes.
             if (ChannelReady(f, targetHp))
             {
-                if (MissingNow(Vision.TargetDebuffSigs(f), me).Count > 0 && targetHp > 0.12 && reapplies < 8) return false;   // a luta reaplica e volta aqui (3.42: o 4 não segura o canal com a vida baixa)
+                // 3.61 (11/12 12:25:45–12:26:26: mob em 24%→15%, Corrupção fora — parado, girando a câmera): esperava a luta
+                // reaplicar com o mob acima de 12%, mas a luta só reaplica acima de 25% (e de 4 em 4 s). Entre 12% e 25% ninguém
+                // fazia nada: nem canal, nem o 1 (o 1 também cede ao canal). Agora só espera se a reaplicação vai mesmo acontecer.
+                if (MissingNow(Vision.TargetDebuffSigs(f), me).Count > 0 && targetHp > 0.25 && reapplies < 8 && (DateTime.Now - lastReapply).TotalSeconds > 4) return false;   // a luta reaplica e volta aqui (3.42: o 4 não segura o canal com a vida baixa)
                 Channel();
                 return true;
             }
