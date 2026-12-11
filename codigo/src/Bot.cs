@@ -3315,6 +3315,10 @@ namespace NvsHunting
         bool DropIfOutOfRange(Frame f, string kind, Point? plate)
         {
             if (kind != "alcance") return false;
+            // 3.69 (morte de 11/12 20:07 — "não finalizou o mob, mudou para o outro sem justificativa"): às 20:06:16,9, logo
+            // depois da Sedução e de voltar ao principal (a 59%), um "Fora de alcance" da própria Sedução ainda estava na tela;
+            // o bot largou o principal e foi "lutar com quem bate". Até 3 s depois de controlar o 2º mob, ignora esse aviso.
+            if ((DateTime.Now - addControlledAt).TotalSeconds < 3) return false;
             // 3.27: preso (Enraizado) e fora de alcance: andar não adianta — segurava o W até 8 s sem tacar nada. Fica tacando.
             if (Rooted) { lastFaceAt = DateTime.Now; Step = "Preso — longe do mob, espero soltar"; return false; }
             NoteOutOfRange(f, Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget));
@@ -4344,7 +4348,14 @@ namespace NvsHunting
             Key(cfg.KeyChannel); lastSpellAt = DateTime.Now;
             Wait(250); NoteNoManaError();   // 3.53
             if (manaOut) { loopActiveAt = DateTime.MinValue; if (HostileAlive(Cap())) EnsureLoopOn(); return; }
-            ChannelWatch(cfg.KeyChannel, channelName, () => { channelNext = DateTime.Now.AddSeconds(10); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); }, true);
+            // 3.69 (morte de 11/12 19:56: "não está pegando — 1 por 10 s" com vida 56% e mana 90%, 2–3 mobs batendo: ficou 10 s
+            // só na varinha enquanto a vida ia a 31%). Com a vida abaixo de 60% e mana, tenta o Drenar Vida de novo em 3 s.
+            ChannelWatch(cfg.KeyChannel, channelName, () =>
+            {
+                var q = Cap(); double qme = Vision.PlayerHp(q), qmn = Vision.PlayerMana(q);
+                channelNext = DateTime.Now.AddSeconds(qme >= 0 && qme < 0.60 && qmn >= 0.10 ? 3 : 10);
+                loopActiveAt = DateTime.MinValue; EnsureLoopOn();
+            }, true);
         }
 
         // Acompanha um canal já apertado. true = acabou normalmente (barra sumiu / tempo); false = parou por outro motivo.
