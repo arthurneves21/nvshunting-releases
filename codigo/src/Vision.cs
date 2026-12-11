@@ -127,7 +127,7 @@ namespace NvsHunting
 
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
         // 1.66: BuffX0 1100→1500 — no print de 06/12 os buffs dele ficam em x 1605..1670 (cabem mais ~3 à esquerda) e a régua do app vai até 1490.
-        public const int BuffX0 = 1500, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 40;
+        public const int BuffX0 = 1150, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 95;   // 3.56: antes 1500..1700 x 0..40 — com 6 buffs a Armadura (1º ícone, x 1464) ficava fora (print 10/12 23:38); agora cabe ~15 ícones e a 2ª fileira
         // 1.93: aviso de perda de controle no meio da tela ("Silenciado / 1,9 segundos" entre duas faixas vermelhas — print de 07/12:
         // faixas de ~190 px, ~60 px uma da outra). Procura numa área larga em volta do centro; tamanhos em pixels de referência.
         public const int LocX0 = 560, LocX1 = 1360, LocY0 = 140, LocY1 = 780, LocMinLine = 140, LocGapMin = 35, LocGapMax = 120;

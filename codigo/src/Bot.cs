@@ -1181,10 +1181,19 @@ namespace NvsHunting
                     Step = "Renovando " + b.Name;
                     Log(b.Name + " acabou — renovando (tecla " + b.Key + ")", LogKind.Action);
                     WaitGcd(); lastSpellAt = DateTime.Now;
+                    double manaBefore = Vision.PlayerMana(Cap());
                     Key(b.Key);
                     var end = DateTime.Now.AddMilliseconds(Math.Max(2500, b.Cast + 2000)); bool ok = false;
                     while (DateTime.Now < end) { Wait(300); if (Vision.BuffScore(Cap(), b.Icon, 25) >= 0.6) { ok = true; break; } }
+                    double manaAfter = Vision.PlayerMana(Cap());
                     if (ok) Log(b.Name + " ativo", LogKind.Good);
+                    else if (manaBefore >= 0 && manaAfter >= 0 && manaBefore - manaAfter >= 0.04)
+                    {
+                        // 3.56: bug de 10/12 23:38 — a Armadura pegava (mana 100→83) mas o ícone estava fora da área procurada e ele
+                        // reaplicava a cada 20 s. Gastou mana = o buff pegou: não insiste; confere de novo em 10 min.
+                        buffRetry[b.Name] = DateTime.Now.AddMinutes(10);
+                        Log(string.Format("{0}: gastou mana ({1:0}% → {2:0}%), então pegou — mas não achei o ícone perto do minimapa. Não reaplico por 10 min (mande um print dos buffs se repetir)", b.Name, manaBefore * 100, manaAfter * 100), LogKind.Warn);
+                    }
                     else { buffRetry[b.Name] = DateTime.Now.AddSeconds(20); Log("Não vi o ícone de " + b.Name + " perto do minimapa depois da tecla " + b.Key + " — tento de novo em 20 s", LogKind.Warn); }
                     return true;
                 }
