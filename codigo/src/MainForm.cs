@@ -660,7 +660,10 @@ namespace NvsHunting
             Toggle("Abrir mariscos e bolsinhas", cfg.OpenBag, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }); y += 26;
             Cycler("Abrir a cada", y, new[] { 5, 10, 15, 20, 30, 60 }, 2, () => cfg.OpenBagEveryMin, v => cfg.OpenBagEveryMin = v, v => v + " min (sem luta)"); y += 26;
             // 3.54 (pedido de 10/12 23:03): bolsa de almas nova (16) — o Drenar Alma para de drenar nesse número
-            Cycler("Máximo de almas", y, new[] { 10, 12, 14, 16, 20, 24, 28, 32 }, 3, () => cfg.MaxShards, v => cfg.MaxShards = v, v => v + " almas");
+            Cycler("Máximo de almas", y, new[] { 10, 12, 14, 16, 20, 24, 28, 32 }, 3, () => cfg.MaxShards, v => cfg.MaxShards = v, v => v + " almas"); y += 26;
+            // 3.68 (pedido por voz de 11/12 20:02): Canibalizar como opção nos Ajustes
+            Toggle("Canibalizar o corpo depois do loot (" + cfg.KeyCannibalize + ")", cfg.UseCannibalize, y, v => cfg.UseCannibalize = v); y += 26;
+            Cycler("Canibalizar com vida abaixo de", y, new[] { 50, 60, 70, 80, 85, 90, 95 }, 4, () => cfg.CannibalizeBelowHp, v => cfg.CannibalizeBelowHp = v, v => v + "%");
             FitCard(c3);
 
             var c4 = OpenCard(outer, "Teclas do jogo");
@@ -1883,7 +1886,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.67";
+        public const string Version = "3.68";
         [STAThread]
         static void Main(string[] args)
         {

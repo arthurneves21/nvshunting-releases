@@ -4878,7 +4878,7 @@ namespace NvsHunting
         readonly HashSet<string> cannibalNo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Cannibalize()
         {
-            if (string.IsNullOrEmpty(cfg.KeyCannibalize) || DateTime.Now < cannibalNext || MustFightNow) return;
+            if (!cfg.UseCannibalize || string.IsNullOrEmpty(cfg.KeyCannibalize) || DateTime.Now < cannibalNext || MustFightNow) return;
             string mob = fightName ?? lastFightName;
             if (mob != null && cannibalNo.Contains(mob)) return;
             var f = Cap();
