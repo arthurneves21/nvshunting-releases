@@ -204,7 +204,7 @@ namespace NvsHunting
                 using (var bmp = WinOcr.Prepare(f, r, c => (Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c))) - thr) / 50.0, 6))
                     foreach (var line in WinOcr.Lines(bmp))
                     {
-                        string t = line.Replace('O', '0').Replace('o', '0').Replace('l', '1').Replace('I', '1').Replace('|', '1').Replace('S', '5');
+                        string t = line.Replace('O', '0').Replace('o', '0').Replace('l', '1').Replace('I', '1').Replace('|', '1').Replace('S', '5').Replace('b', '6');   // 3.54: "16" com o 6 lido como "b"
                         t = Regex.Replace(t, "[^0-9]", "");
                         int n;
                         if (t.Length >= 1 && t.Length <= 2 && int.TryParse(t, out n) && n <= 40 && n > best) best = n;

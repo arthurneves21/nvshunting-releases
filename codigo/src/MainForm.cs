@@ -658,7 +658,9 @@ namespace NvsHunting
             Toggle("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, y, v => cfg.ClickMoveLoot = v); y += 26;
             // 1.94: abrir mariscos/bolsinhas fora de luta (o addon liga a tecla no WoW; vale depois de /reload)
             Toggle("Abrir mariscos e bolsinhas", cfg.OpenBag, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }); y += 26;
-            Cycler("Abrir a cada", y, new[] { 5, 10, 15, 20, 30, 60 }, 2, () => cfg.OpenBagEveryMin, v => cfg.OpenBagEveryMin = v, v => v + " min (sem luta)");
+            Cycler("Abrir a cada", y, new[] { 5, 10, 15, 20, 30, 60 }, 2, () => cfg.OpenBagEveryMin, v => cfg.OpenBagEveryMin = v, v => v + " min (sem luta)"); y += 26;
+            // 3.54 (pedido de 10/12 23:03): bolsa de almas nova (16) — o Drenar Alma para de drenar nesse número
+            Cycler("Máximo de almas", y, new[] { 10, 12, 14, 16, 20, 24, 28, 32 }, 3, () => cfg.MaxShards, v => cfg.MaxShards = v, v => v + " almas");
             FitCard(c3);
 
             var c4 = OpenCard(outer, "Teclas do jogo");
@@ -830,7 +832,7 @@ namespace NvsHunting
                 case SpellRole.Finisher:
                     if (name.IndexOf("Vida", StringComparison.OrdinalIgnoreCase) >= 0 && cfg.KeyDrainLife.Length > 0)
                         return "vida < " + cfg.DrainOnlyHp + "%: só ele até matar (" + (cfg.DrainKeepKey.Length > 0 ? cfg.DrainKeepKey + " no mob" : "nada mais") + ")";
-                    return "mob < " + Math.Max(cfg.FinisherHp, name.Contains("Alma") ? 30 : 0) + "%" + (name.Contains("Alma") ? ", almas < " + Bot.MaxShards : "");
+                    return "mob < " + Math.Max(cfg.FinisherHp, name.Contains("Alma") ? 30 : 0) + "%" + (name.Contains("Alma") ? ", almas < " + cfg.MaxShards : "");
                 case SpellRole.PetHeal: return "pet < " + cfg.FunnelPetHp + "%";
                 case SpellRole.Mana: return "mana < " + cfg.LifeTapMaxMana + "%";
                 case SpellRole.Emergency:
@@ -1872,7 +1874,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.53";
+        public const string Version = "3.54";
         [STAThread]
         static void Main(string[] args)
         {

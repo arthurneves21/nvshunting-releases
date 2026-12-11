@@ -106,6 +106,7 @@ namespace NvsHunting
         public bool DeathCam = true;
         public bool ObsPrints = true;          // 3.38: prints pequenos em %AppData%\NvsHunting\prints (a cada 20 s e nos momentos importantes), últimos 300
         public int ChannelBelowHp = 75;        // 3.39: Canalizar (Drenar Vida) só com a vida nisso ou menos, ou com 2 mobs batendo (3.42: 70%; 3.45: 80%; 3.46: 75%, pedido de 10/12 00:48 — "80 está muito alto")
+        public int MaxShards = 16;             // 3.54 (pedido de 10/12 23:03: "agora 16 almas com a bolsa nova"): limite do Drenar Alma
         public string LowSkipKeys = "4";       // 3.42 (pedido de 09/12 23:52): com a vida baixa essas teclas NÃO são tacadas (só o 3 e o 2)
         public int LowSkipHp = 50;             // 3.43 (correção de 09/12 23:58: "o 4 não buffa com menos de 50% de vida"): abaixo disso
         public string KeyCamera = "";          // 3.39: tecla do WoW "Visão 1" da câmera (Atalhos → Câmera) — põe a câmera atrás do personagem
@@ -224,6 +225,7 @@ namespace NvsHunting
                 sb.AppendLine("ChannelBelowHp=" + ChannelBelowHp);
                 sb.AppendLine("ChannelRev=346");
                 sb.AppendLine("LowSkipKeys=" + LowSkipKeys);
+                sb.AppendLine("MaxShards=" + MaxShards);
                 sb.AppendLine("LowSkipHp=" + LowSkipHp);
                 sb.AppendLine("KeyCamera=" + KeyCamera);
                 sb.AppendLine("ControlAdds=" + ControlAdds);
@@ -346,6 +348,7 @@ namespace NvsHunting
                 if (crev < 345 && c.ChannelBelowHp == 70) c.ChannelBelowHp = 80;
                 if (crev < 346 && c.ChannelBelowHp == 80) c.ChannelBelowHp = 75;   // 3.46: pedido de 10/12 00:48 — 75%
                 if (kv.TryGetValue("LowSkipKeys", out v)) c.LowSkipKeys = v.Trim();
+                if (kv.TryGetValue("MaxShards", out v) && int.TryParse(v, out n)) c.MaxShards = Math.Max(1, Math.Min(40, n));
                 if (kv.TryGetValue("LowSkipHp", out v) && int.TryParse(v, out n)) c.LowSkipHp = Math.Max(0, Math.Min(100, n));
                 if (kv.TryGetValue("KeyCamera", out v)) c.KeyCamera = v.Trim();
                 if (kv.TryGetValue("ControlAdds", out v) && bool.TryParse(v, out b)) c.ControlAdds = b;

@@ -1054,7 +1054,7 @@ namespace NvsHunting
             if (StoneCount(Cap()) < 0 && !string.IsNullOrEmpty(cfg.KeyMakeStone) && !string.IsNullOrEmpty(cfg.KeyStone))
             { stoneHave = false; makeStoneNext = DateTime.MinValue; Log("Não consigo ler o número da Pedra de Vida no botão " + cfg.KeyStone + " — vou criar uma (se já tiver, o WoW avisa e eu sigo)", LogKind.Info); }
             CheckKeyClash();
-            if (cfg.HasPetSlot) { ReadShards(Cap()); Log(Shards >= 0 ? "Fragmentos de alma: " + Shards + "/14 (número em cima do botão do pet)" : "Não consegui ler o número de almas em cima do botão do pet (marcado com F8)", Shards >= 0 ? LogKind.Good : LogKind.Info); }
+            if (cfg.HasPetSlot) { ReadShards(Cap()); Log(Shards >= 0 ? "Fragmentos de alma: " + Shards + "/" + MaxShards + " (número em cima do botão do pet)" : "Não consegui ler o número de almas em cima do botão do pet (marcado com F8)", Shards >= 0 ? LogKind.Good : LogKind.Info); }
             if (WinOcr.Available || Beacon.Active)
             {
                 home = ReadPos(5);
@@ -3539,7 +3539,7 @@ namespace NvsHunting
                 if (lowCount < 3 || (DateTime.Now - lowSince).TotalSeconds < 10) return;
             }
             lowRead = -1; lowCount = 0;
-            if (n != Shards && Shards >= 0 && state == RunState.Running) Log("Fragmentos de alma: " + n + "/14", LogKind.Info);
+            if (n != Shards && Shards >= 0 && state == RunState.Running) Log("Fragmentos de alma: " + n + "/" + MaxShards, LogKind.Info);
             Shards = n;
         }
 
@@ -3655,7 +3655,8 @@ namespace NvsHunting
         DateTime emergNext = DateTime.MinValue;
         DateTime lifeTapNext = DateTime.MinValue, stoneNext = DateTime.MinValue, funnelNext = DateTime.MinValue;
         int killsSinceSoul, lifeTaps;
-        public const int MaxShards = 14;   // máximo de almas (pedido de 07/12; número em cima do botão de invocar o pet)
+        // máximo de almas (pedido de 07/12: 14; 3.54: em Ajustes → "Saque e bolsa", padrão 16 com a bolsa nova de 10/12)
+        int MaxShards { get { return Math.Max(1, cfg.MaxShards); } }
 
         // 1.97: Drenar Alma só enquanto tiver MENOS de 14 almas — lendo o número em cima do botão do pet, drena em todo mob
         // até encher; com 14 não drena. Sem saber quantas tem (pet não marcado com F8), volta ao "a cada N mobs".
@@ -3677,12 +3678,12 @@ namespace NvsHunting
             if (Shards < 0 || (a < 0 && b < 0))
             {
                 WarnOnce("shardsunk", cfg.HasPetSlot ? "Não consegui ler quantas almas tenho (número em cima do botão do pet) — não uso Drenar Alma às cegas"
-                                                     : "Para o Drenar Alma respeitar o máximo de 14 almas, marque o botão do pet (mouse em cima + F8)", 300);
+                                                     : "Para o Drenar Alma respeitar o máximo de " + MaxShards + " almas, marque o botão do pet (mouse em cima + F8)", 300);
                 return false;
             }
             // 3.20: o Drenar Alma é canalizado e o número só sobe no fim — com 13 lidas e um mob ainda morrendo com o
             // canal de antes, ia para 15. Só drena com 12 ou menos lidas se o último Drenar foi há menos de 20 s.
-            if (Shards >= MaxShards || (Shards >= MaxShards - 1 && (DateTime.Now - lastDrainAt).TotalSeconds < 20)) { WarnOnce("shardsfull", "Li " + Shards + " almas (máx. 14) — não uso Drenar Alma agora", 600); return false; }
+            if (Shards >= MaxShards || (Shards >= MaxShards - 1 && (DateTime.Now - lastDrainAt).TotalSeconds < 20)) { WarnOnce("shardsfull", "Li " + Shards + " almas (máx. " + MaxShards + ") — não uso Drenar Alma agora", 600); return false; }
             return true;
         }
         bool soulThisFight;
