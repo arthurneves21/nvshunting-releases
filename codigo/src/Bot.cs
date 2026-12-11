@@ -4867,6 +4867,53 @@ namespace NvsHunting
         // Loot com "Mover por clique" (pedido do usuário em 05/12): G → confere que o corpo está selecionado → F
         // (o WoW anda até o corpo e pega). Se não identificou o loot no chat: confere/G de novo e F de novo.
         // No máximo 2 F. Depois volta desfazendo o que andou. 0 = o F não andou nem pegou; 1 = pegou; 2 = sem loot.
+        // 3.67 (pedido por voz de 11/12 20:00: "depois que ele pegou o loot, ele tenta canibalizar se estiver com vida abaixo
+        // do ideal — o atalho é ALT+5"). Canibalizar (morto-vivo): come o corpo humanoide/morto-vivo ao lado, 7% de vida a
+        // cada 2 s por 10 s, recarga de 2 min, levar dano interrompe. Só depois de pegar o loot (o personagem está em cima do
+        // corpo), fora de luta, ninguém batendo nem mob vivo perto, vida < CannibalizeBelowHp. Para quando a vida enche,
+        // quando algo bate ou em 10,5 s. Se o WoW recusar (corpo que não serve, longe), tenta de novo só no próximo corpo.
+        DateTime cannibalNext = DateTime.MinValue;
+        // 3.67 (11/12 20:01: "tem mobs que não vai dar para fazer, então não precisa ficar tentando"): mob que o WoW recusou
+        // (fera, elemental…) fica nesta lista e não é tentado de novo nesta caçada.
+        readonly HashSet<string> cannibalNo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Cannibalize()
+        {
+            if (string.IsNullOrEmpty(cfg.KeyCannibalize) || DateTime.Now < cannibalNext || MustFightNow) return;
+            string mob = fightName ?? lastFightName;
+            if (mob != null && cannibalNo.Contains(mob)) return;
+            var f = Cap();
+            double me = Vision.PlayerHp(f);
+            if (me < 0 || me >= cfg.CannibalizeBelowHp / 100.0) return;
+            if (MeAttacked || PetAttacked || Vision.FindNameplates(f).Any(n => PlateDist(f, n) < 0.35)) return;
+            Step = "Canibalizando";
+            Key(cfg.KeyCannibalize);
+            Wait(700);
+            var e = Cap();
+            if (Vision.ErrorText(e))
+            {
+                string em = WinOcr.Available ? GameText.ReadErrorText(e) : "";
+                // só risca o mob se o WoW disse que o alvo não serve (outro erro, como distância, só pula este corpo)
+                bool bad = mob != null && em.ToLowerInvariant().Contains("inv");
+                if (bad) cannibalNo.Add(mob);
+                Log("Canibalizar não pegou" + (em.Length > 0 ? " (WoW: \"" + em.Trim() + "\")" : "") + (bad ? " — não tento mais em " + mob : " — tento no próximo corpo"), LogKind.Info);
+                return;
+            }
+            cannibalNext = DateTime.Now.AddMinutes(2);
+            Log(string.Format("Canibalizando o corpo (vida {0:0}%)", me * 100), LogKind.Action);
+            var end = DateTime.Now.AddMilliseconds(10500);
+            double last = me;
+            while (DateTime.Now < end)
+            {
+                Wait(400);
+                var g = Cap();
+                double h = Vision.PlayerHp(g);
+                if (h >= 0) last = h;
+                if (h >= 0.98) break;
+                if (MeAttacked || PetAttacked) { Log("Apanhei — parei de canibalizar", LogKind.Warn); break; }
+            }
+            Log(string.Format("Canibalizar: vida {0:0}% → {1:0}%", me * 100, last * 100), LogKind.Good);
+        }
+
         int ClickMoveLoot(Point? plate)
         {
             var moves = new List<int>();   // ms andados por cada F
@@ -4886,6 +4933,7 @@ namespace NvsHunting
                 if (ms > 0) moves.Add(ms);
                 if (got || MustFightNow) break;
             }
+            if (got) Cannibalize();   // 3.67: ainda em cima do corpo, antes de voltar
             int total = moves.Sum();
             if (total >= 700)
             {

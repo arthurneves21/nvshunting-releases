@@ -130,6 +130,8 @@ namespace NvsHunting
         public string SpellBinds = "";       // WARLOCK|Corrupção=debuff:3¦...
         public string WowDir = "";           // pasta do WoW (para achar o WTF com a lista)
         public string KeyAttacks = "";       // magias "Ataque" (uma vez na abertura, depois dos debuffs)
+        public string KeyCannibalize = "ALT+5";  // 3.67 (pedido por voz de 11/12 20:00, tecla dita por ele: ALT+5): Canibalizar (morto-vivo) no corpo depois do loot
+        public int CannibalizeBelowHp = 85;      // 3.67: só canibaliza com a vida abaixo disso (%)
         public string KeyPetAttack = "SHIFT+F1"; // 3.51 (pedido de 10/12 17:39; tecla dita por ele: SHIFT+F1): "Atacar" do pet — SÓ depois do Medo no 2º mob, para o pet voltar ao principal (o pet atacar primeiro continua fora)
         public string KeyPet = "";           // 1.91: magia de invocar o pet (Classe e magias → Invocar pet); vazio = clique no ícone marcado (F8)
         public string KeyEmerg = "";
@@ -247,6 +249,8 @@ namespace NvsHunting
                 sb.AppendLine("KeyEmerg=" + KeyEmerg);
                 sb.AppendLine("KeyPet=" + KeyPet);
                 sb.AppendLine("KeyPetAttack=" + KeyPetAttack);
+                sb.AppendLine("KeyCannibalize=" + KeyCannibalize);
+                sb.AppendLine("CannibalizeBelowHp=" + CannibalizeBelowHp);
                 sb.AppendLine("KeyMakeStone=" + KeyMakeStone);
                 sb.AppendLine("HuntRange=" + HuntRange);
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
@@ -369,6 +373,8 @@ namespace NvsHunting
                 if (kv.TryGetValue("KeyEmerg", out v)) c.KeyEmerg = v.Trim();
                 if (kv.TryGetValue("KeyPet", out v)) c.KeyPet = v.Trim();
                 if (kv.TryGetValue("KeyPetAttack", out v)) c.KeyPetAttack = v.Trim();
+                if (kv.TryGetValue("KeyCannibalize", out v)) c.KeyCannibalize = v.Trim();
+                if (kv.TryGetValue("CannibalizeBelowHp", out v)) { int cb; if (int.TryParse(v, out cb)) c.CannibalizeBelowHp = Math.Max(0, Math.Min(100, cb)); }
                 if (kv.TryGetValue("KeyMakeStone", out v)) c.KeyMakeStone = v.Trim();
                 if (kv.TryGetValue("DrainSoulEvery", out v) && int.TryParse(v, out n)) c.DrainSoulEvery = Math.Max(1, Math.Min(50, n));
                 if (kv.TryGetValue("ClickMoveLoot", out v) && bool.TryParse(v, out b)) c.ClickMoveLoot = b;
