@@ -141,6 +141,7 @@ namespace NvsHunting
                 sb.AppendLine("OutRange=" + Join(OutRange));
                 sb.AppendLine("WalkRate=" + Join(WalkRate));
                 lock (XpLevel) sb.AppendLine("XpLevel=" + Join(XpLevel));
+                sb.AppendLine("DebuffGeom=353");
                 foreach (var kv in DebuffSig) sb.AppendLine("Debuff_" + kv.Key + "=" + Join(kv.Value));
                 sb.AppendLine("TurnSign=" + TurnSign);
                 sb.AppendLine("TurnGain=" + TurnGain.ToString("0.###", CultureInfo.InvariantCulture));
@@ -159,7 +160,7 @@ namespace NvsHunting
 
         public static Learning Load()
         {
-            var l = new Learning();
+            var l = new Learning(); bool geomOk = false;
             try
             {
                 if (!File.Exists(FilePath)) return l;
@@ -194,12 +195,16 @@ namespace NvsHunting
                             if (xy.Length == 2 && double.TryParse(xy[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dx)
                                 && double.TryParse(xy[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dy)) l.Danger.Add(new MapPos(dx, dy));
                         }
+                    else if (k == "DebuffGeom") geomOk = v.Trim() == "353";
                     else if (k.StartsWith("Debuff_"))
                     {
                         var sig = Split(v);
                         if (sig.Count == Vision.DebuffSigLen) l.DebuffSig[k.Substring(7)] = sig.ToArray();
                     }
                 }
+                // 3.53: os ícones agora são lidos pela borda (outro recorte) — os desenhos aprendidos antes são esquecidos uma vez
+                // e reaprendidos na próxima luta ("Aprendi o ícone do 4 em cima do mob"). Nada mais do aprendizado muda.
+                if (!geomOk) l.DebuffSig.Clear();
             }
             catch { }
             return l;

@@ -230,9 +230,65 @@ namespace NvsHunting
             return Math.Max(0.0, Math.Min(1.0, fill));
         }
 
+        // 3.53 (pedido de 10/12 20:00: "tacando Corrupção uma em cima da outra"): os ícones de debuff NÃO têm tamanho fixo —
+        // nos prints de 10/12 20:00 eram 17 px a cada 20 px e às 20:02 21 px a cada 24 px (as células fixas de 23 px erravam
+        // do 2º ícone em diante e o 4 "não aparecia no mob"). Agora cada ícone é achado pela BORDA colorida (azul = magia,
+        // roxo = maldição, vermelho = sem tipo, verde = veneno) na fileira de cima. Sem borda achada → as células antigas.
+        static bool DebuffBorder(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            if (b >= 110 && b > r + 30 && b > g + 20) return true;          // azul / roxo
+            if (r >= 120 && g < 0.35 * r && b < 0.45 * r) return true;     // vermelho
+            if (g >= 100 && g > r * 1.6 && g > b * 1.6) return true;       // verde
+            return false;
+        }
+
+        public static List<Rectangle> TargetDebuffBoxes(Frame f)
+        {
+            var best = new List<Rectangle>();
+            int xa = f.X(Ref.TargetDebuffX0, Anchor.Center), xb = f.X(Ref.TargetDebuffX0 + 150, Anchor.Center);
+            int ya = f.Y(Ref.TargetDebuffY0 - 6), yb = f.Y(Ref.TargetDebuffY0 + 3);
+            int minRun = Math.Max(5, f.L(12)), maxRun = f.L(26);
+            for (int y = ya; y <= yb; y++)
+            {
+                var boxes = new List<Rectangle>();
+                int run = 0, start = 0, gap = 0;
+                for (int x = xa; x <= xb + 3; x++)
+                {
+                    bool on = x <= xb && DebuffBorder(f.Get(x, y));
+                    if (on) { if (run == 0) start = x; run = x - start + 1; gap = 0; }
+                    else if (run > 0 && ++gap > Math.Max(2, f.L(2)))
+                    {
+                        if (run >= minRun && run <= maxRun)
+                        {
+                            // confere a borda da esquerda descendo (60%+ da altura colorida)
+                            // (o canto é arredondado: a borda da esquerda fica até 3 px antes do começo da linha de cima)
+                            int lx = -1;
+                            for (int cx = start - 3; cx <= start + 1 && lx < 0; cx++)
+                            {
+                                int hits = 0, tot = 0;
+                                for (int yy = y + 3; yy < y + run - 1; yy++) { tot++; if (DebuffBorder(f.Get(cx, yy))) hits++; }
+                                if (tot > 0 && hits >= tot * 0.6) lx = cx;
+                            }
+                            int w = run + (start - Math.Max(0, lx)) * 2;
+                            if (lx >= 0) boxes.Add(new Rectangle(lx, y, w, w));
+                        }
+                        run = 0; gap = 0;
+                    }
+                }
+                // os ícones ficam em fila, colados (espaço pequeno) e começando no 1º lugar
+                if (boxes.Count > 0 && boxes[0].X - xa > f.L(8)) continue;
+                for (int i = 1; i < boxes.Count; i++) if (boxes[i].X - boxes[i - 1].Right > f.L(8)) { boxes.RemoveRange(i, boxes.Count - i); break; }
+                if (boxes.Count > best.Count) best = boxes;
+            }
+            return best;
+        }
+
         // Quantos ícones de debuff há na fileira embaixo do quadro do alvo (células de ~23 px).
         public static int TargetDebuffCount(Frame f)
         {
+            var bx = TargetDebuffBoxes(f);
+            if (bx.Count > 0) return bx.Count;   // 3.53
             int n = 0;
             for (int k = 0; k < 6; k++)
             {
@@ -310,11 +366,19 @@ namespace NvsHunting
         public static List<double[]> TargetDebuffSigs(Frame f, int dx)
         {
             var list = new List<double[]>();
-            int n = TargetDebuffCount(f);
+            var bx = TargetDebuffBoxes(f);   // 3.53: pela borda de cada ícone (qualquer tamanho)
+            int n = bx.Count > 0 ? bx.Count : TargetDebuffCount(f);
             for (int k = 0; k < n; k++)
             {
                 int x0 = f.X(Ref.TargetDebuffX0 + 3 + 23 * k + dx, Anchor.Center), x1 = f.X(Ref.TargetDebuffX0 + 19 + 23 * k + dx, Anchor.Center);
                 int y0 = f.Y(Ref.TargetDebuffY0), y1 = f.Y(Ref.TargetDebuffY0 + 16);
+                if (bx.Count > 0)
+                {
+                    // mesmo miolo de antes, proporcional ao ícone: num ícone de 21 px (borda em 1186, 725) era x 1187..1203, y 727..743
+                    var b = bx[k]; int sz = b.Width;
+                    x0 = b.X + (int)Math.Round(sz * 1 / 21.0) + dx; x1 = b.X + (int)Math.Round(sz * 17 / 21.0) + dx;
+                    y0 = b.Y + (int)Math.Round(sz * 2 / 21.0); y1 = b.Y + (int)Math.Round(sz * 18 / 21.0);
+                }
                 var sig = new double[DebuffSigLen];
                 for (int j = 0; j < SigGrid; j++)
                     for (int i = 0; i < SigGrid; i++)

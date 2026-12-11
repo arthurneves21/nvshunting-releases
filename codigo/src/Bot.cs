@@ -2681,7 +2681,11 @@ namespace NvsHunting
             if (!(me >= 0 && me < cfg.LowSkipHp / 100.0)) return false;
             return SpellBook.SplitKeys(cfg.LowSkipKeys).Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
         }
-        List<string> MissingNow(List<double[]> icons, double me) { return MissingKeys(icons).Where(k => !SkipLow(k, me)).ToList(); }
+        List<string> MissingNow(List<double[]> icons, double me)
+        {
+            if (manaOut) return new List<string>();   // 3.53: sem mana não reaplica nada — só o 1
+            return MissingKeys(icons).Where(k => !SkipLow(k, me)).ToList();
+        }
 
         // Depois de apertar a tecla: o ícone dela apareceu? Um ícone novo sozinho = é o dela (aprende/atualiza o desenho).
         bool Landed(string key, List<double[]> before, List<double[]> now)
@@ -3293,7 +3297,7 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; castBarMisses = 0; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; castBarMisses = 0; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue; manaOut = false;
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             lastResortDone = false;
             int iter = 0;
@@ -3789,6 +3793,7 @@ namespace NvsHunting
 
         // Plaquinha machucada (está brigando) que não é o alvo, perto de mim, com eu ou o pet apanhando = um 2º mob na luta.
         // Seleciona ele, Sedução do pet (seta para cima) ou Medo (6), e volta ao alvo com Último alvo (G).
+        DateTime addSeenAt = DateTime.MaxValue; Point addSeenPos;
         bool ControlAdd(Frame f, double mobHp)
         {
             if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
@@ -3798,13 +3803,20 @@ namespace NvsHunting
             // 3.24 (morte de 09/12, 18:30): o raptor que chegou estava de VIDA CHEIA e o pet nem apanhava (os dois em mim) —
             // a regra só aceitava mob machucado. Agora também vale mob de vida cheia colado em mim (< 0,28 da tela) quando a
             // luta está em perigo (eu caio antes do mob / 2 mobs em cima).
-            if (!MeAttacked) return false;
-            bool petHit = PetAttacked || Vision.PetHp(f) < 0;
-            int full = f.L(Ref.NpWidth);
-            var add = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && PlateDist(f, n) < 0.45
-                    && (((n.X1 - n.X0 + 1) < full * 0.97 && petHit) || (dangerNow && PlateDist(f, n) < 0.28)))
+            // 3.53 (pedido de 10/12 20:00: "essa leitura tem que ser muito precisa — Medo em mob que não nos ataca e em 10 s
+            // ele nos ataca"): o 2º mob só vale se (1) estou apanhando, (2) a plaquinha dele está COLADA em mim (< 0,28, a
+            // distância de briga) e (3) ficou colada 1,5 s seguidos — quem só passa perto não fica. Saiu a regra antiga de
+            // "plaquinha machucada perto (< 0,45) com o pet apanhando", que pegava mob que o pet bateu ou de outro jogador.
+            if (!MeAttacked) { addSeenAt = DateTime.MaxValue; return false; }
+            var add = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && PlateDist(f, n) < 0.28)
                 .OrderBy(n => PlateDist(f, n)).FirstOrDefault();
-            if (add == null) return false;
+            if (add == null) { addSeenAt = DateTime.MaxValue; return false; }
+            var ap = new Point(add.FullCx, add.Cy);
+            if (addSeenAt == DateTime.MaxValue || Math.Abs(ap.X - addSeenPos.X) > f.L(90) || Math.Abs(ap.Y - addSeenPos.Y) > f.L(60))
+            { addSeenAt = DateTime.Now; addSeenPos = ap; return false; }
+            addSeenPos = ap;
+            if ((DateTime.Now - addSeenAt).TotalSeconds < 1.5) return false;
+            addSeenAt = DateTime.MaxValue;
             double pet = Vision.PetHp(f);
             bool usePet = !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
             string key = usePet ? cfg.KeyPetControl : (Silenced || IsAttackKey(cfg.KeyControl) ? "" : cfg.KeyControl);
@@ -4032,6 +4044,8 @@ namespace NvsHunting
             }
             if (drainOnly && lifeOk && targetHp > 0)
             {
+                // 3.53: sem mana, na regra dos 40% também vai de 1 (a luta liga o 1 quando isto devolve false)
+                if (ManaOut(f)) { WarnOnce("drainnomana", "Sem mana para " + lifeName + " — usando o " + cfg.KeyLoop + " até ter 10% de mana", 20); return false; }
                 string keep = (cfg.DrainKeepKey ?? "").Trim();
                 if (keep.Length > 0 && DateTime.Now >= keepNext && MissingKeys(Vision.TargetDebuffSigs(f)).Contains(keep, StringComparer.OrdinalIgnoreCase))
                 {
@@ -4070,6 +4084,26 @@ namespace NvsHunting
             return false;
         }
 
+        // 3.53 (pedido de 10/12 20:00; log 19:58:30: "Sem mana suficiente" e 7 s insistindo no Drenar Vida, sem o 1):
+        // quase sem mana a barra azul some e era lida como "não sei" (-1), não como zero; e a regra dos 40% nem olhava a mana.
+        // Sem mana = mana < 4%, ou sem barra de mana com a de vida visível, ou o WoW disse "Sem mana". Aí: só o 1 (sem magia
+        // nenhuma, nem reaplicar debuff) até a mana passar de 10%.
+        bool manaOut;
+        bool ManaOut(Frame f)
+        {
+            double mana = Vision.PlayerMana(f), me = Vision.PlayerHp(f);
+            if (manaOut) { if (mana >= 0.10) { manaOut = false; Log(string.Format("Mana em {0:0}% — volto às magias", mana * 100), LogKind.Info); } }
+            else if ((mana >= 0 && mana < 0.04) || (mana < 0 && me >= 0)) manaOut = true;
+            return manaOut;
+        }
+        void NoteNoManaError()
+        {
+            var e = Cap();
+            if (!Vision.ErrorText(e) || !WinOcr.Available) return;
+            string em = GameText.ReadErrorText(e).ToLowerInvariant();
+            if (em.Contains("mana")) { manaOut = true; Log("O WoW disse \"" + em.Trim() + "\" — só o " + cfg.KeyLoop + " até ter 10% de mana", LogKind.Warn); }
+        }
+
         DateTime channelNext = DateTime.MinValue; string channelName = "";
         bool channelLogged;
         bool ChannelReady(Frame f, double targetHp)
@@ -4090,10 +4124,9 @@ namespace NvsHunting
                 else if (meNow >= Math.Min(1.0, (cfg.ChannelBelowHp + 10) / 100.0)) hpDrainMode = false;
             }
             if (!hpDrainMode && !twoMobs) return false;
-            double mana = Vision.PlayerMana(f);
-            if (mana >= 0 && mana < 0.04)
+            if (ManaOut(f))
             {
-                if (!channelLogged) { channelLogged = true; Log("Sem mana para " + channelName + " — usando o " + cfg.KeyLoop + " até ter mana", LogKind.Info); }
+                if (!channelLogged) { channelLogged = true; Log("Sem mana para " + channelName + " — usando o " + cfg.KeyLoop + " até ter 10% de mana", LogKind.Warn); }
                 return false;
             }
             channelLogged = false;
@@ -4112,6 +4145,8 @@ namespace NvsHunting
             WaitGcd();
             if (!HostileAlive(Cap())) return;
             Key(cfg.KeyChannel); lastSpellAt = DateTime.Now;
+            Wait(250); NoteNoManaError();   // 3.53
+            if (manaOut) { loopActiveAt = DateTime.MinValue; if (HostileAlive(Cap())) EnsureLoopOn(); return; }
             ChannelWatch(cfg.KeyChannel, channelName, () => { channelNext = DateTime.Now.AddSeconds(10); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); }, true);
         }
 
@@ -4175,6 +4210,8 @@ namespace NvsHunting
             if (!WaitCc(cfg.KeyDrainLife)) return;
             WaitGcd();
             Key(cfg.KeyDrainLife); lastSpellAt = DateTime.Now;
+            Wait(250); NoteNoManaError();   // 3.53: "Sem mana suficiente" → só o 1
+            if (manaOut) { loopActiveAt = DateTime.MinValue; if (HostileAlive(Cap())) EnsureLoopOn(); return; }
             // 3.31: acompanha pela barra "Canalizando" (refaz assim que acaba)
             ChannelWatch(cfg.KeyDrainLife, lifeName, () => { drainLifeNext = DateTime.Now.AddSeconds(15); }, false);
             if (drainOnly) return;   // na regra, a luta refaz o canal na hora (sem ligar o 1 no meio)
