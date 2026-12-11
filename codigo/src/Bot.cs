@@ -3633,8 +3633,11 @@ namespace NvsHunting
                 {
                     string m = WinOcr.Available ? GameText.ReadErrorText(g).ToLowerInvariant() : "";
                     // "você já tem" / "não pode carregar mais" = já tem pedra; sem reagente = sem alma
-                    if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg")) { stoneHave = true; Log("O WoW diz que já tenho a Pedra de Vida", LogKind.Info); return true; }
+                    if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg")) { stoneHave = true; if (StoneCooling(g)) stoneCdUntil = DateTime.Now.AddMinutes(2); Log("O WoW diz que já tenho a Pedra de Vida", LogKind.Info); return true; }
                     if (m.Contains("fragment") || m.Contains("reagente") || m.Contains("alma")) { Shards = 0; Log("Sem fragmento de alma para a Pedra de Vida", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(2); return true; }
+                    // 3.58: 11/12 10:38 "sem mana suficiente" era contado como "já tenho a pedra" → ficou esperando a recarga de uma
+                    // pedra que não existia. Sem mana = continua sem pedra; tenta de novo em 20 s (o descanso enche a mana).
+                    if (m.Contains("mana")) { makeStoneNext = DateTime.Now.AddSeconds(20); Log("Sem mana para criar a Pedra de Vida — tento de novo quando a mana subir", LogKind.Info); return true; }
                     // 3.22: outro erro (o OCR não leu o "já tem"): o mais comum é já ter a pedra — conta como tendo, confere em 10 min
                     if ((DateTime.Now - lastSpellAt).TotalSeconds > 1) { stoneHave = true; makeStoneNext = DateTime.Now.AddMinutes(10); Log("O WoW não deixou criar a pedra" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " — conto como se já tivesse uma", LogKind.Info); return true; }
                 }
@@ -4010,7 +4013,7 @@ namespace NvsHunting
                 }
                 // 1.92: a pedra é de UM uso — usou (ou não curou = não tinha) → sem pedra até criar outra fora de luta
                 stoneHave = false;
-                if (healed) { stoneNext = DateTime.Now.AddMinutes(2); StonesUsed++; Log(string.Format("Curou: vida {0:0}%" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? "" : " — crio outra pedra quando a luta acabar"), after * 100), LogKind.Good); }
+                if (healed) { stoneNext = DateTime.Now.AddMinutes(2); stoneUsedAt = DateTime.Now; StonesUsed++; Log(string.Format("Curou: vida {0:0}%" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? "" : " — crio outra pedra quando a luta acabar"), after * 100), LogKind.Good); }
                 else { stoneNext = DateTime.Now.AddMinutes(1); WarnOnce("stone", "A Pedra de Vida/poção (" + cfg.KeyStone + ") não curou — não tinha?" + (string.IsNullOrEmpty(cfg.KeyMakeStone) ? " Ponha a magia Criar Pedra de Vida como \"Criar pedra\" em Classe e magias." : " Crio outra fora de luta."), 180); }
                 return true;
             }
@@ -4335,10 +4338,18 @@ namespace NvsHunting
         }
 
         // 3.41: tem pedra mas ela está em recarga = não puxa o próximo mob ainda (no máx. 3 min esperando). Morte de 23:10.
-        DateTime stoneWaitSince = DateTime.MinValue;
+        DateTime stoneWaitSince = DateTime.MinValue, stoneUsedAt = DateTime.MinValue;
         bool WaitStoneCooldown(Frame f)
         {
             if (string.IsNullOrEmpty(cfg.KeyStone) || !stoneHave || !StoneCooling(f)) { stoneWaitSince = DateTime.MinValue; return false; }
+            // 3.58: a recarga da pedra é de 2 min depois de usar. Botão apagado sem ter usado nos últimos 2,5 min = não tem pedra
+            // (o botão fica escuro com 0) → cria outra em vez de esperar para sempre (11/12 10:38–10:41).
+            if ((DateTime.Now - stoneUsedAt).TotalMinutes > 2.5 && DateTime.Now >= stoneCdUntil)
+            {
+                stoneHave = false; makeStoneNext = DateTime.MinValue; stoneWaitSince = DateTime.MinValue;
+                Log("O botão da Pedra de Vida está apagado e não usei pedra nos últimos 2 min — não tenho pedra: crio outra", LogKind.Warn);
+                return false;
+            }
             if (stoneWaitSince == DateTime.MinValue) { stoneWaitSince = DateTime.Now; Log("A Pedra de Vida está em recarga — espero ela ficar pronta antes de puxar o próximo mob", LogKind.Info); }
             if ((DateTime.Now - stoneWaitSince).TotalMinutes > 3) return false;
             Step = "Esperando a Pedra de Vida sair da recarga";
