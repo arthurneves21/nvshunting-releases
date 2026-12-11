@@ -3950,9 +3950,22 @@ namespace NvsHunting
         // (que não seja a do mob controlado) → TAB até 5x. true = está nele.
         bool ReturnToMain(double mainHp, Nameplate controlled)
         {
-            Func<bool> ok = () => { double t = Vision.TargetHp(Cap()); return t > 0 && t <= mainHp + 0.10; };
-            if (ok()) return true;
-            if (!string.IsNullOrEmpty(cfg.LastTargetKey)) { Key(cfg.LastTargetKey); Wait(220); if (ok()) return true; }
+            // 3.62 (morte de 11/12 12:42:50): com os dois mobs de vida cheia, "vida ≤ principal + 10%" aceitava qualquer um — logo
+            // depois da Sedução o alvo ainda ERA o seduzido, o 1º "ok" passava e ele jogou 4/3/2 no seduzido (acordou: 2 mobs
+            // em cima). Agora o alvo não pode ser a plaquinha do mob controlado, e o 1º "ok" sem apertar nada só vale sem controle.
+            Func<bool> ok = () =>
+            {
+                var c = Cap(); double t = Vision.TargetHp(c);
+                if (t <= 0 || t > mainHp + 0.10) return false;
+                if (controlled != null)
+                {
+                    var tp = Vision.FindNameplates(c).FirstOrDefault(n => n.IsTarget);
+                    if (tp != null && Math.Abs(tp.FullCx - controlled.FullCx) <= c.L(40) && Math.Abs(tp.Cy - controlled.Cy) <= c.L(25)) return false;
+                }
+                return true;
+            };
+            if (controlled == null && ok()) return true;
+            if (!string.IsNullOrEmpty(cfg.LastTargetKey)) { Key(cfg.LastTargetKey); Wait(220); if (ok()) { if (controlled != null) Log("De volta ao mob principal (G)", LogKind.Good); return true; } }
             var f = Cap(); int full = f.L(Ref.NpWidth);
             var cand = Vision.FindNameplates(f)
                 .Where(n => controlled == null || Math.Abs(n.FullCx - controlled.FullCx) > f.L(40) || Math.Abs(n.Cy - controlled.Cy) > f.L(25))
