@@ -416,8 +416,17 @@ NvsDiag.step = ""fim""
             while (w < 40 && Magenta(f.Get(w, 1))) w++;
             if (w < 3) return false;
             int cy = Math.Max(1, w / 2);
-            double x, y, fa;
-            bool okX = Dec(f.Get(w + w / 2, cy), out x), okY = Dec(f.Get(2 * w + w / 2, cy), out y), okF = Dec(f.Get(3 * w + w / 2, cy), out fa);
+            double x = 0, y = 0, fa = 0;
+            bool okX = false, okY = false, okF = false;
+            // 3.57: bug de 10/12 23:51 ("não soube ler onde estava") — a janela do Nvs Hunting no canto de cima à esquerda cobria os
+            // quadradinhos a partir da linha 2 (só as linhas 0–1 apareciam); a leitura era só no meio (linha 3) → "cores alteradas".
+            // Agora tenta cada linha do quadradinho (meio primeiro) e usa a 1ª em que X e Y passam no conferidor.
+            for (int k = 0; k < w && !(okX && okY); k++)
+            {
+                int yy = k == 0 ? cy : (k <= cy ? cy - k : k);
+                if (yy < 0 || yy >= w || yy >= f.H) continue;
+                okX = Dec(f.Get(w + w / 2, yy), out x); okY = Dec(f.Get(2 * w + w / 2, yy), out y); okF = Dec(f.Get(3 * w + w / 2, yy), out fa);
+            }
             if (okF) facingDeg = fa * 360.0;
             // 1.94: 5º quadradinho (addon novo) = itens que abrem na bolsa (+128 = tecla de abrir ligada) e espaços livres
             int hi5, lo5;

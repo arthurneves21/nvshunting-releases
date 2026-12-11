@@ -1691,7 +1691,16 @@ namespace NvsHunting
             if (fg == Handle || fg == IntPtr.Zero) return;
             // 3.52 (pedido de 10/12 20:10): a régua (versão minimizada) fica SEMPRE fixada por cima do WoW, com ou sem o alfinete;
             // o alfinete só vale para a janela aberta
-            want = (cfg.TopMost || compact) && Wow.ForegroundWow() != IntPtr.Zero;
+            var wowH = Wow.ForegroundWow();
+            // 3.57: a janela aberta não pode cobrir o farol do NvsBeacon (quadradinhos no canto de cima à esquerda do WoW):
+            // em 10/12 23:51 ela cobria e o bot ficou sem saber onde estava. Se encostar, desce só o necessário.
+            if (wowH != IntPtr.Zero && !compact && WindowState == FormWindowState.Normal)
+            {
+                var o = new Native.POINT(); Native.ClientToScreen(wowH, ref o);
+                var farol = new Rectangle(o.X, o.Y, 90, 18);
+                if (Bounds.IntersectsWith(farol)) Top = farol.Bottom + 2;
+            }
+            want = (cfg.TopMost || compact) && wowH != IntPtr.Zero;
             if (overWow == want) return;
             overWow = want;
             const uint NOSIZE = 0x1, NOMOVE = 0x2, NOACTIVATE = 0x10;
@@ -1874,7 +1883,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.56";
+        public const string Version = "3.57";
         [STAThread]
         static void Main(string[] args)
         {

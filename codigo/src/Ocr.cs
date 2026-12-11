@@ -244,10 +244,10 @@ namespace NvsHunting
         {
             // 1.86: primeiro o farol do addon NvsBeacon (cor exata, sem OCR); o texto do minimapa fica de reserva
             MapPos bp; double bf;
-            if (Beacon.Read(f, out bp, out bf)) return bp;
+            if (Beacon.Read(f, out bp, out bf)) { lastGood = bp; lastGoodAt = DateTime.Now; return bp; }
             // 2.13: leitor próprio do texto do minimapa (não depende do OCR do Windows)
             var own = CoordReader.Read(f);
-            if (own.HasValue) return own;
+            if (own.HasValue) return Sane(own);
             if (f == null || !WinOcr.Available) return null;
             var r = Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1));
             // 1.85: se a 1ª leitura falha, tenta outro corte de cor e outro tamanho (fundo claro do mapa atrapalha)
@@ -268,11 +268,22 @@ namespace NvsHunting
                     {
                         var p = ParseCoords(line.Replace(" ", ""));
                         if (p == null) p = ParseCoords(line);
-                        if (p != null) return p;
+                        if (p != null) return Sane(p);
                     }
                 }
             }
             return null;
+        }
+
+        // 3.57: 10/12 23:51:02 "Parei a 40,6 do ponto inicial" — a seta da borda do minimapa ficou em cima do texto e escondeu o
+        // "4" de "49.2" (leu 9.2). Leitura do minimapa que pula mais de 3 do último bom em menos de 15 s é descartada.
+        static MapPos lastGood; static DateTime lastGoodAt = DateTime.MinValue;
+        static MapPos? Sane(MapPos? p)
+        {
+            if (!p.HasValue) return null;
+            if ((DateTime.Now - lastGoodAt).TotalSeconds < 15 && p.Value.Dist(lastGood) > 3) return null;
+            lastGood = p.Value; lastGoodAt = DateTime.Now;
+            return p;
         }
 
         static readonly Regex XpRx = new Regex(@"(\d[\d\.]*)\s*(de\s*)?experi", RegexOptions.IgnoreCase);
