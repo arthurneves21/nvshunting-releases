@@ -3312,7 +3312,10 @@ namespace NvsHunting
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             bool frameSeen = false;
-            reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; castBarMisses = 0; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue; manaOut = false;
+            reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; castBarMisses = 0; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
+            // 3.59 (11/12 11:09:51: luta começou com 7% de mana → Drenar Vida, "Interrompido" no 1 e canal sem mana): começou a
+            // luta com menos de 10% de mana = já começa só no 1 (mesma regra da 3.53: volta às magias quando passar de 10%)
+            { double m0 = Vision.PlayerMana(Cap()); manaOut = m0 >= 0 && m0 < 0.10; if (manaOut) Log(string.Format("Luta começando com {0:0}% de mana — só o {1} até passar de 10%", m0 * 100, cfg.KeyLoop), LogKind.Warn); }
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             lastResortDone = false;
             int iter = 0;
@@ -3427,7 +3430,37 @@ namespace NvsHunting
             petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
             if (!alreadyRead) ReadXpAsync();   // 3.14b: em paralelo com o loot
             ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
+            if (NextControlledAdd()) return;
             if (cfg.AutoLoot) Loot(plate);
+        }
+
+        // 3.59 (pedido de 11/12 11:10, print: o Ogro morreu e o Brutamontes ficou na Sedução, sem o bot nem o pet baterem):
+        // ao matar o principal, o "mob machucado agora é de outro" fazia ele esperar o seduzido acordar e vir bater (~5 s ou
+        // mais). Se um 2º mob levou Sedução/Medo nos últimos 30 s, ele é nosso: seleciona a plaquinha dele (machucada, ou a
+        // mais perto de mim), manda o pet atacar (SHIFT+F1) e ataca. O corpo do 1º fica para depois.
+        bool NextControlledAdd()
+        {
+            if ((DateTime.Now - addControlledAt).TotalSeconds > 30) return false;
+            addControlledAt = DateTime.MinValue;
+            var f = Cap();
+            var av = Avoid; av.Inflate(f.L(70), f.L(20));
+            int full = f.L(Ref.NpWidth);
+            var np = Vision.FindNameplates(f).Where(n => n.Cy > f.H * 0.30 && PlateDist(f, n) < 0.40 && !av.Contains(Scr(f, n.FullCx, n.Cy)))
+                .OrderBy(n => (n.X1 - n.X0 + 1) < full * 0.85 ? 0 : 1).ThenBy(n => PlateDist(f, n)).FirstOrDefault();
+            if (np == null) { Log("O 2º mob (Sedução/Medo) não está na tela — sigo normal", LogKind.Info); return false; }
+            ClickAt(Scr(f, np.FullCx, np.Cy), false);
+            ParkMouse(f);
+            Wait(220);
+            if (!HostileAlive(Cap())) { ClearTarget(); return false; }
+            Log("Principal morto — agora o 2º mob (o da Sedução/Medo)", LogKind.Action);
+            if (cfg.AutoLoot && WinOcr.Available) lootPending++;
+            if (!string.IsNullOrEmpty(cfg.KeyPetAttack) && Vision.PetHp(Cap()) > 0)
+            {
+                Key(cfg.KeyPetAttack);
+                Log("Pet: atacar o 2º mob (" + cfg.KeyPetAttack + ")", LogKind.Action);
+            }
+            Attack(null, true);
+            return true;
         }
 
         // 1.87: resumo ao parar — o que rendeu e o que custou (para o usuário comparar caçadas e lugares)
@@ -3813,6 +3846,7 @@ namespace NvsHunting
         // Plaquinha machucada (está brigando) que não é o alvo, perto de mim, com eu ou o pet apanhando = um 2º mob na luta.
         // Seleciona ele, Sedução do pet (seta para cima) ou Medo (6), e volta ao alvo com Último alvo (G).
         DateTime addSeenAt = DateTime.MaxValue; Point addSeenPos;
+        DateTime addControlledAt = DateTime.MinValue;   // 3.59: quando o 2º mob levou Sedução/Medo nesta luta
         bool ControlAdd(Frame f, double mobHp)
         {
             if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
@@ -3873,6 +3907,7 @@ namespace NvsHunting
             }
             // 3.39 (09/12 21:50 e 22:08: o G deixava o alvo no mob seduzido e o bot jogava 4/3/2 nele): volta e CONFERE
             // pela vida — o principal é o que estava com mobHp; o controlado está quase cheio
+            addControlledAt = DateTime.Now;
             bool back = ReturnToMain(mobHp, add);
             if (!back) Log("Não consegui voltar ao mob principal depois do controle — não ataco o controlado; procuro o principal", LogKind.Warn);
             // 3.51 (pedido de 10/12 17:39): com o Medo o pet ia atrás do mob que fugiu, puxava outros e às vezes morria.
