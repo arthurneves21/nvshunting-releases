@@ -142,6 +142,7 @@ namespace NvsHunting
                 sb.AppendLine("WalkRate=" + Join(WalkRate));
                 lock (XpLevel) sb.AppendLine("XpLevel=" + Join(XpLevel));
                 sb.AppendLine("DebuffGeom=353");
+                sb.AppendLine("DangerRev=364");
                 foreach (var kv in DebuffSig) sb.AppendLine("Debuff_" + kv.Key + "=" + Join(kv.Value));
                 sb.AppendLine("TurnSign=" + TurnSign);
                 sb.AppendLine("TurnGain=" + TurnGain.ToString("0.###", CultureInfo.InvariantCulture));
@@ -160,7 +161,7 @@ namespace NvsHunting
 
         public static Learning Load()
         {
-            var l = new Learning(); bool geomOk = false;
+            var l = new Learning(); bool geomOk = false, dangerOk = false;
             try
             {
                 if (!File.Exists(FilePath)) return l;
@@ -196,6 +197,7 @@ namespace NvsHunting
                                 && double.TryParse(xy[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dy)) l.Danger.Add(new MapPos(dx, dy));
                         }
                     else if (k == "DebuffGeom") geomOk = v.Trim() == "353";
+                    else if (k == "DangerRev") dangerOk = v.Trim() == "364";
                     else if (k.StartsWith("Debuff_"))
                     {
                         var sig = Split(v);
@@ -205,6 +207,9 @@ namespace NvsHunting
                 // 3.53: os ícones agora são lidos pela borda (outro recorte) — os desenhos aprendidos antes são esquecidos uma vez
                 // e reaprendidos na próxima luta ("Aprendi o ícone do 4 em cima do mob"). Nada mais do aprendizado muda.
                 if (!geomOk) l.DebuffSig.Clear();
+                // 3.64 (pedido de 11/12 18:07: "exclua os pontos de morte"): no vídeo das 16:54 "Perto de onde já morri antes —
+                // não puxo nada aqui" bloqueou 15 vezes. Os pontos antigos são apagados uma vez; mortes novas voltam a marcar.
+                if (!dangerOk) l.Danger.Clear();
             }
             catch { }
             return l;

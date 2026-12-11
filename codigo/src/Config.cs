@@ -224,6 +224,7 @@ namespace NvsHunting
                 sb.AppendLine("ObsPrints=" + ObsPrints);
                 sb.AppendLine("ChannelBelowHp=" + ChannelBelowHp);
                 sb.AppendLine("ChannelRev=346");
+                sb.AppendLine("LifeTapRev=364");
                 sb.AppendLine("LowSkipKeys=" + LowSkipKeys);
                 sb.AppendLine("MaxShards=" + MaxShards);
                 sb.AppendLine("LowSkipHp=" + LowSkipHp);
@@ -344,6 +345,7 @@ namespace NvsHunting
                 // 3.42: quem estava no padrão antigo (60%) passa para 70% uma vez (pedido de 09/12 23:47); depois vale o que ele escolher
                 // 3.45: 70% → 80% (pedido de 10/12 00:44: "parado esperando vida — o Drenar Vida em 80% é o novo mínimo")
                 int crev = 0; if (kv.TryGetValue("ChannelRev", out v)) int.TryParse(v, out crev);
+
                 if (crev < 342 && c.ChannelBelowHp == 60) c.ChannelBelowHp = 70;
                 if (crev < 345 && c.ChannelBelowHp == 70) c.ChannelBelowHp = 80;
                 if (crev < 346 && c.ChannelBelowHp == 80) c.ChannelBelowHp = 75;   // 3.46: pedido de 10/12 00:48 — 75%
@@ -388,6 +390,17 @@ namespace NvsHunting
                 if (kv.TryGetValue("WindowY", out v) && int.TryParse(v, out n)) c.WindowY = n;
                 if (kv.TryGetValue("FacingWins", out v)) c.FacingWins = v;
                 if (kv.TryGetValue("TurnCalibrated", out v)) c.TurnCalibrated = v;
+                // 3.64 (11/12 18:07: "está na tecla 5"): vídeo das 16:54 — 23% do tempo descansando, vários só por mana com a vida
+                // alta. Conversão de Vida (Life Tap) na 5, também na lista da aba Classe (senão "Aplicar" apagaria), e ela vale
+                // até a mana de descanso + 10% (antes 50%: com descanso em 60% ela nunca entrava).
+                int ltrev = 0; if (kv.TryGetValue("LifeTapRev", out v)) int.TryParse(v, out ltrev);
+                if (ltrev < 364)
+                {
+                    if (string.IsNullOrEmpty(c.KeyLifeTap)) c.KeyLifeTap = "5";
+                    if ((c.SpellBinds ?? "").IndexOf("#1454=", StringComparison.Ordinal) < 0)
+                        c.SpellBinds = (string.IsNullOrEmpty(c.SpellBinds) ? "" : c.SpellBinds + "¦") + "WARLOCK|#1454=mana:" + c.KeyLifeTap;
+                    c.LifeTapMaxMana = Math.Max(c.LifeTapMaxMana, Math.Min(95, c.RestManaPct + 10));
+                }
             }
             catch { }
             return c;

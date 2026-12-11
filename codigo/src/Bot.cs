@@ -2797,6 +2797,7 @@ namespace NvsHunting
             for (int attempt = 1; attempt <= tries; attempt++)
             {
                 if (!WaitCc(key)) return false;
+                if (first || attempt > 1) CenterOnTarget();   // 3.64
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
                 var before = Vision.TargetDebuffSigs(f0);
@@ -2895,6 +2896,35 @@ namespace NvsHunting
         }
 
         DateTime lastFaceAt = DateTime.MinValue;
+
+        // 3.64 (pedido de 11/12 18:07: "por que já não vira para o mob assim que localizar ele? evita tentar tacar algo e não
+        // pegar" — no vídeo das 16:54: 18× "Ataque de novo (não pegou)", 4× "O alvo precisa estar à sua frente"): antes da
+        // 1ª magia (e antes de repetir uma que não pegou), se a barra do alvo está longe do meio da tela, gira com Q/E até
+        // ela ficar no meio; se a barra nem aparece, faz a volta de procura (FaceTarget).
+        void CenterOnTarget()
+        {
+            var f = Cap();
+            if (!HostileAlive(f)) return;
+            var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+            if (tp == null)
+            {
+                if ((DateTime.Now - lastFaceAt).TotalSeconds < 3) return;   // acabou de procurar: não gira de novo
+                Point? pl = null; FaceTarget(ref pl); return;
+            }
+            int dx = tp.FullCx - f.W / 2;
+            if (Math.Abs(dx) <= f.W * 0.12) return;
+            Log("Mob achado " + (dx > 0 ? "à direita" : "à esquerda") + " — virando de frente antes de atacar", LogKind.Action);
+            for (int i = 0; i < 3; i++)
+            {
+                Turn(f, dx, tp.Cy);
+                f = Cap();
+                tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+                if (tp == null) break;
+                dx = tp.FullCx - f.W / 2;
+                if (Math.Abs(dx) <= f.W * 0.05) break;
+            }
+            lastFaceAt = DateTime.Now;
+        }
 
         // "O alvo precisa estar à sua frente": a barra do mob pode estar no meio da tela e mesmo assim
         // o mob estar atrás/do lado do personagem (colado nele, ou câmera girada). Então gira com Q/E
@@ -3498,8 +3528,18 @@ namespace NvsHunting
             petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
             if (!alreadyRead) ReadXpAsync();   // 3.14b: em paralelo com o loot
             ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
+            // 3.64 (pedido de 11/12 18:07 "arrume outra maneira" para o loot): no vídeo das 16:54, 5 dos 8 corpos deixados para
+            // depois eram de luta com 2 mobs — o principal ficava para depois e a busca com G só acha o ÚLTIMO inimigo (o 2º),
+            // então o 1º se perdia. Agora, se o 2º mob está preso (Sedução/Medo nos últimos 30 s) e ninguém está batendo em
+            // mim, pego o loot do principal ANTES (G + F, poucos segundos) e só depois vou no 2º.
+            mainLootedFirst = false;
+            if (cfg.AutoLoot && (DateTime.Now - addControlledAt).TotalSeconds <= 30 && !MeAttacked)
+            {
+                Log("O 2º mob está preso — pego o loot deste antes de ir nele", LogKind.Action);
+                Loot(plate); mainLootedFirst = true;
+            }
             if (NextControlledAdd()) return;
-            if (cfg.AutoLoot) Loot(plate);
+            if (cfg.AutoLoot && !mainLootedFirst) Loot(plate);
         }
 
         // 3.59 (pedido de 11/12 11:10, print: o Ogro morreu e o Brutamontes ficou na Sedução, sem o bot nem o pet baterem):
@@ -3521,7 +3561,7 @@ namespace NvsHunting
             Wait(220);
             if (!HostileAlive(Cap())) { ClearTarget(); return false; }
             Log("Principal morto — agora o 2º mob (o da Sedução/Medo)", LogKind.Action);
-            if (cfg.AutoLoot && WinOcr.Available) lootPending++;
+            if (cfg.AutoLoot && WinOcr.Available && !mainLootedFirst) lootPending++;
             if (!string.IsNullOrEmpty(cfg.KeyPetAttack) && Vision.PetHp(Cap()) > 0)
             {
                 Key(cfg.KeyPetAttack);
@@ -3914,7 +3954,8 @@ namespace NvsHunting
         // Plaquinha machucada (está brigando) que não é o alvo, perto de mim, com eu ou o pet apanhando = um 2º mob na luta.
         // Seleciona ele, Sedução do pet (seta para cima) ou Medo (6), e volta ao alvo com Último alvo (G).
         DateTime addSeenAt = DateTime.MaxValue; Point addSeenPos;
-        DateTime addControlledAt = DateTime.MinValue;   // 3.59: quando o 2º mob levou Sedução/Medo nesta luta
+        DateTime addControlledAt = DateTime.MinValue;
+        bool mainLootedFirst;                            // 3.64: o loot do principal já foi pego antes de ir no 2º mob   // 3.59: quando o 2º mob levou Sedução/Medo nesta luta
         bool ControlAdd(Frame f, double mobHp)
         {
             if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
