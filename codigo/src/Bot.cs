@@ -315,11 +315,18 @@ namespace NvsHunting
                 {
                     var lp = LogFilePath;
                     var fi = new System.IO.FileInfo(lp);
-                    if (fi.Exists && fi.Length > 4 * 1024 * 1024) { try { System.IO.File.Delete(lp + ".old"); } catch { } System.IO.File.Move(lp, lp + ".old"); }
+                    if (fi.Exists && fi.Length > 4 * 1024 * 1024) { ArchiveLog(); logPart++; try { System.IO.File.Delete(lp + ".old"); } catch { } System.IO.File.Move(lp, lp + ".old"); }
                     System.IO.File.AppendAllText(lp, line);
                 }
             }
             catch { }
+            if (k == LogKind.Warn || k == LogKind.Error)
+            {
+                // 3.63: conta os avisos da caçada (números viram #) para o resumo em historico\
+                string key = System.Text.RegularExpressions.Regex.Replace(msg, @"\d+([.,]\d+)?", "#");
+                if (key.Length > 140) key = key.Substring(0, 140) + "…";
+                lock (warnCounts) { int c; warnCounts.TryGetValue(key, out c); warnCounts[key] = c + 1; }
+            }
             try
             {
                 if (sessionDir != null)
@@ -332,6 +339,62 @@ namespace NvsHunting
         static readonly object logFileLock = new object();
         public static string LogFilePath { get { return System.IO.Path.Combine(Config.Dir, "ao_vivo_ultima.txt"); } }
         static string Pct(double v) { return v < 0 ? "-" : ((int)Math.Round(v * 100)).ToString(); }
+        // 3.63 (pedido de 11/12 14:37: "salve isso no app e de vez em quando eu te peço para analisar"): cada caçada fica
+        // guardada em %AppData%\NvsHunting\historico\ — o Ao vivo inteiro (AAAA-MM-DD_HHmmss.txt) e um resumo
+        // (AAAA-MM-DD_HHmmss_resumo.txt: números da caçada + avisos mais repetidos). Guarda 60 dias.
+        public static string HistoryDir { get { return System.IO.Path.Combine(Config.Dir, "historico"); } }
+        static string logStamp; static int logPart = 1;
+        readonly Dictionary<string, int> warnCounts = new Dictionary<string, int>();
+        static string ArchiveName(string suffix)
+        {
+            string st = logStamp ?? DateTime.Now.ToString("yyyy-MM-dd_HHmmss");
+            return System.IO.Path.Combine(HistoryDir, st + (logPart > 1 ? "_parte" + logPart : "") + suffix);
+        }
+        // chamado com logFileLock já pego (ou de dentro do lock)
+        static void ArchiveLog()
+        {
+            try
+            {
+                var lp = LogFilePath;
+                if (!System.IO.File.Exists(lp) || new System.IO.FileInfo(lp).Length < 300) return;
+                System.IO.Directory.CreateDirectory(HistoryDir);
+                if (logStamp == null) logStamp = System.IO.File.GetLastWriteTime(lp).ToString("yyyy-MM-dd_HHmmss");
+                System.IO.File.Copy(lp, ArchiveName(".txt"), true);
+            }
+            catch { }
+        }
+        static void PruneHistory()
+        {
+            try
+            {
+                if (!System.IO.Directory.Exists(HistoryDir)) return;
+                foreach (var fpath in System.IO.Directory.GetFiles(HistoryDir))
+                    if ((DateTime.Now - System.IO.File.GetLastWriteTime(fpath)).TotalDays > 60) { try { System.IO.File.Delete(fpath); } catch { } }
+            }
+            catch { }
+        }
+        void SaveHuntSummary()
+        {
+            try
+            {
+                lock (logFileLock) ArchiveLog();
+                if (Elapsed.TotalMinutes < 1) return;
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("Nvs Hunting " + Program.Version + " — caçada de " + huntStart.ToString("dd/MM/yyyy HH:mm") + " até " + DateTime.Now.ToString("HH:mm"));
+                sb.AppendLine(string.Format("Tempo {0:hh\\:mm\\:ss} · {1} mobs · {2} EXP · {3} morte(s) · {4} corpo(s) sem loot", Elapsed, Kills, Xp, Deaths, LootMissed));
+                string rep = HuntReport(); if (rep != null) sb.AppendLine(rep);
+                sb.AppendLine("Rota: " + (RouteActive ? (cfg.RouteName ?? "") : "sem rota") + " · leash " + cfg.MaxRoam.ToString("0.0#") + " · Drenar Vida até " + cfg.ChannelBelowHp + "% · descanso " + cfg.RestHpPct + "%/" + cfg.RestManaPct + "%");
+                sb.AppendLine();
+                sb.AppendLine("Avisos mais repetidos (vezes — texto, números trocados por #):");
+                List<KeyValuePair<string, int>> top;
+                lock (warnCounts) top = warnCounts.OrderByDescending(x => x.Value).Take(40).ToList();
+                foreach (var w in top) sb.AppendLine(string.Format("{0,5}  {1}", w.Value, w.Key));
+                System.IO.Directory.CreateDirectory(HistoryDir);
+                System.IO.File.WriteAllText(ArchiveName("_resumo.txt"), sb.ToString());
+            }
+            catch { }
+        }
+
         void NewLogFile()
         {
             try
@@ -340,6 +403,10 @@ namespace NvsHunting
                 lock (logFileLock)
                 {
                     var lp = LogFilePath;
+                    ArchiveLog();   // 3.63: a caçada anterior vai para historico\ antes de recomeçar
+                    logStamp = DateTime.Now.ToString("yyyy-MM-dd_HHmmss"); logPart = 1;
+                    lock (warnCounts) warnCounts.Clear();
+                    PruneHistory();
                     if (System.IO.File.Exists(lp)) { try { System.IO.File.Delete(lp + ".old"); } catch { } System.IO.File.Move(lp, lp + ".old"); }
                     System.IO.File.WriteAllText(lp, "Nvs Hunting " + Program.Version + " — caçada de " + DateTime.Now.ToString("dd/MM HH:mm") + "  (v = vida, m = mana, p = pet, a = alvo, em %)" + Environment.NewLine);
                 }
@@ -951,6 +1018,7 @@ namespace NvsHunting
                 SaveResume();
                 Log(string.Format("Parado. {0} mobs, {1} EXP em {2:hh\\:mm\\:ss}.", Kills, Xp, Elapsed), LogKind.Info);
                 try { string rep = HuntReport(); if (rep != null) Log(rep, LogKind.Info); } catch { }
+                SaveHuntSummary();   // 3.63
             }
         }
 
