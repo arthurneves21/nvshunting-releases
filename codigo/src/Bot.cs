@@ -1198,7 +1198,10 @@ namespace NvsHunting
             if (cfg.AutoLoot && lootPending > 0 && WinOcr.Available)
             {
                 double meS = Vision.PlayerHp(f), mnS = Vision.PlayerMana(f);
-                bool fit = (meS < 0 || meS >= cfg.RestHpPct / 100.0) && (mnS < 0 || mnS >= cfg.RestManaPct / 100.0) && !MustFightNow;
+                // 3.66: o corpo fica selecionado e o G acha "o último inimigo" — esperar 1–2 min descansando deixa algo trocar o
+                // alvo e o corpo se perde. Com a vida ≥ 30% e nenhum mob vivo perto, pega já (a mana não importa para andar 2 s).
+                bool clearNow = (meS < 0 || meS >= 0.30) && !MeAttacked && !PetAttacked && !Vision.FindNameplates(f).Any(n => PlateDist(f, n) < 0.35);
+                bool fit = ((meS < 0 || meS >= cfg.RestHpPct / 100.0) && (mnS < 0 || mnS >= cfg.RestManaPct / 100.0) || clearNow) && !MustFightNow;
                 if (fit) { LootSweep(); return true; }
                 WarnOnce("sweepwait", "Loot que ficou para trás: pego depois de descansar", 60);
             }
@@ -4709,6 +4712,9 @@ namespace NvsHunting
             DebuffsOn = new string[0];
             GainXp(n);
             Log("Vi o EXP roxo subir (+" + n + " EXP) — mob morto que a luta não tinha contado (" + Kills + ")", LogKind.Good);
+            // 3.66 (vídeo 18:31:32–18:31:42): esse 2º mob morreu batendo em mim; 2 s depois o "fui atacado" ainda valia (dano
+            // dele), o TAB pegou um mob LONGE, virou a câmera 180° e o G da volta do loot achou esse mob em vez dos corpos.
+            meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue; petHist.Clear(); lastPetHit = DateTime.MinValue;
         }
 
         bool xpRead;              // 1.79: o EXP desta luta já foi lido (alvo sumiu mas entrou EXP)
@@ -5014,7 +5020,11 @@ namespace NvsHunting
             // 3.42 (morte de 09/12 23:48): com 8–10% de vida e 14% de mana ele andou até o corpo e o 4º mob veio. Quase morto
             // ou sem mana, não anda até o corpo: fica, se recupera e deixa esse loot.
             var fl = Cap(); double meL = Vision.PlayerHp(fl), mnL = Vision.PlayerMana(fl);
-            if ((meL >= 0 && meL < 0.30) || (mnL >= 0 && mnL < 0.15))
+            // 3.66 (vídeo 18:31:24: vida 68%, mana 1%, nenhum mob vivo perto → deixou 2 corpos e perdeu os dois): mana baixa
+            // sozinha só segura o loot se tem mob vivo perto (barra vermelha a menos de 0,35 da tela) ou alguém batendo.
+            // Vida < 30% continua segurando sempre.
+            bool mobNear = MeAttacked || PetAttacked || Vision.FindNameplates(fl).Any(n => PlateDist(fl, n) < 0.35);
+            if ((meL >= 0 && meL < 0.30) || (mnL >= 0 && mnL < 0.15 && mobNear))
             {
                 // 3.48: não abandona mais — fica para a volta do loot, que só sai depois de descansar até os mínimos
                 if (WinOcr.Available) lootPending++;
