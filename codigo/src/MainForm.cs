@@ -1554,10 +1554,14 @@ namespace NvsHunting
             var el = bot.Elapsed; double hours = el.TotalHours;
             string s1 = (st == RunState.Running ? "CAÇANDO" : st == RunState.Paused ? "PAUSADO" : "PARADO") + (bot.HuntStart != default(DateTime) ? " · " + string.Format("{0}:{1:00}:{2:00}", (int)el.TotalHours, el.Minutes, el.Seconds) : "");
             int rp = bot.RoutePoint;
-            string s2 = rp >= 0 ? "Ponto " + (rp + 1) + "/" + Bot.ParseRoute(cfg.Route).Count + (string.IsNullOrEmpty(cfg.RouteName) ? "" : " · " + cfg.RouteName) : cfg.OnlyDefend ? "Só me defendendo" : "Caçando sozinho";
+            // 3.79 (pedido de 12/12 16:41): 3 linhas — estado · tempo / "Ponto 11/18" / nome da rota (antes ponto e nome juntos, cortava)
+            string s2 = rp >= 0 ? "Ponto " + (rp + 1) + "/" + Bot.ParseRoute(cfg.Route).Count : cfg.OnlyDefend ? "Só me defendendo" : "Caçando sozinho";
+            string s3 = rp >= 0 && !string.IsNullOrEmpty(cfg.RouteName) ? cfg.RouteName : "";
             float x = cPauseRect.Right + 10, bw0 = 128;
-            using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(s1, f, b, new RectangleF(x, cy - 15, bw0, 14), nowrap);
-            using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Sub)) g.DrawString(s2, f, b, new RectangleF(x, cy + 1, bw0, 15), nowrap);
+            float ly0 = s3.Length > 0 ? cy - 24 : cy - 15;
+            using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(s1, f, b, new RectangleF(x, ly0, bw0, 14), nowrap);
+            using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Sub)) g.DrawString(s2, f, b, new RectangleF(x, ly0 + 16, bw0, 15), nowrap);
+            if (s3.Length > 0) using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(s3, f, b, new RectangleF(x, ly0 + 32, bw0, 15), nowrap);
             x += bw0 + 8; vsep(x); float midX = x + 12;
 
             // direita: abrir · almas · nível · exp/h · risco · buff
@@ -1886,7 +1890,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.78";
+        public const string Version = "3.79";
         [STAThread]
         static void Main(string[] args)
         {
