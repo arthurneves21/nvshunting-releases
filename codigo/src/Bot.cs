@@ -3035,6 +3035,7 @@ namespace NvsHunting
                 if (Math.Abs(dx) <= f.W * 0.04)
                 {
                     Log("Mob no meio da tela — de frente", LogKind.Good);
+                    centerOkAt = DateTime.Now;
                     if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
                     Wait(250);
                     if (FacingOk()) return true;
@@ -3063,6 +3064,8 @@ namespace NvsHunting
         }
 
         DateTime lastFixFacing = DateTime.MinValue;
+        DateTime centerLiesUntil = DateTime.MinValue;
+        DateTime centerOkAt = DateTime.MinValue;   // 3.74: última vez que "mob no meio da tela" foi aceito como de frente
         void FixFacing(ref Point? plate, string attackKey)
         {
             // 3.39 (09/12 22:17: "O alvo precisa estar à sua frente" 4x com o mob no meio da tela): a câmera não está atrás do
@@ -3075,12 +3078,23 @@ namespace NvsHunting
             int sideTurned = 0;   // graus já virados para o lado do mob
             // 1.96: mob colado do LADO do personagem (pedido de 07/12: "ele deveria virar 90° no sentido de onde está o mob"):
             // a plaquinha fica perto do meio da tela, mas o corpo do mob está na altura do personagem → vira 90° para o lado dele.
+            // 3.74 (pedido de 12/12 16:11: "matou um mob a vida toda sem virar pra ele"): 16:10:19–16:10:43, 5× seguidas
+            // "Mob no meio da tela — de frente" e o 1 desligava de novo ~4 s depois — a câmera não estava atrás do personagem,
+            // então o meio da tela não era a frente dele. Se o "meio da tela" já falhou há pouco, vai direto para a lista de
+            // giros (que confere pelo WoW), sem confiar na plaquinha.
+            bool centerLied = (DateTime.Now - centerOkAt).TotalSeconds < 12 || DateTime.Now < centerLiesUntil;
+            if (centerLied)
+            {
+                centerLiesUntil = DateTime.Now.AddSeconds(60);   // a câmera continua torta: por 1 min não confio no meio da tela
+                Log("O mob está no meio da tela mas o personagem não está virado para ele (câmera fora das costas) — giro até o WoW aceitar", LogKind.Warn);
+                tp = null;
+            }
             if (tp != null && SideTurn(f, tp, attackKey)) return;
-            f = Cap(); tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+            f = Cap(); tp = centerLied ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             // 1.83: gira EM MALHA FECHADA pela plaquinha do alvo — vira, olha de novo, vira mais — até ela ficar no meio
             // da tela (antes: um giro calculado só, que ficava curto: "ele gira pouco para bater o 1").
             if (tp != null && CenterOnTarget(attackKey)) return;
-            f = Cap(); tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+            f = Cap(); tp = centerLied ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.03)
             {
                 // mob para um lado: vira o DOBRO do ângulo calculado (pedido de 06/12: "gira pouco, tem que ser o dobro")
