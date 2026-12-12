@@ -1856,19 +1856,23 @@ namespace NvsHunting
         {
             bool farCall = far;   // 3.50: o "por que não puxo" sai na 2ª chamada (a de longe), que é a decisão final
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
+            bool closeOnly = false;
             // 1.82: coleira — longe demais do ponto inicial não puxa nada (volta primeiro)
             if (home.HasValue && HasPos)
             {
                 if (DateTime.Now >= leashCheckAt) { leashCheckAt = DateTime.Now.AddSeconds(3); ReadPos(1); }
                 double hd = LeashDist();   // 2.09: na rota, distância até o caminho entre os pontos
                 double lim = LeashLimit;
-                if (hd > lim) { if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.00} do ponto/caminho (limite {1:0.00}) — não puxo nada até voltar", hd, lim), LogKind.Warn); } return null; }
-                if (far && hd > lim * 0.6) far = false;   // perto do limite: nada de ir buscar mob longe
+                // 3.82 (pedido de 12/12 17:42: "às vezes ele pula o mob que tá passando dentro dele pra ir para o waypoint"): fora da
+                // coleira ele não puxava NADA — nem mob colado nele. Agora fora da coleira (ou perto de onde morreu) só puxa mob
+                // colado (que viria de qualquer jeito e não faz andar); os de longe continuam proibidos até voltar.
+                if (hd > lim) { closeOnly = true; if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.00} do ponto/caminho (limite {1:0.00}) — só puxo mob colado em mim até voltar", hd, lim), LogKind.Warn); } }
+                if (far && (closeOnly || hd > lim * 0.6)) far = false;   // perto do limite: nada de ir buscar mob longe
                 // perto de onde já morreu (guardas/elites): não puxa nem anda para lá
                 if (lastPos.HasValue && learn.Danger.Any(d => d.Dist(lastPos.Value) < 1.2 && d.Dist(home.Value) > 0.8))
                 {
-                    if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log("Perto de onde já morri antes — não puxo nada aqui, volto ao ponto inicial", LogKind.Warn); }
-                    return null;
+                    if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log("Perto de onde já morri antes — só puxo mob colado em mim aqui", LogKind.Warn); }
+                    closeOnly = true;
                 }
             }
             Nameplate best = null; double bestScore = double.MinValue;
@@ -1884,6 +1888,7 @@ namespace NvsHunting
                 if (nearMe != null && np != nearMe) { nNear++; continue; }
                 // limite de distância (Ajustes → Distância máx.) e o que o bot aprendeu que é longe demais
                 double dist = PlateDist(f, np);
+                if (closeOnly && dist > NearMeDist * 1.5) { nFar++; continue; }
                 if (!far && dist > HuntLimit()) { nFar++; continue; }
                 if (far)
                 {
