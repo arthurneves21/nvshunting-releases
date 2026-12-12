@@ -616,6 +616,36 @@ namespace NvsHunting
             return bands >= 6;
         }
 
+        // 3.70 (vídeo 21-26-12: 6 de 8 corpos sem loot, "O G não selecionou o corpo (quadro do alvo: não)" e o quadro na tela
+        // mostrava o corpo SELECIONADO, "Morto"): na neblina clara a faixa do nome do alvo morto sai rosada (96,50,48) e não passa
+        // na regra R ≥ 3×B. Corpo selecionado = faixa avermelhada (R ≥ 1,4×G e R ≥ 1,6×B) + linha da barra escura com o texto
+        // dourado "Morto". Medido: corpo 0,83/21/0,93 e 0,84/23/0,93; sem alvo 0/0/0; mob vivo 0,85/0/0,37.
+        public static bool TargetCorpseFrame(Frame f)
+        {
+            int x0 = f.X(Ref.TargetBannerX0, Anchor.Center), x1 = f.X(Ref.TargetBannerX1, Anchor.Center), y0 = f.Y(Ref.TargetBannerY0), y1 = f.Y(Ref.TargetBannerY1);
+            int n = 0, hit = 0;
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x += 2)
+                {
+                    int c = f.Get(x, y); n++;
+                    int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    if (r >= 45 && r >= 1.4 * g && r >= 1.6 * b) hit++;
+                }
+            if (n == 0 || hit / (double)n < 0.35) return false;
+            int bx0 = f.X(Ref.TargetBarLeft + 2, Anchor.Center), bx1 = f.X(Ref.TargetBarRight - 1, Anchor.Center);
+            int by0 = f.Y(Ref.TargetBarY - 6), by1 = f.Y(Ref.TargetBarY + 7);
+            int m = 0, gold = 0, dark = 0;
+            for (int y = by0; y <= by1; y++)
+                for (int x = bx0; x <= bx1; x += 2)
+                {
+                    int c = f.Get(x, y); m++;
+                    int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    if (r >= 140 && g >= 95 && b <= 0.6 * r && r > g) gold++;
+                    if (Math.Max(r, Math.Max(g, b)) < 80) dark++;
+                }
+            return m > 0 && gold >= Math.Max(4, m / 60) && dark / (double)m >= 0.6;
+        }
+
         public static bool TargetFramePresent(Frame f)
         {
             // Bug de 05/12 (print do usuário na floresta): a faixa do nome sai marrom-avermelhada (ex. 84,49,12) com a luz

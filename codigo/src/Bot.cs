@@ -2400,13 +2400,14 @@ namespace NvsHunting
             var f = Cap();
             // 3.42: "quadro do alvo" só vale com a barra (verde ou a vazia escura do alvo morto) — o capim do Planalto Arathi
             // passava na faixa do nome e o ESC sem alvo abria o Menu do jogo
-            if (Vision.TargetHp(f) > 0 || Vision.TargetFrameReal(f)) Key("ESC");
+            if (Vision.TargetHp(f) > 0 || Vision.TargetFrameReal(f) || Vision.TargetCorpseFrame(f)) Key("ESC");
         }
 
         static bool HostileAlive(Frame f) { return Vision.TargetHp(f) > 0 && Vision.TargetFramePresent(f); }
 
         // You or the pet are being hit and nothing is targeted: TAB until we find the attacker.
         // The attacker of the pet is already hurt (hp < 100%); when you are hit, any hostile in front is accepted.
+        DateTime lastSpinAt = DateTime.MinValue, noSpinUntil = DateTime.MinValue; int spinsInRow;
         void AcquireAttacker()
         {
             Step = MeAttacked ? "Você está sendo atacado — pegando o alvo" : "O pet está sendo atacado — pegando o alvo";
@@ -2442,6 +2443,19 @@ namespace NvsHunting
             if (any) ClearTarget();
             UseStoneIfLow(Vision.PlayerHp(Cap()));   // 3.39: apanhando sem achar quem — a pedra vale aqui também
             // the attacker may be behind the camera: turn a bit and try again next loop
+            // 3.70 ("a câmera fica rodando sem lógica"): 11/12 21:10:21 e 21:11:15 girava a cada 2 s logo depois do kill, com a
+            // vida parada/subindo — era o fim da luta, ninguém batendo. Só gira se a vida (ou a do pet) caiu no último 1,5 s,
+            // e no máximo 2 giros seguidos; depois espera 10 s.
+            bool hitNow = (DateTime.Now - lastMeHit).TotalSeconds < 1.5 || (DateTime.Now - lastPetHit).TotalSeconds < 1.5;
+            if (!hitNow || DateTime.Now < noSpinUntil)
+            {
+                Step = "Em combate — espero acabar antes de andar";
+                Wait(400);
+                return;
+            }
+            if ((DateTime.Now - lastSpinAt).TotalSeconds > 6) spinsInRow = 0;
+            lastSpinAt = DateTime.Now;
+            if (++spinsInRow > 2) { spinsInRow = 0; noSpinUntil = DateTime.Now.AddSeconds(10); return; }
             Log("Algo está atacando mas o TAB não achou — virando um pouco", LogKind.Warn);
             Shot("tab_nao_achou");
             TurnMs(450);
@@ -4860,7 +4874,7 @@ namespace NvsHunting
             {
                 var g = Cap();
                 if (HostileAlive(g)) { ClearTarget(); return false; }          // pegou um mob vivo: não é o corpo
-                if (Vision.TargetFramePresent(g) && Vision.TargetHp(g) <= 0) return true;
+                if ((Vision.TargetFramePresent(g) || Vision.TargetCorpseFrame(g)) && Vision.TargetHp(g) <= 0) return true;
                 if (string.IsNullOrEmpty(cfg.LastTargetKey)) return false;
                 Key(cfg.LastTargetKey);
                 var until = DateTime.Now.AddMilliseconds(1200);
@@ -4869,7 +4883,7 @@ namespace NvsHunting
                     Wait(100);
                     var h = Cap();
                     if (HostileAlive(h)) { ClearTarget(); return false; }
-                    if (Vision.TargetFramePresent(h) && Vision.TargetHp(h) <= 0) return true;
+                    if ((Vision.TargetFramePresent(h) || Vision.TargetCorpseFrame(h)) && Vision.TargetHp(h) <= 0) return true;
                 }
             }
             return false;
@@ -4900,9 +4914,19 @@ namespace NvsHunting
             Key(cfg.KeyCannibalize);
             Wait(700);
             var e = Cap();
+            string em0 = Vision.ErrorText(e) && WinOcr.Available ? GameText.ReadErrorText(e) : "";
+            // 3.70 (21:20:46: "A habilidade ainda não está pronta" logo depois do loot = recarga global): espera 1,5 s e tenta 1× de novo
+            if (em0.ToLowerInvariant().Contains("pronta"))
+            {
+                Wait(1500);
+                Key(cfg.KeyCannibalize);
+                Wait(700);
+                e = Cap();
+            }
             if (Vision.ErrorText(e))
             {
                 string em = WinOcr.Available ? GameText.ReadErrorText(e) : "";
+                if (em.ToLowerInvariant().Contains("pronta")) cannibalNext = DateTime.Now.AddSeconds(30);
                 // só risca o mob se o WoW disse que o alvo não serve (outro erro, como distância, só pula este corpo)
                 bool bad = mob != null && em.ToLowerInvariant().Contains("inv");
                 if (bad) cannibalNo.Add(mob);
@@ -4935,7 +4959,7 @@ namespace NvsHunting
                 if (!SelectCorpse())
                 {
                     var d = Cap();   // 3.60: diagnóstico — o que o bot viu no quadro do alvo
-                    Log((press == 1 ? "O G não selecionou o corpo" : "O corpo não está mais selecionado") + string.Format(" (quadro do alvo: {0}, barra: {1})", Vision.TargetFramePresent(d) ? "sim" : "não", Vision.TargetHp(d) < 0 ? "?" : ((int)(Vision.TargetHp(d) * 100)).ToString() + "%"), LogKind.Warn);   // Warn = sai print na pasta prints
+                    Log((press == 1 ? "O G não selecionou o corpo" : "O corpo não está mais selecionado") + string.Format(" (quadro do alvo: {0}, barra: {1})", Vision.TargetFramePresent(d) || Vision.TargetCorpseFrame(d) ? "sim" : "não", Vision.TargetHp(d) < 0 ? "?" : ((int)(Vision.TargetHp(d) * 100)).ToString() + "%"), LogKind.Warn);   // Warn = sai print na pasta prints
                     break;
                 }
                 if (press == 2) Log("Não identifiquei o loot — corpo selecionado, apertando F de novo", LogKind.Action);
@@ -4944,7 +4968,9 @@ namespace NvsHunting
                 if (ms > 0) moves.Add(ms);
                 if (got || MustFightNow) break;
             }
-            if (got) Cannibalize();   // 3.67: ainda em cima do corpo, antes de voltar
+            // 3.70 (pedido de 11/12 21:25: "depois do loot ele tem que ver se dá para canibalizar"): tenta também quando foi até o
+            // corpo e não veio loot (mob sem loot) — o personagem está do lado do corpo do mesmo jeito.
+            if ((got || anyMove) && !MustFightNow) Cannibalize();
             int total = moves.Sum();
             if (total >= 700)
             {
