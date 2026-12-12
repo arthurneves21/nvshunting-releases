@@ -1690,6 +1690,7 @@ namespace NvsHunting
         // 1.70: alfinete ligado = a janela (aberta ou régua) fica por cima SÓ quando o WoW está em primeiro plano;
         // foi para o navegador/outro programa, ela deixa de ficar por cima (não atrapalha). Clicar no próprio app não muda nada.
         bool? overWow;
+        bool hiddenForOther;   // 3.80: régua minimizada porque outro programa foi para a frente
         void KeepOverWow()
         {
             if (!IsHandleCreated) return;
@@ -1699,6 +1700,24 @@ namespace NvsHunting
             // 3.52 (pedido de 10/12 20:10): a régua (versão minimizada) fica SEMPRE fixada por cima do WoW, com ou sem o alfinete;
             // o alfinete só vale para a janela aberta
             var wowH = Wow.ForegroundWow();
+            // 3.80 (pedido de 12/12 16:48: "sobreposição só na tela do WoW ou se eu selecionar ela — às vezes quero mexer em
+            // outra coisa"): a régua some (minimiza, sem tirar o foco de ninguém) quando outro programa está em primeiro plano e
+            // volta sozinha quando o WoW volta para a frente. Clicar nela na barra de tarefas mostra de novo.
+            if (compact)
+            {
+                if (wowH == IntPtr.Zero && WindowState != FormWindowState.Minimized)
+                {
+                    hiddenForOther = true; overWow = null;
+                    Native.ShowWindow(Handle, 7);   // SW_SHOWMINNOACTIVE
+                    return;
+                }
+                if (wowH != IntPtr.Zero && hiddenForOther)
+                {
+                    hiddenForOther = false; overWow = null;
+                    Native.ShowWindow(Handle, 4);   // SW_SHOWNOACTIVATE — não rouba o foco do WoW
+                    if (layered) RenderLayered(); else Invalidate();
+                }
+            }
             // 3.57: a janela aberta não pode cobrir o farol do NvsBeacon (quadradinhos no canto de cima à esquerda do WoW):
             // em 10/12 23:51 ela cobria e o bot ficou sem saber onde estava. Se encostar, desce só o necessário.
             if (wowH != IntPtr.Zero && !compact && WindowState == FormWindowState.Normal)
@@ -1890,7 +1909,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.79";
+        public const string Version = "3.80";
         [STAThread]
         static void Main(string[] args)
         {
