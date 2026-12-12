@@ -135,7 +135,7 @@ namespace NvsHunting
         // 3.76 (pedido de 12/12 16:22: "encurtar, às vezes fica em cima do buff" + 3 linhas do Ao vivo): a régua sai do centro e vai
         // para a esquerda — 110..1300 na tela 1920 (antes 430..1490; os buffs crescem da direita para a esquerda a partir de ~1700).
         // Começa depois do farol do NvsBeacon (0..90). Altura fixa em pixels (as letras não encolhem): passo + 3 linhas.
-        public const int CompactX0 = 110, CompactX1 = 1300, CompactY0 = 2, CompactH = 74;
+        public const int CompactX1 = 1400, CompactY0 = 2, CompactH = 74;   // 3.77: de novo centralizada, 520..1400 (números em 2 linhas)
         public const int CoordX0 = 1765, CoordX1 = 1850, CoordY0 = 211, CoordY1 = 230;
         // "EXP: 139" roxo grande que sobe em cima do personagem quando o mob morre (prints de 06/12: x 877..1055,
         // y 484..525 em referência; sobe com o tempo — a área vai bem para cima). Cor ~ (145, 0, 125).

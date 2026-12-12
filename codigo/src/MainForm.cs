@@ -1566,26 +1566,30 @@ namespace NvsHunting
             using (var f = Theme.Icons(9.5f)) using (var b = new SolidBrush(Theme.SelText))
                 g.DrawString("\uE740", f, b, cOpenRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
             float rx = cOpenRect.X - 14;
-            Action<string, string, Color> num = (label, val, c) =>
+            // 3.77 (pedido de 12/12 16:30: "duas linhas — EXP/h embaixo do buff e assim por diante — e volta a ser centralizado"):
+            // os números em colunas de 2 (rótulo + valor em cima, rótulo + valor embaixo), da direita para a esquerda.
+            float expX = rx;
+            Action<string, string, Color, string, string, Color> col = (l1, v1, c1, l2, v2, c2) =>
             {
-                using (var fl = Theme.F(6.25f, FontStyle.Bold)) using (var fv = Theme.F(9.5f, FontStyle.Bold))
+                using (var fl = Theme.F(6.25f, FontStyle.Bold)) using (var fv = Theme.F(9f, FontStyle.Bold))
                 {
-                    float w = Math.Max(g.MeasureString(label, fl).Width, g.MeasureString(val, fv).Width);
+                    float w = new[] { g.MeasureString(l1, fl).Width, g.MeasureString(v1, fv).Width, g.MeasureString(l2, fl).Width, g.MeasureString(v2, fv).Width }.Max();
                     rx -= w;
-                    using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, fl, b, rx, cy - 15);
-                    using (var b = new SolidBrush(c)) g.DrawString(val, fv, b, rx - 1, cy - 3);
-                    rx -= 12;
+                    float top = cy - 33, bot2 = cy + 1;
+                    using (var b = new SolidBrush(Theme.Muted)) { g.DrawString(l1, fl, b, rx, top + 2); g.DrawString(l2, fl, b, rx, bot2 + 2); }
+                    using (var b = new SolidBrush(c1)) g.DrawString(v1, fv, b, rx - 1, top + 13);
+                    using (var b = new SolidBrush(c2)) g.DrawString(v2, fv, b, rx - 1, bot2 + 13);
+                    if (l2 == "EXP/H") expX = rx;
+                    rx -= 14;
                 }
             };
-            // 3.07: tempo para subir de nível · 3.08: com o % do nível junto e mobs por hora
-            num("UPA EM", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) + " · " + (int)(bot.LevelFill * 100) + "%" : "—", Theme.Purple);
-            num("MOBS/H", hours > 0.05 && bot.Kills > 0 ? ((int)Math.Round(bot.Kills / hours)).ToString() : "—", Theme.Text);
-            num("MOBS", bot.Kills.ToString(), Theme.Text);
-            float expX = rx;
-            num("EXP", bot.Xp > 0 ? Short(bot.Xp) : "—", Theme.Text);
-            num("EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Fel);
-            num("BUFF", sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted);
-            // 3.07: RISCO saiu da barra pequena (pedido); continua no cartão Luta da janela
+            string mh = hours > 0.05 && bot.Kills > 0 ? ((int)Math.Round(bot.Kills / hours)).ToString() : "—";
+            col("UPA EM", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) + " · " + (int)(bot.LevelFill * 100) + "%" : "—", Theme.Purple,
+                "MOBS/H", mh, Theme.Text);
+            col("EXP", bot.Xp > 0 ? Short(bot.Xp) : "—", Theme.Text,
+                "MOBS", bot.Kills.ToString(), Theme.Text);
+            col("BUFF", sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted,
+                "EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Fel);
             vsep(rx); rx -= 12;
 
             // barras
@@ -1640,7 +1644,7 @@ namespace NvsHunting
             {
                 float k = (float)(sinceXp / 2.5);
                 using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
-                    g.DrawString("+" + bot.LastXpGain, f, b, expX - 40, 1 - 2 * k);
+                    g.DrawString("+" + bot.LastXpGain, f, b, expX + 34, cy + 4 - 6 * k);
             }
         }
 
@@ -1653,11 +1657,11 @@ namespace NvsHunting
             {
                 normalBounds = Bounds;
                 foreach (Control c in Controls) c.Visible = false;
-                // 3.76: régua em cima, da esquerda (depois do farol) até antes dos buffs (Ref.CompactX0..CompactX1)
+                // 3.77: régua em cima, centralizada, até antes dos buffs (Ref.CompactX1); números em 2 linhas para caber mais estreita
                 var sb = Screen.PrimaryScreen.Bounds;
                 double k = sb.Width / 1920.0;
-                int x0 = sb.Left + (int)(Ref.CompactX0 * k), x1 = sb.Left + (int)(Ref.CompactX1 * k);
-                Bounds = new Rectangle(x0, sb.Top + (int)(Ref.CompactY0 * k), Math.Max(700, x1 - x0), Ref.CompactH);
+                int mid = sb.Left + sb.Width / 2, half = Math.Max(380, sb.Left + (int)(Ref.CompactX1 * k) - mid);
+                Bounds = new Rectangle(mid - half, sb.Top + (int)(Ref.CompactY0 * k), 2 * half, Ref.CompactH);
             }
             else
             {
@@ -1883,7 +1887,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.76";
+        public const string Version = "3.77";
         [STAThread]
         static void Main(string[] args)
         {
