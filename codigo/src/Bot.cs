@@ -2375,6 +2375,7 @@ namespace NvsHunting
             pullDist = PlateDist(f, np);
             Step = "Selecionando mob";
             var p = Scr(f, np.FullCx, np.Cy);
+            double thBeforeClick = Vision.TargetHp(f);
             ClickAt(p, false);
             ParkMouse(f);   // tira o mouse de cima dos mobs
             // 3.73 (pedido de 12/12 16:06: "ele pega o target mas não tenta nem bater — esqueceu que é ranged"; caçada 3.71:
@@ -2385,7 +2386,7 @@ namespace NvsHunting
             {
                 Wait(200);
                 f = Cap();
-                okT = HostileAlive(f);
+                okT = HostileAlive(f) || AcceptClickedTarget(f, thBeforeClick, np);
             }
             if (!okT)
             {
@@ -2418,7 +2419,27 @@ namespace NvsHunting
             if (Vision.TargetHp(f) > 0 || Vision.TargetFrameReal(f) || Vision.TargetCorpseFrame(f)) Key("ESC");
         }
 
-        static bool HostileAlive(Frame f) { return Vision.TargetHp(f) > 0 && Vision.TargetFramePresent(f); }
+        // 3.81 (pedido de 12/12 17:41 "a leitura de pegar target tá muito fraca"; print 17:39:38: mob selecionado, barra 92%, mas na
+        // NEVE a faixa do nome do quadro do alvo sai cinza e TargetFramePresent dava "não"): quando o próprio bot selecionou um
+        // mob hostil (clique numa plaquinha vermelha), ele fica "travado" como hostil enquanto a barra do alvo existir.
+        static bool targetLatch;
+        static bool HostileAlive(Frame f)
+        {
+            double th = Vision.TargetHp(f);
+            if (th <= 0) { targetLatch = false; return false; }
+            return Vision.TargetFramePresent(f) || targetLatch;
+        }
+        // depois de clicar numa plaquinha vermelha: alvo novo com barra = o mob que eu cliquei
+        bool AcceptClickedTarget(Frame f, double thBefore, Nameplate clicked)
+        {
+            double th = Vision.TargetHp(f);
+            if (th <= 0) return false;
+            bool fresh = thBefore < 0 || Vision.FindNameplates(f).Any(n => n.IsTarget && Math.Abs(n.FullCx - clicked.FullCx) < f.W * 0.05 && Math.Abs(n.Cy - clicked.Cy) < f.H * 0.06);
+            if (!fresh) return false;
+            if (!Vision.TargetFramePresent(f)) WarnOnce("latch", "Não reconheci a faixa do nome no quadro do alvo (neve/neblina) — aceitei o alvo pela barra de vida dele", 300);
+            targetLatch = true;
+            return true;
+        }
 
         // You or the pet are being hit and nothing is targeted: TAB until we find the attacker.
         // The attacker of the pet is already hurt (hp < 100%); when you are hit, any hostile in front is accepted.
@@ -2440,12 +2461,14 @@ namespace NvsHunting
             if (HostileAlive(f0) && (MeHitForSure || PetAttacked)) { Log("Já tenho um mob selecionado e estou/o pet está apanhando — bato nele", LogKind.Action); AttackCurrent(); return; }
             if (hurt != null)
             {
+                double thB = Vision.TargetHp(f0);
                 ClickAt(Scr(f0, hurt.FullCx, hurt.Cy), false);
                 ParkMouse(f0);
                 for (int w = 0; w < 4; w++)   // 3.72: até 0,8 s (era 200 ms) — o quadro do alvo demora a aparecer
                 {
                     Wait(200);
-                    if (HostileAlive(Cap())) { Log("Mob brigando com o pet — selecionado", LogKind.Action); AttackCurrent(); return; }
+                    var fc = Cap();
+                    if (HostileAlive(fc) || AcceptClickedTarget(fc, thB, hurt)) { Log("Mob brigando com o pet — selecionado", LogKind.Action); AttackCurrent(); return; }
                 }
             }
             bool any = false;
@@ -2453,6 +2476,7 @@ namespace NvsHunting
             {
                 Key("TAB"); Wait(250);
                 var f = Cap();
+                if (Vision.TargetHp(f) > 0) targetLatch = true;   // 3.81: o TAB só seleciona inimigo — barra presente = hostil
                 if (!HostileAlive(f)) continue;
                 // 3.41: o TAB pega o de trás com frequência — alvo longe (fora do alcance aprendido) não serve, tenta o próximo
                 var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
