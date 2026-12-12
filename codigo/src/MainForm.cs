@@ -1622,18 +1622,16 @@ namespace NvsHunting
                 if (sn.TargetHp > 0 && keys.Length > 0 && !restLine)
                     step += " — " + string.Join("  ", keys.Select(k => { string nm; return (keyNames.TryGetValue(k, out nm) ? nm.Split(' ')[0] : k) + (Array.IndexOf(bot.DebuffsOn, k) >= 0 ? " ✓" : " ✗"); }).ToArray());   // 3.12: sem nome = a tecla (antes saía "Tecla Tecla")
                 using (var f = Theme.F(10f, FontStyle.Bold)) using (var b = new SolidBrush(restLine ? Theme.Amber : Theme.Text))
-                    g.DrawString(step, f, b, new RectangleF(area.X, cy - 17, area.Width, 18), nowrap);
-                float lx = area.X;
+                    g.DrawString(step, f, b, new RectangleF(area.X, 4, area.Width, 18), nowrap);
+                // 3.76: as 3 últimas linhas do Ao vivo, uma embaixo da outra (antes lado a lado, cabiam 2)
                 using (var f = Theme.F(7.5f))
-                    for (int i = 0; i < 3 && i < allLog.Count && lx < area.Right - 30; i++)
+                    for (int i = 0; i < 3 && i < allLog.Count; i++)
                     {
                         var it = allLog[allLog.Count - 1 - i];
+                        float ly = 24 + i * 15;
                         Color dot = it.Kind == LogKind.Good ? Theme.Fel : it.Kind == LogKind.Warn ? Theme.Amber : it.Kind == LogKind.Error ? Theme.Red : it.Kind == LogKind.Action ? Theme.Blue : Theme.Purple;
-                        using (var b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 170, dot))) g.FillEllipse(b, lx, cy + 7, 5, 5);
-                        string m = it.Msg.Length > 46 ? it.Msg.Substring(0, 45) + "…" : it.Msg;
-                        float w = Math.Min(area.Right - lx - 8, g.MeasureString(m, f, 1000, StringFormat.GenericTypographic).Width + 2);
-                        using (var b = new SolidBrush(i == 0 ? Theme.Sub : Theme.Muted)) g.DrawString(m, f, b, new RectangleF(lx + 8, cy + 3, w, 14), nowrap);
-                        lx += 8 + w + 14;
+                        using (var b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 170, dot))) g.FillEllipse(b, area.X, ly + 4, 5, 5);
+                        using (var b = new SolidBrush(i == 0 ? Theme.Sub : Theme.Muted)) g.DrawString(it.Msg, f, b, new RectangleF(area.X + 9, ly, area.Width - 9, 14), nowrap);
                     }
                 g.Clip = old;
             }
@@ -1655,12 +1653,11 @@ namespace NvsHunting
             {
                 normalBounds = Bounds;
                 foreach (Control c in Controls) c.Visible = false;
-                // régua em cima, centralizada, terminando antes dos buffs (Ref.CompactX1 < Ref.BuffX0), nunca por cima deles
+                // 3.76: régua em cima, da esquerda (depois do farol) até antes dos buffs (Ref.CompactX0..CompactX1)
                 var sb = Screen.PrimaryScreen.Bounds;
                 double k = sb.Width / 1920.0;
-                // centralizada na tela; a metade da largura vai do centro até antes dos buffs (Ref.CompactX1) → 430..1490 na tela 1920
-                int mid = sb.Left + sb.Width / 2, half = Math.Max(210, sb.Left + (int)(Ref.CompactX1 * k) - mid);
-                Bounds = new Rectangle(mid - half, sb.Top + (int)(Ref.CompactY0 * k), 2 * half, (int)Math.Round(Ref.CompactH * k));
+                int x0 = sb.Left + (int)(Ref.CompactX0 * k), x1 = sb.Left + (int)(Ref.CompactX1 * k);
+                Bounds = new Rectangle(x0, sb.Top + (int)(Ref.CompactY0 * k), Math.Max(700, x1 - x0), Ref.CompactH);
             }
             else
             {
@@ -1886,7 +1883,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.75";
+        public const string Version = "3.76";
         [STAThread]
         static void Main(string[] args)
         {
