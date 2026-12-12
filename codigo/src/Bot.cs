@@ -2377,12 +2377,23 @@ namespace NvsHunting
             var p = Scr(f, np.FullCx, np.Cy);
             ClickAt(p, false);
             ParkMouse(f);   // tira o mouse de cima dos mobs
-            Wait(250);
-            f = Cap();
-            if (!HostileAlive(f))
+            // 3.73 (pedido de 12/12 16:06: "ele pega o target mas não tenta nem bater — esqueceu que é ranged"; caçada 3.71:
+            // 153× "Cliquei no mob mas ele não virou alvo"): esperava só 250 ms e lia o quadro uma vez. Agora até 1 s; e se
+            // a faixa do nome na neblina já ficou mais fácil de reconhecer na 3.72; se falhar, o log mostra quadro/barra e salva print.
+            bool okT = false;
+            for (int w = 0; w < 5 && !okT; w++)
+            {
+                Wait(200);
+                f = Cap();
+                okT = HostileAlive(f);
+            }
+            if (!okT)
             {
                 badSpots.Add(new KeyValuePair<Point, DateTime>(new Point(np.FullCx, np.Cy), DateTime.Now.AddSeconds(4)));
-                Log("Cliquei no mob mas ele não virou alvo — tentando outro", LogKind.Warn);
+                double th = Vision.TargetHp(f);
+                Log(string.Format("Cliquei no mob mas ele não virou alvo (quadro do alvo: {0}, barra: {1}) — tentando outro",
+                    Vision.TargetFramePresent(f) ? "sim" : "não", th < 0 ? "?" : ((int)(th * 100)) + "%"), LogKind.Warn);
+                Shot("clique_sem_alvo");
                 return;
             }
             if (Vision.TargetHp(f) < 0.97 && !RecentlyOurs)
