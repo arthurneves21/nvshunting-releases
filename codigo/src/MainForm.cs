@@ -1579,17 +1579,16 @@ namespace NvsHunting
                     using (var b = new SolidBrush(Theme.Muted)) { g.DrawString(l1, fl, b, rx, top + 2); g.DrawString(l2, fl, b, rx, bot2 + 2); }
                     using (var b = new SolidBrush(c1)) g.DrawString(v1, fv, b, rx - 1, top + 13);
                     using (var b = new SolidBrush(c2)) g.DrawString(v2, fv, b, rx - 1, bot2 + 13);
-                    if (l2 == "EXP/H") expX = rx;
+                    if (l1 == "EXP/H") expX = rx;
                     rx -= 14;
                 }
             };
+            // 3.78: agrupado por assunto — cada coluna tem o "por hora" em cima e o total embaixo; nível e buff na ponta
             string mh = hours > 0.05 && bot.Kills > 0 ? ((int)Math.Round(bot.Kills / hours)).ToString() : "—";
             col("UPA EM", bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) + " · " + (int)(bot.LevelFill * 100) + "%" : "—", Theme.Purple,
-                "MOBS/H", mh, Theme.Text);
-            col("EXP", bot.Xp > 0 ? Short(bot.Xp) : "—", Theme.Text,
-                "MOBS", bot.Kills.ToString(), Theme.Text);
-            col("BUFF", sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted,
-                "EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Fel);
+                "BUFF", sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", sn.Buff == 1 ? Theme.Fel : sn.Buff == 0 ? Theme.Red : Theme.Muted);
+            col("MOBS/H", mh, Theme.Text, "MOBS", bot.Kills.ToString(), Theme.Text);
+            col("EXP/H", hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", Theme.Fel, "EXP", bot.Xp > 0 ? Short(bot.Xp) : "—", Theme.Text);
             vsep(rx); rx -= 12;
 
             // barras
@@ -1644,7 +1643,7 @@ namespace NvsHunting
             {
                 float k = (float)(sinceXp / 2.5);
                 using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
-                    g.DrawString("+" + bot.LastXpGain, f, b, expX + 34, cy + 4 - 6 * k);
+                    g.DrawString("+" + bot.LastXpGain, f, b, expX + 34, cy - 30 - 4 * k);
             }
         }
 
@@ -1887,7 +1886,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.77";
+        public const string Version = "3.78";
         [STAThread]
         static void Main(string[] args)
         {
