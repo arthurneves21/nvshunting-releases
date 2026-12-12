@@ -3036,9 +3036,19 @@ namespace NvsHunting
                 {
                     Log("Mob no meio da tela — de frente", LogKind.Good);
                     centerOkAt = DateTime.Now;
-                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
+                    // 3.75: com a varinha já ligada, apertar o 1 de novo a desliga — reinicio (desliga/liga) para o WoW testar a frente agora
+                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey); else { Key(cfg.KeyLoop); Wait(150); Key(cfg.KeyLoop); }
                     Wait(250);
                     if (FacingOk()) return true;
+                    // 3.75: no meio da tela e o WoW ainda reclama = o mob está nas costas (entre a câmera e eu) → meia-volta
+                    if (HostileAlive(Cap()))
+                    {
+                        Log("Mob no meio da tela mas o WoW diz que não estou de frente — ele está nas minhas costas: meia-volta (180°)", LogKind.Action);
+                        TurnMs((int)Math.Round(180 / cfg.TurnDegPerSec * 1000));
+                        if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey); else { Key(cfg.KeyLoop); Wait(150); Key(cfg.KeyLoop); }
+                        if (FacingOk()) { Log("De frente pro mob (180°)", LogKind.Good); return true; }
+                        TurnMs(-(int)Math.Round(180 / cfg.TurnDegPerSec * 1000));
+                    }
                     // centralizado mas o WoW ainda reclama: o mob está muito perto/encostado — chega um passinho para trás
                     Hold("S", 250);
                     if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
@@ -3117,6 +3127,10 @@ namespace NvsHunting
             }
             var tries = new List<int> { 180, 90, -90, 45, -45, 135, -135 };
             tries.Sort((a, b) => Wins(b).CompareTo(Wins(a)));         // os que já deram certo primeiro
+            // 3.75 (12/12 16:14: "ele passou pelo mob, o mob o seguiu, bateu, e ele não virou para trás"): mob colado nas COSTAS
+            // fica entre a câmera e o personagem — a plaquinha aparece no MEIO da tela. Plaquinha no meio + WoW dizendo
+            // "precisa estar à sua frente" = mob atrás → 180° primeiro.
+            if (centerLied || (DateTime.Now - centerOkAt).TotalSeconds < 12) { tries.Remove(180); tries.Insert(0, 180); }
             int stepPer45 = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
             int cur = 0;
             if (sideTurned != 0) { TurnMs(-(int)Math.Round(sideTurned / cfg.TurnDegPerSec * 1000)); }   // volta ao rumo inicial antes da lista
