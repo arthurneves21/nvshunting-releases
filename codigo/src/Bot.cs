@@ -754,6 +754,10 @@ namespace NvsHunting
                 meHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
                 int n = meHist.Count;
                 double drop = n >= 2 ? meHist.Max(kv => kv.Value) - Math.Max(meHist[n - 1].Value, meHist[n - 2].Value) : 0;
+                // 3.71 (11/12 23:45:10: matou o mob com 53%, a barra desceu a 48% pelo último golpe e por 5 s cada leitura
+                // ainda dava "queda de 5%" contra o 53 → "fui atacado" de novo a cada quadro: largou o loot (MustFightNow),
+                // não canibalizou e girou a câmera procurando ninguém). Só conta como golpe se é um NOVO mínimo agora.
+                if (n >= 3 && Math.Max(meHist[n - 1].Value, meHist[n - 2].Value) > meHist.Take(n - 2).Min(kv => kv.Value) - 0.004) drop = 0;
                 if (now < selfDmgUntil) meHist.Clear();          // 1.87: Conversão de Vida/Funil de Vida tiram a MINHA vida — não é mob batendo
                 else
                 {
