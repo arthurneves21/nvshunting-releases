@@ -2424,12 +2424,18 @@ namespace NvsHunting
                     && !badSpots.Any(kv => kv.Value > DateTime.Now && Math.Abs(kv.Key.X - n.FullCx) < f0.L(60) && Math.Abs(kv.Key.Y - n.Cy) < f0.L(40)))
                 .OrderBy(n => PlateDist(f0, n)).FirstOrDefault();
             if (nearest != null && PlateDist(f0, nearest) < NearMeDist * 2.2 && (hurt == null || PlateDist(f0, nearest) < PlateDist(f0, hurt) - 0.04)) hurt = nearest;
+            // 3.72 (morte de 12/12 13:28: um 3º mob de vida cheia batia no pet e depois em mim por 50 s, colado no meio da
+            // tela, e o bot só "TAB não achou — virando"): alvo vivo já selecionado e alguém apanhando → bate nele.
+            if (HostileAlive(f0) && (MeHitForSure || PetAttacked)) { Log("Já tenho um mob selecionado e estou/o pet está apanhando — bato nele", LogKind.Action); AttackCurrent(); return; }
             if (hurt != null)
             {
                 ClickAt(Scr(f0, hurt.FullCx, hurt.Cy), false);
                 ParkMouse(f0);
-                Wait(200);
-                if (HostileAlive(Cap())) { Log("Mob brigando com o pet — selecionado", LogKind.Action); AttackCurrent(); return; }
+                for (int w = 0; w < 4; w++)   // 3.72: até 0,8 s (era 200 ms) — o quadro do alvo demora a aparecer
+                {
+                    Wait(200);
+                    if (HostileAlive(Cap())) { Log("Mob brigando com o pet — selecionado", LogKind.Action); AttackCurrent(); return; }
+                }
             }
             bool any = false;
             for (int i = 0; i < 5; i++)
@@ -2443,7 +2449,8 @@ namespace NvsHunting
                 any = true;
                 if (Vision.TargetHp(f) < 0.995) { AttackCurrent(); return; }
             }
-            if (any && MeHitForSure) { AttackCurrent(); return; }   // "Só se defender": alvo de vida cheia só com queda grande da minha vida
+            // 3.72: mob de vida cheia batendo no PET também conta (antes só quando a minha vida caía — o pet morria primeiro)
+            if (any && (MeHitForSure || PetAttacked) && HostileAlive(Cap())) { AttackCurrent(); return; }   // "Só se defender": alvo de vida cheia só com queda grande da minha vida
             if (any) ClearTarget();
             UseStoneIfLow(Vision.PlayerHp(Cap()));   // 3.39: apanhando sem achar quem — a pedra vale aqui também
             // the attacker may be behind the camera: turn a bit and try again next loop
@@ -2457,9 +2464,9 @@ namespace NvsHunting
                 Wait(400);
                 return;
             }
-            if ((DateTime.Now - lastSpinAt).TotalSeconds > 6) spinsInRow = 0;
-            lastSpinAt = DateTime.Now;
-            if (++spinsInRow > 2) { spinsInRow = 0; noSpinUntil = DateTime.Now.AddSeconds(10); return; }
+            // 3.72: tirei o limite de 2 giros + 10 s parado (da 3.70) — na morte das 13:28 ele ficou 14 s parado apanhando.
+            // O giro só acontece com a vida (ou a do pet) caindo AGORA (3.71), então não gira mais à toa depois do kill.
+            { var dg = Cap(); Log(string.Format("Apanhando sem alvo: {0} plaquinha(s) na tela, quadro do alvo {1}, barra do alvo {2}", Vision.FindNameplates(dg).Count(), Vision.TargetFramePresent(dg) ? "sim" : "não", Vision.TargetHp(dg) < 0 ? "?" : ((int)(Vision.TargetHp(dg) * 100)) + "%"), LogKind.Info); }
             Log("Algo está atacando mas o TAB não achou — virando um pouco", LogKind.Warn);
             Shot("tab_nao_achou");
             TurnMs(450);

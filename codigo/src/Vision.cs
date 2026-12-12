@@ -658,7 +658,7 @@ namespace NvsHunting
                 {
                     int c = f.Get(x, y); n++;
                     int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-                    if (r >= 45 && r >= 1.4 * g && r >= 3 * b) hit++;
+                    if (r >= 45 && r >= 1.4 * g && r >= 2 * b) hit++;   // 3.72: 3×B → 2×B (neblina clara: a faixa sai rosada; ao vivo 0,53–0,56 com 3×B, perto do limite)
                 }
             return n > 0 && hit / (double)n > 0.35;
         }
