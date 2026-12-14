@@ -3914,7 +3914,21 @@ namespace NvsHunting
                 {
                     string m = WinOcr.Available ? GameText.ReadErrorText(g).ToLowerInvariant() : "";
                     // "você já tem" / "não pode carregar mais" = já tem pedra; sem reagente = sem alma
-                    if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg")) { stoneHave = true; if (StoneCooling(g)) stoneCdUntil = DateTime.Now.AddMinutes(2); Log("O WoW diz que já tenho a Pedra de Vida", LogKind.Info); return true; }
+                    if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg"))
+                    {
+                        stoneHave = true;
+                        // 3.84 (print de 14/12 20:55, nível 41): o WoW diz "já tem", mas o botão da pedra mostra 0/apagado e eu não usei
+                        // pedra — a pedra da bolsa é OUTRA (a criação subiu de nível e virou "Pedra de Vida Maior"); o botão ainda
+                        // aponta para a antiga. Antes: "em recarga" → espera → "não tenho" → cria → "já tem" → espera… parado.
+                        if ((DateTime.Now - stoneUsedAt).TotalMinutes > 2.5 && (StoneCount(g) == 0 || StoneCooling(g)))
+                        {
+                            stoneSlotWrong = true; stoneCdUntil = DateTime.MinValue; makeStoneNext = DateTime.Now.AddMinutes(10);
+                            WarnOnce("stoneslot", "O WoW diz que já tenho Pedra de Vida, mas o botão " + cfg.KeyStone + " mostra 0 — a pedra da bolsa é de outro nível. No WoW: arraste a Pedra de Vida da bolsa para o botão " + cfg.KeyStone + ". Até lá não espero pela pedra (sigo caçando).", 600);
+                            return true;
+                        }
+                        if (StoneCooling(g)) stoneCdUntil = DateTime.Now.AddMinutes(2);
+                        Log("O WoW diz que já tenho a Pedra de Vida", LogKind.Info); return true;
+                    }
                     if (m.Contains("fragment") || m.Contains("reagente") || m.Contains("alma")) { Shards = 0; Log("Sem fragmento de alma para a Pedra de Vida", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(2); return true; }
                     // 3.58: 11/12 10:38 "sem mana suficiente" era contado como "já tenho a pedra" → ficou esperando a recarga de uma
                     // pedra que não existia. Sem mana = continua sem pedra; tenta de novo em 20 s (o descanso enche a mana).
@@ -3945,6 +3959,8 @@ namespace NvsHunting
         {
             int n = StoneCount(f);
             if (n < 0) return;
+            if (n > 0) stoneSlotWrong = false;   // 3.84: o botão voltou a mostrar a pedra
+            if (n == 0 && stoneSlotWrong) return;
             if (n == 0 && stoneHave) { stoneHave = false; makeStoneNext = DateTime.MinValue; if (say) Log("Sem Pedra de Vida na bolsa (o botão " + cfg.KeyStone + " mostra 0) — crio uma fora de luta", LogKind.Warn); }
             else if (n > 0 && !stoneHave) { stoneHave = true; if (say) Log("Pedra de Vida na bolsa (" + n + ")", LogKind.Good); }
         }
@@ -4038,6 +4054,7 @@ namespace NvsHunting
         // (vale 60 s); (2) o botão da pedra escurecido pela sombra da recarga (como o 1 "girando"): brilho abaixo de 62% do
         // mais claro já visto nesse botão.
         double stoneBright = double.NaN; DateTime stoneCdUntil = DateTime.MinValue;
+        bool stoneSlotWrong;   // 3.84: a pedra da bolsa não é a do botão (outro nível) — não espera recarga nem tenta criar a toda hora
         bool StoneCooling(Frame f)
         {
             if (DateTime.Now < stoneCdUntil) return true;
@@ -4649,7 +4666,7 @@ namespace NvsHunting
         DateTime stoneWaitSince = DateTime.MinValue, stoneUsedAt = DateTime.MinValue;
         bool WaitStoneCooldown(Frame f)
         {
-            if (string.IsNullOrEmpty(cfg.KeyStone) || !stoneHave || !StoneCooling(f)) { stoneWaitSince = DateTime.MinValue; return false; }
+            if (string.IsNullOrEmpty(cfg.KeyStone) || !stoneHave || stoneSlotWrong || !StoneCooling(f)) { stoneWaitSince = DateTime.MinValue; return false; }
             // 3.58: a recarga da pedra é de 2 min depois de usar. Botão apagado sem ter usado nos últimos 2,5 min = não tem pedra
             // (o botão fica escuro com 0) → cria outra em vez de esperar para sempre (11/12 10:38–10:41).
             if ((DateTime.Now - stoneUsedAt).TotalMinutes > 2.5 && DateTime.Now >= stoneCdUntil)
