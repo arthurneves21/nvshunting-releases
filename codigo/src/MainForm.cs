@@ -263,6 +263,49 @@ namespace NvsHunting
                 || !double.TryParse(a[1].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out y)) return false;
             p = new MapPos(x, y); return true;
         }
+        // 3.85: versão pequena para a régua minimizada — pontos sem número (só o atual mostra o número), linha, você (▲)
+        public static void DrawMini(Graphics g, RectangleF box, Bot bot, Config cfg)
+        {
+            var pts = Bot.ParseRoute(cfg.Route);
+            if (pts.Count == 0) return;
+            var sm = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var p = Theme.Round(box, 8)) using (var b = new SolidBrush(Color.FromArgb(200, Theme.MapBg))) g.FillPath(b, p);
+            MapPos me; bool hasMe = ParsePos(bot.Snap.Pos, out me);
+            double x0 = pts.Min(q => q.X), x1 = pts.Max(q => q.X), y0 = pts.Min(q => q.Y), y1 = pts.Max(q => q.Y);
+            double span = Math.Max(0.6, Math.Max(x1 - x0, y1 - y0));
+            double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            var area = new RectangleF(box.X + 7, box.Y + 7, box.Width - 14, box.Height - 14);
+            float scale = (float)(Math.Min(area.Width, area.Height) / span);
+            Func<MapPos, PointF> P = q => new PointF(area.X + area.Width / 2 + (float)((q.X - cx) * scale), area.Y + area.Height / 2 + (float)((q.Y - cy) * scale));
+            if (pts.Count >= 2)
+                using (var pen = new Pen(Color.FromArgb(150, Theme.Purple), 1f))
+                {
+                    for (int i = 0; i + 1 < pts.Count; i++) g.DrawLine(pen, P(pts[i]), P(pts[i + 1]));
+                    if (!cfg.RouteBackForth && pts.Count >= 3) g.DrawLine(pen, P(pts[pts.Count - 1]), P(pts[0]));
+                }
+            int cur = bot.RoutePoint;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                if (i == cur) continue;
+                var c = P(pts[i]);
+                using (var b = new SolidBrush(Theme.Panel)) g.FillEllipse(b, c.X - 2.5f, c.Y - 2.5f, 5, 5);
+                using (var pen = new Pen(Theme.Purple, 1f)) g.DrawEllipse(pen, c.X - 2.5f, c.Y - 2.5f, 5, 5);
+            }
+            if (cur >= 0 && cur < pts.Count)
+            {
+                var c = P(pts[cur]); var r = new RectangleF(c.X - 6.5f, c.Y - 6.5f, 13, 13);
+                using (var b = new SolidBrush(Theme.Fel)) g.FillEllipse(b, r);
+                using (var f = Theme.F(5.5f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Bg))
+                    g.DrawString((cur + 1).ToString(), f, b, r, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            }
+            if (hasMe && me.Dist(new MapPos(cx, cy)) < span * 1.5 + 2)
+            {
+                var c = P(me);
+                c.X = Math.Max(box.X + 4, Math.Min(box.Right - 4, c.X)); c.Y = Math.Max(box.Y + 4, Math.Min(box.Bottom - 4, c.Y));
+                using (var b = new SolidBrush(Color.White)) g.FillPolygon(b, new[] { new PointF(c.X, c.Y - 4.5f), new PointF(c.X + 3.5f, c.Y + 3), new PointF(c.X - 3.5f, c.Y + 3) });
+            }
+            g.SmoothingMode = sm;
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
@@ -1562,7 +1605,16 @@ namespace NvsHunting
             using (var f = Theme.F(7.5f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(s1, f, b, new RectangleF(x, ly0, bw0, 14), nowrap);
             using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Sub)) g.DrawString(s2, f, b, new RectangleF(x, ly0 + 16, bw0, 15), nowrap);
             if (s3.Length > 0) using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(s3, f, b, new RectangleF(x, ly0 + 32, bw0, 15), nowrap);
-            x += bw0 + 8; vsep(x); float midX = x + 12;
+            x += bw0 + 8; vsep(x);
+            // 3.85 (pedido de 14/12 20:58: "na barra minimizada, a rota com os pontos, parecido com a aba Rota"): mapinha da rota.
+            // A régua cresceu para a ESQUERDA (CompactMapW) — o lado direito continua parando antes dos buffs.
+            if (Bot.ParseRoute(cfg.Route).Count > 0)
+            {
+                float ms = H - 10;
+                RouteMap.DrawMini(g, new RectangleF(x + 6, 5, ms, ms), bot, cfg);
+                x += ms + 12; vsep(x);
+            }
+            float midX = x + 12;
 
             // direita: abrir · almas · nível · exp/h · risco · buff
             cOpenRect = new Rectangle(Width - 12 - bs, (int)(cy - bs / 2f), bs, bs);
@@ -1664,7 +1716,8 @@ namespace NvsHunting
                 var sb = Screen.PrimaryScreen.Bounds;
                 double k = sb.Width / 1920.0;
                 int mid = sb.Left + sb.Width / 2, half = Math.Max(380, sb.Left + (int)(Ref.CompactX1 * k) - mid);
-                Bounds = new Rectangle(mid - half, sb.Top + (int)(Ref.CompactY0 * k), 2 * half, Ref.CompactH);
+                int mapW = Bot.ParseRoute(cfg.Route).Count > 0 ? Ref.CompactH + 2 : 0;   // 3.85: mapinha da rota, cresce para a esquerda
+                Bounds = new Rectangle(mid - half - mapW, sb.Top + (int)(Ref.CompactY0 * k), 2 * half + mapW, Ref.CompactH);
             }
             else
             {
@@ -1909,7 +1962,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.84";
+        public const string Version = "3.85";
         [STAThread]
         static void Main(string[] args)
         {
