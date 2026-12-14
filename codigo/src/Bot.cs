@@ -3519,6 +3519,7 @@ namespace NvsHunting
             var start = DateTime.Now;
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
+            DateTime sliverSince = DateTime.MaxValue; bool sliverXpChecked = false;   // 3.83: mob vivo com a barra quase vazia
             bool frameSeen = false;
             reapplies = 0; debuffLowSince = DateTime.MaxValue; channelNext = DateTime.MinValue; castBarMisses = 0; soulThisFight = false; soulAskNext = DateTime.MinValue; drainOnly = false; keepNext = DateTime.MinValue;
             // 3.59 (11/12 11:09:51: luta começou com 7% de mana → Drenar Vida, "Interrompido" no 1 e canal sem mana): começou a
@@ -3615,6 +3616,28 @@ namespace NvsHunting
                 else if (++goneCount >= 2)
                 {
                     bool frame = Vision.TargetFramePresent(f);
+                    // 3.83 (pedido de 14/12: "com 2 mobs ele para de matar quando a barra da vida do mob quase some, não finaliza e
+                    // vai para o outro"; 13/12 07:27:36: mob a 8%, a barra fina não foi lida → "Mob morto!", sem EXP, e foi para o
+                    // 2º mob). Quadro do alvo AINDA com a faixa do nome (morto a faixa fica cinza) e sem o "Morto" na barra = vivo
+                    // com um fiapo de vida: continua batendo (até 6 s; se entrar EXP nesse meio, morreu).
+                    if (frameSeen && frame && !Vision.TargetCorpseFrame(f) && lastHp <= 0.35 && (DateTime.Now - sliverSince).TotalSeconds < 6)
+                    {
+                        if (sliverSince == DateTime.MaxValue)
+                        {
+                            sliverSince = DateTime.Now;
+                            Log("A barra do mob quase sumiu mas ele ainda está vivo (sem \"Morto\" no quadro) — sigo batendo até morrer", LogKind.Info);
+                        }
+                        if ((DateTime.Now - sliverSince).TotalSeconds > 1.5 && !sliverXpChecked)
+                        {
+                            sliverXpChecked = true;
+                            long x0 = Xp; ReadXp();
+                            if (Xp > x0) { xpRead = true; break; }
+                        }
+                        if (LoopOn != true) { loopActiveAt = DateTime.MinValue; EnsureLoopOn(); }
+                        goneCount = 1;
+                        Wait(120);
+                        continue;
+                    }
                     if (frameSeen && (lastHp <= 0.35 || frame)) break;      // died
                     // 1.79: antes de desistir, confere se entrou EXP (chat, "EXP" roxo ou barra) — se entrou, o mob MORREU
                     // e conta como kill (antes virava "Alvo perdido" e o mob/EXP não eram contados)
@@ -3647,7 +3670,10 @@ namespace NvsHunting
             // foi pegar o loot (6 s, e nem pegou), o mob voltou do Medo e a luta seguinte começou com 43% de vida. Agora só pega
             // antes se o 2º está na SEDUÇÃO há menos de 10 s (ela segura ~15 s) e com vida ≥ 60% e mana ≥ 30%.
             var lf = Cap(); double lme = Vision.PlayerHp(lf), lmn = Vision.PlayerMana(lf);
-            if (cfg.AutoLoot && addSeduced && (DateTime.Now - addControlledAt).TotalSeconds <= 10 && !MeAttacked && lme >= 0.60 && lmn >= 0.30)
+            // 3.83 (pedido de 14/12: "se matou, pega o loot, depois vai para o outro — não deixamos loot para trás"): com o 2º na
+            // SEDUÇÃO, pega antes com vida ≥ 45% e mana ≥ 20% (era 60%/30%) e Sedução até 12 s (era 10). No MEDO continua não
+            // (3.65: ele volta do Medo no meio do loot).
+            if (cfg.AutoLoot && addSeduced && (DateTime.Now - addControlledAt).TotalSeconds <= 12 && !MeAttacked && lme >= 0.45 && lmn >= 0.20)
             {
                 Log("O 2º mob está preso — pego o loot deste antes de ir nele", LogKind.Action);
                 Loot(plate); mainLootedFirst = true;
