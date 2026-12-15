@@ -362,7 +362,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("ControlAdds", out v) && bool.TryParse(v, out b)) c.ControlAdds = b;
                 if (kv.TryGetValue("KeyControl", out v)) c.KeyControl = v.Trim();
                 if (kv.TryGetValue("KeyPetControl", out v)) c.KeyPetControl = v.Trim();
-                if (kv.TryGetValue("RestManaPct", out v) && int.TryParse(v, out n)) c.RestManaPct = Math.Max(0, Math.Min(90, n));
+                if (kv.TryGetValue("RestManaPct", out v) && int.TryParse(v, out n)) c.RestManaPct = Math.Max(0, Math.Min(100, n));
                 if (kv.TryGetValue("DangerHp", out v) && int.TryParse(v, out n)) c.DangerHp = Math.Max(0, Math.Min(90, n));
                 if (kv.TryGetValue("RangeMarginMs", out v) && int.TryParse(v, out n)) c.RangeMarginMs = Math.Max(0, Math.Min(1000, n));
                 if (kv.TryGetValue("FunnelPetHp", out v) && int.TryParse(v, out n)) c.FunnelPetHp = Math.Max(10, Math.Min(80, n));

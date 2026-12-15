@@ -692,7 +692,7 @@ namespace NvsHunting
             var c2 = OpenCard(outer, "Descanso e risco");
             y = 28;
             Cycler("Só caça com vida acima de", y, new[] { 50, 60, 70, 80, 90 }, 2, () => cfg.RestHpPct, v => cfg.RestHpPct = v, v => v + "%"); y += 26;
-            Cycler("Só caça com mana acima de", y, new[] { 0, 30, 40, 50, 60 }, 0, () => cfg.RestManaPct, v => cfg.RestManaPct = v, v => v == 0 ? "Auto" : v + "%"); y += 26;
+            Cycler("Só caça com mana acima de", y, new[] { 0, 30, 40, 50, 60, 70, 80, 90, 100 }, 0, () => cfg.RestManaPct, v => cfg.RestManaPct = v, v => v == 0 ? "Auto" : v + "%"); y += 26;
             Toggle("Descansar antes de puxar outro mob", cfg.RestBeforePull, y, v => cfg.RestBeforePull = v); y += 26;
             RowLbl("Tecla de comer/beber (opcional)", y); KBox(cfg.RestKey, y, v => cfg.RestKey = v.Trim()); y += 26;
             Toggle("Sentar quando descansar", cfg.SitRest, y, v => cfg.SitRest = v); y += 26;   // 3.28
@@ -2001,7 +2001,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.92";
+        public const string Version = "3.93";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

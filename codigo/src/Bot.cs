@@ -1211,7 +1211,7 @@ namespace NvsHunting
                 // 3.66: o corpo fica selecionado e o G acha "o último inimigo" — esperar 1–2 min descansando deixa algo trocar o
                 // alvo e o corpo se perde. Com a vida ≥ 30% e nenhum mob vivo perto, pega já (a mana não importa para andar 2 s).
                 bool clearNow = (meS < 0 || meS >= 0.30) && !MeAttacked && !PetAttacked && !Vision.FindNameplates(f).Any(n => PlateDist(f, n) < 0.35);
-                bool fit = ((meS < 0 || meS >= cfg.RestHpPct / 100.0) && (mnS < 0 || mnS >= cfg.RestManaPct / 100.0) || clearNow) && !MustFightNow;
+                bool fit = ((meS < 0 || meS >= cfg.RestHpPct / 100.0) && (mnS < 0 || mnS >= ManaFloor) || clearNow) && !MustFightNow;
                 if (fit) { LootSweep(); return true; }
                 WarnOnce("sweepwait", "Loot que ficou para trás: pego depois de descansar", 60);
             }
@@ -1708,8 +1708,8 @@ namespace NvsHunting
             Step = "Voltando ao ponto inicial (farol)";
             Log(string.Format("Estou a {0:0.00} do ponto inicial — voltando direto pelo farol", startDist), LogKind.Action);
             var walkStart = DateTime.Now;
-            int walked = 0, still = 0, maxWalk = Math.Min(60000, 6000 + (int)(startDist * 9000));
-            double speed = -1;   // unidades do mapa por ms (medido)
+            int walked = 0, still = 0, maxWalk = Math.Min(60000, 6000 + (int)(startDist * 9000)), noGainMs = 0, esc = 0;
+            double speed = -1, bestD = startDist, escAt = startDist;   // speed: unidades do mapa por ms (medido)
             while (walked < maxWalk)
             {
                 if (HitSince(walkStart)) { Log("Fui atacado no caminho — paro de andar e luto primeiro", LogKind.Warn); return true; }
@@ -1733,6 +1733,18 @@ namespace NvsHunting
                     continue;
                 }
                 still = 0;
+                // 3.93 (vídeo 15-12-27: 40 s esfregando num tronco de árvore em Feralas): ele escorregava pelo tronco —
+                // as coordenadas mudavam um pouco (não contava como "parado"), mas a distância até o ponto não caía.
+                // 3 s andando sem chegar 0,015 mais perto = obstáculo: pula e contorna (45° → -60° → 90° → -120°).
+                double nd = p.Dist(home.Value);
+                if (nd < bestD - 0.015) { bestD = nd; noGainMs = 0; if (escAt - bestD >= 0.08) esc = 0; }
+                else if ((noGainMs += w) >= 3000)
+                {
+                    noGainMs = 0; escAt = bestD;
+                    Log(string.Format("Encostado em obstáculo (árvore/pedra?) — 3 s andando e não cheguei mais perto ({0:0.00}); contornando", nd), LogKind.Warn);
+                    if (!PathEscape(++esc, walkStart)) { Log("Preso voltando pelo farol — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
+                    continue;
+                }
                 double sp = moved / w; speed = speed < 0 ? sp : speed * 0.6 + sp * 0.4;
                 // 3.39 (pedido de 09/12 21:55: "anda de lado às vezes — ele tem que perceber e ajeitar a câmera"): o farol dá
                 // para onde o personagem olha (fa) e para onde ele andou (a → p). Mais de 35° de diferença = de lado
@@ -4700,7 +4712,7 @@ namespace NvsHunting
             var v = fightCosts.Select(c => c[i]).Where(x => !double.IsNaN(x)).ToList();
             double n = v.Count == 0 ? ResDefault[i] : Math.Max(0.25, Math.Min(0.95, v.Average() * 1.3 + ResMargin[i]));
             // 3.10: piso de mana escolhido nos Ajustes ("Só caça com mana acima de"; 0 = Auto = só o aprendido)
-            if (i == 1 && cfg.RestManaPct > 0) n = Math.Max(n, cfg.RestManaPct / 100.0);
+            if (i == 1 && cfg.RestManaPct > 0) n = Math.Max(n, ManaFloor);
             return n;
         }
 
@@ -4725,7 +4737,7 @@ namespace NvsHunting
         }
 
         // 3.32: piso de mana dos Ajustes (0 = Auto, sem piso)
-        double ManaFloor { get { return cfg.RestManaPct > 0 ? cfg.RestManaPct / 100.0 : 0; } }
+        double ManaFloor { get { return cfg.RestManaPct <= 0 ? 0 : cfg.RestManaPct >= 100 ? 0.97 : cfg.RestManaPct / 100.0; } }   // 3.93: 100% = 97% (a leitura da barra cheia às vezes dá 98–99%)
 
         // 3.32: com o "Descansar antes de puxar" desligado, só o piso de mana segura o próximo mob
         bool ManaFloorOk(Frame f)
