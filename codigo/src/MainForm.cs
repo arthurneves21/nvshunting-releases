@@ -727,6 +727,17 @@ namespace NvsHunting
             vDir.Click += (s2, e2) => { try { System.IO.Directory.CreateDirectory(DeathCam.Folder); System.Diagnostics.Process.Start("explorer.exe", "\"" + DeathCam.Folder + "\""); } catch (Exception ex) { AddLog("Não abri a pasta: " + ex.Message, LogKind.Warn); } };
             host.Controls.Add(vLast); host.Controls.Add(vDir);
             Lbl("Fica em Vídeos\\Nvs Hunting (as 5 últimas mortes).", 12, 112, CW - 24, Theme.Dim, 7.5f);
+            // 3.87 (pedido de 15/12 00:24): apagar os lugares perigosos (onde morreu) quando quiser
+            var vDanger = new FlatButton { Text = "Apagar lugares perigosos (" + bot.DangerCount + ")", Accent = Theme.Red, Bounds = new Rectangle(12, 138, 210, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            vDanger.Click += (s2, e2) =>
+            {
+                int n = bot.DangerCount;
+                bot.ClearDanger();
+                vDanger.Text = "Apagar lugares perigosos (0)";
+                AddLog(n > 0 ? "Apaguei " + n + " lugar(es) perigoso(s) — o bot volta a caçar perto deles" : "Não tinha lugar perigoso guardado", LogKind.Good);
+            };
+            host.Controls.Add(vDanger);
+            Lbl("Onde o personagem morreu: o bot evita puxar mob ali.", 12, 166, CW - 24, Theme.Dim, 7.5f);
             FitCard(c5);
 
             var c6 = OpenCard(outer, "Leitura da tela");
@@ -1962,7 +1973,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.86";
+        public const string Version = "3.87";
         [STAThread]
         static void Main(string[] args)
         {

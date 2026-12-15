@@ -156,6 +156,9 @@ namespace NvsHunting
             catch { }
         }
         public void ResetLearning() { Learning.Delete(); learn = new Learning(); }
+        // 3.87 (pedido de 15/12 00:24): botão para apagar os lugares onde morreu ("perigosos") quando ele quiser
+        public int DangerCount { get { return learn.Danger.Count; } }
+        public void ClearDanger() { learn.Danger.Clear(); learn.Save(); }
 
         Thread worker;
         IntPtr wowHwnd;
