@@ -1850,6 +1850,8 @@ namespace NvsHunting
             return true;
         }
         DateTime lastLevelSkipLog = DateTime.MinValue, pathBlockedAt = DateTime.MinValue, nearMeLogAt = DateTime.MinValue;
+        bool pullNoWalk;   // 3.98 (= teste 3.88): mob escolhido fora da coleira — ataca de onde está, não anda até ele
+        double CloseOnlyReach { get { double rr = learn.Reach; return Math.Max(NearMeDist * 1.5, rr > 0 ? rr * 0.95 : 0.30); } }
         const double NearMeDist = 0.16;   // 3.16: "colado em mim" (fração da altura da tela, do centro do personagem até a plaquinha)
         // 3.12: alguma plaquinha (que não é o alvo) mais perto de mim que o alvo e a menos de ~110 px (escala da profundidade)
         // da linha entre o meu personagem e o alvo
@@ -1874,7 +1876,7 @@ namespace NvsHunting
         {
             bool farCall = far;   // 3.50: o "por que não puxo" sai na 2ª chamada (a de longe), que é a decisão final
             badSpots.RemoveAll(kv => kv.Value < DateTime.Now);
-            bool closeOnly = false;
+            bool closeOnly = false; pullNoWalk = false;
             // 1.82: coleira — longe demais do ponto inicial não puxa nada (volta primeiro)
             if (home.HasValue && HasPos)
             {
@@ -1884,13 +1886,13 @@ namespace NvsHunting
                 // 3.82 (pedido de 12/12 17:42: "às vezes ele pula o mob que tá passando dentro dele pra ir para o waypoint"): fora da
                 // coleira ele não puxava NADA — nem mob colado nele. Agora fora da coleira (ou perto de onde morreu) só puxa mob
                 // colado (que viria de qualquer jeito e não faz andar); os de longe continuam proibidos até voltar.
-                if (hd > lim) { closeOnly = true; if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.00} do ponto/caminho (limite {1:0.00}) — só puxo mob colado em mim até voltar", hd, lim), LogKind.Warn); } }
+                if (hd > lim) { closeOnly = true; pullNoWalk = true; if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.00} do ponto/caminho (limite {1:0.00}) — só puxo mob no alcance da magia, sem andar, até voltar", hd, lim), LogKind.Warn); } }
                 if (far && (closeOnly || hd > lim * 0.6)) far = false;   // perto do limite: nada de ir buscar mob longe
                 // perto de onde já morreu (guardas/elites): não puxa nem anda para lá
                 if (lastPos.HasValue && learn.Danger.Any(d => d.Dist(lastPos.Value) < 1.2 && d.Dist(home.Value) > 0.8))
                 {
-                    if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log("Perto de onde já morri antes — só puxo mob colado em mim aqui", LogKind.Warn); }
-                    closeOnly = true;
+                    if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log("Perto de onde já morri antes — só puxo mob no alcance da magia, sem andar", LogKind.Warn); }
+                    closeOnly = true; pullNoWalk = true;
                 }
             }
             Nameplate best = null; double bestScore = double.MinValue;
@@ -1906,7 +1908,10 @@ namespace NvsHunting
                 if (nearMe != null && np != nearMe) { nNear++; continue; }
                 // limite de distância (Ajustes → Distância máx.) e o que o bot aprendeu que é longe demais
                 double dist = PlateDist(f, np);
-                if (closeOnly && dist > NearMeDist * 1.5) { nFar++; continue; }
+                // 3.98 (= teste 3.88; 15/12 19:07: "ele ainda cola no mob para bater nele, geralmente só no waypoint"): fora da
+                // coleira (0,1 — passagens estreitas) só valia mob COLADO; agora vale todo mob no ALCANCE da magia (o aprendido
+                // na tela) e ele ataca DAQUI, sem andar (pullNoWalk). A coleira continua 0,1.
+                if (closeOnly && dist > CloseOnlyReach) { nFar++; continue; }
                 if (!far && dist > HuntLimit()) { nFar++; continue; }
                 if (far)
                 {
@@ -3515,6 +3520,15 @@ namespace NvsHunting
                 }
                 Log("O mob selecionado não veio até mim — não ando até ele; largo e pego quem está batendo", LogKind.Info);
                 if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(20)));
+                ClearTarget();
+                return false;
+            }
+            if (pullNoWalk && !aggro)
+            {
+                // 3.98: escolhido fora da coleira para bater DAQUI — se não está no alcance, não anda (passagens estreitas)
+                pullNoWalk = false;
+                Log("Fora da coleira e o mob não está no alcance daqui — não ando até ele", LogKind.Info);
+                if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(15)));
                 ClearTarget();
                 return false;
             }
