@@ -2872,9 +2872,23 @@ namespace NvsHunting
             UseStoneIfLow(Vision.PlayerHp(Cap()));
             WaitGcd();
             int tries = first ? 4 : 3; int notReady = 0;
+            // 3.91 (vídeo 2026-12-15 14-37-15, fim: 15:02:46–15:03:04): um 2º urso chegou enquanto o bot insistia no 4
+            // ("não apareceu em cima do mob — tentando de novo", 3× de ~6 s). Esse laço não olhava o 2º mob nem a vida:
+            // 18 s apanhando de 2 ursos (71% → 15%, salvo pela pedra) sem Sedução. Agora, dentro do laço: 2º mob colado →
+            // Sedução/Medo na hora; e se a minha vida cair 15% ou mais desde o 1º aperto, larga a tecla e volta à luta.
+            double hpStart = Vision.PlayerHp(Cap());
             for (int attempt = 1; attempt <= tries; attempt++)
             {
                 if (!WaitCc(key)) return false;
+                if (attempt > 1)
+                {
+                    double hpNow = Vision.PlayerHp(Cap());
+                    if (hpStart > 0 && hpNow >= 0 && hpStart - hpNow >= 0.15)
+                    {
+                        Log(string.Format("Apanhando forte (vida {0:0}% → {1:0}%) — deixo o {2} para depois e cuido da luta", hpStart * 100, hpNow * 100, key), LogKind.Warn);
+                        return true;
+                    }
+                }
                 if (first || attempt > 1) CenterOnTarget();   // 3.64
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
@@ -2894,6 +2908,7 @@ namespace NvsHunting
                     Wait(120);
                     var f = Cap();
                     if (!HostileAlive(f)) return false;
+                    if (ControlAdd(f, Vision.TargetHp(f))) return true;   // 3.91: 2º mob chegou no meio — Sedução/Medo agora
                     // 3.39 (print 21:59:36: barra "Corrupção 0,3 s" ainda enchendo e o bot já "não pegou — de novo"): apanhando,
                     // a conjuração atrasa. Com a barra de conjuração na tela, espera ela acabar antes de julgar.
                     if (Vision.Casting(f) && DateTime.Now < hardEnd) end = Max(end, DateTime.Now.AddMilliseconds(400));
@@ -4523,6 +4538,7 @@ namespace NvsHunting
                 double t = Vision.TargetHp(g), me = Vision.PlayerHp(g);
                 if (t <= 0) return true;
                 DeathRisk(g, t);
+                if (ControlAdd(g, t)) return false;   // 3.91: 2º mob chegou durante o canal — Sedução/Medo sem esperar o canal acabar
                 double bar = Vision.ChannelBar(g);
                 if (bar >= 0) { barOn = true; barOffSince = DateTime.MinValue; if (!castBarSeen) { castBarSeen = true; Log("Vendo a barra \"Canalizando\" — refaço o canal assim que ela acabar", LogKind.Good); } }
                 else if (barOn)
