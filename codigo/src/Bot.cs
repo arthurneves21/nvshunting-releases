@@ -818,7 +818,10 @@ namespace NvsHunting
         // à direita, EM CIMA do chat de saque (print de 05/12). Em cima da janela do Nvs Hunting não aparece nada.
         void ParkMouse(Frame f)
         {
-            if (Avoid.Width > 40 && Avoid.Height > 40) Input.MoveTo(Avoid.Left + Avoid.Width / 2, Avoid.Top + 14);
+            // 3.90 (print de 15/12 14:50): com a régua flutuante o mouse parava no MEIO dela, em cima do Ao vivo. Na régua
+            // (janela baixa) estaciona em cima do botão de abrir, na ponta direita; na janela grande continua como antes.
+            if (Avoid.Width > 40 && Avoid.Height > 40 && Avoid.Height < 100) Input.MoveTo(Avoid.Right - 20, Avoid.Top + Avoid.Height / 2);
+            else if (Avoid.Width > 40 && Avoid.Height > 40) Input.MoveTo(Avoid.Left + Avoid.Width / 2, Avoid.Top + 14);
             else Input.MoveTo(f.OX + f.W / 2, f.OY + (int)(f.H * 0.12));
         }
 

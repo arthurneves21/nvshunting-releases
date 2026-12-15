@@ -1723,9 +1723,11 @@ namespace NvsHunting
             for (int row = 0; row < 2; row++)
                 for (int c = 0; c < 3; c++)
                 {
-                    float cx0 = nr.X + 9 + c * cw, cy0 = top + 4 + row * 25;
-                    using (var f = Theme.F(5.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(lab[row, c], f, b, cx0, cy0);
-                    using (var f = Theme.Num(8.25f)) using (var b = new SolidBrush(vc[row, c])) g.DrawString(val[row, c], f, b, cx0 - 1, cy0 + 8);
+                    // 3.90 (print de 15/12 14:50: o número ficava em cima do rótulo): sem o recuo automático do Windows e mais espaço
+                    float cx0 = nr.X + 9 + c * cw, cy0 = top + 4 + row * 26;
+                    var tf = StringFormat.GenericTypographic;
+                    using (var f = Theme.F(5.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(lab[row, c], f, b, cx0, cy0, tf);
+                    using (var f = Theme.Num(8.25f)) using (var b = new SolidBrush(vc[row, c])) g.DrawString(val[row, c], f, b, cx0, cy0 + 10, tf);
                 }
             // abrir a janela
             var orr = new RectangleF(FloatW - 40, top, 39, ch); Chip(g, orr);
@@ -1999,7 +2001,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.89";
+        public const string Version = "3.90";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
