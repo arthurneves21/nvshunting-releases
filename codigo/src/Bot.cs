@@ -2432,13 +2432,14 @@ namespace NvsHunting
         {
             double th = Vision.TargetHp(f);
             if (th <= 0) { targetLatch = false; return false; }
+            if (Vision.TargetFriendly(f)) { targetLatch = false; return false; }   // 3.86: pet/amigo nunca é hostil
             return Vision.TargetFramePresent(f) || targetLatch;
         }
         // depois de clicar numa plaquinha vermelha: alvo novo com barra = o mob que eu cliquei
         bool AcceptClickedTarget(Frame f, double thBefore, Nameplate clicked)
         {
             double th = Vision.TargetHp(f);
-            if (th <= 0) return false;
+            if (th <= 0 || Vision.TargetFriendly(f)) return false;   // 3.86: o clique pegou o pet/amigo
             bool fresh = thBefore < 0 || Vision.FindNameplates(f).Any(n => n.IsTarget && Math.Abs(n.FullCx - clicked.FullCx) < f.W * 0.05 && Math.Abs(n.Cy - clicked.Cy) < f.H * 0.06);
             if (!fresh) return false;
             if (!Vision.TargetFramePresent(f)) WarnOnce("latch", "Não reconheci a faixa do nome no quadro do alvo (neve/neblina) — aceitei o alvo pela barra de vida dele", 300);
@@ -2481,7 +2482,7 @@ namespace NvsHunting
             {
                 Key("TAB"); Wait(250);
                 var f = Cap();
-                if (Vision.TargetHp(f) > 0) targetLatch = true;   // 3.81: o TAB só seleciona inimigo — barra presente = hostil
+                if (Vision.TargetHp(f) > 0 && !Vision.TargetFriendly(f)) targetLatch = true;   // 3.81: o TAB só seleciona inimigo
                 if (!HostileAlive(f)) continue;
                 // 3.41: o TAB pega o de trás com frequência — alvo longe (fora do alcance aprendido) não serve, tenta o próximo
                 var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
@@ -3532,6 +3533,15 @@ namespace NvsHunting
             {
                 var f = Cap();
                 double hp = Vision.TargetHp(f);
+                // 3.86 (morte de 15/12 00:18): alvo amigo (pet) ou o WoW dizendo "Alvo inválido" = estou na luta errada —
+                // larga o alvo na hora e volta a procurar quem está batendo (antes: 1,5 min girando e apanhando até morrer).
+                if (hp > 0 && (Vision.TargetFriendly(f) || (Vision.ErrorText(f) && WinOcr.Available && GameText.ReadErrorText(f).ToLowerInvariant().Contains("lido"))))
+                {
+                    Log("O alvo é o meu pet/um amigo (ou \"Alvo inválido\") — largo ele e procuro quem está batendo", LogKind.Warn);
+                    Shot("alvo_amigo");
+                    targetLatch = false; Key("ESC"); Wait(150);
+                    return;
+                }
                 // 2.11: a plaquinha só precisa ser procurada de 3 em 3 leituras (é a parte mais pesada da tela)
                 if (iter++ % 3 == 0) { var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget); if (tp != null) plate = new Point(tp.FullCx, tp.Cy); }
                 if (hp > 0)

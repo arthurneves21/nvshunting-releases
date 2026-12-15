@@ -623,6 +623,24 @@ namespace NvsHunting
         // mostrava o corpo SELECIONADO, "Morto"): na neblina clara a faixa do nome do alvo morto sai rosada (96,50,48) e não passa
         // na regra R ≥ 3×B. Corpo selecionado = faixa avermelhada (R ≥ 1,4×G e R ≥ 1,6×B) + linha da barra escura com o texto
         // dourado "Morto". Medido: corpo 0,83/21/0,93 e 0,84/23/0,93; sem alvo 0/0/0; mob vivo 0,85/0/0,37.
+        // 3.86 (MORTE de 15/12 00:18: o bot selecionou a própria Súcubo — faixa do nome AZUL, medido 0,63 — e a 3.81 aceitou
+        // como alvo pela barra; ficou 1,5 min girando e "Alvo inválido" enquanto um urso o matava). Faixa do nome azul ou verde =
+        // alvo amigo (pet, jogador, NPC amigo): nunca é alvo de ataque.
+        public static bool TargetFriendly(Frame f)
+        {
+            int x0 = f.X(Ref.TargetBannerX0, Anchor.Center), x1 = f.X(Ref.TargetBannerX1, Anchor.Center), y0 = f.Y(Ref.TargetBannerY0), y1 = f.Y(Ref.TargetBannerY1);
+            int n = 0, blue = 0, green = 0;
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x += 2)
+                {
+                    int c = f.Get(x, y); n++;
+                    int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    if (b >= 45 && b >= 1.3 * r && b >= 1.1 * g) blue++;
+                    if (g >= 45 && g >= 1.3 * r && g >= 1.2 * b) green++;
+                }
+            return n > 0 && (blue + green) / (double)n > 0.30;
+        }
+
         public static bool TargetCorpseFrame(Frame f)
         {
             int x0 = f.X(Ref.TargetBannerX0, Anchor.Center), x1 = f.X(Ref.TargetBannerX1, Anchor.Center), y0 = f.Y(Ref.TargetBannerY0), y1 = f.Y(Ref.TargetBannerY1);
