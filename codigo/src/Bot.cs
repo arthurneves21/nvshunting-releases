@@ -4226,10 +4226,14 @@ namespace NvsHunting
             addSeenPos = ap;
             if ((DateTime.Now - addSeenAt).TotalSeconds < 1.5) return false;
             addSeenAt = DateTime.MaxValue;
-            if (!string.IsNullOrEmpty(cfg.KeyHowl)) return Howl(mobHp, add);
+            // 4.00 (morte de 15/12 20:28: Uivo usado às 20:28:01, o 2º voltou em 10 s e o Uivo só ficava pronto às 20:28:42 —
+            // sem nada para segurar o 2º, ele bateu até a morte): Uivo em recarga → Medo (6) no 2º, como reserva. Sedução não volta.
+            bool howlCd = !string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now < howlReady;
+            if (!string.IsNullOrEmpty(cfg.KeyHowl) && !howlCd) return Howl(mobHp, add);
             double pet = Vision.PetHp(f);
-            bool usePet = !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
-            string key = usePet ? cfg.KeyPetControl : (Silenced || IsAttackKey(cfg.KeyControl) ? "" : cfg.KeyControl);
+            bool usePet = !howlCd && !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
+            string key = usePet ? cfg.KeyPetControl : (Silenced || IsAttackKey(cfg.KeyControl) || (howlCd && string.Equals(cfg.KeyControl, cfg.KeyHowl, StringComparison.OrdinalIgnoreCase)) ? "" : cfg.KeyControl);
+            if (howlCd && !string.IsNullOrEmpty(key)) Log(string.Format("Uivo do Terror em recarga (~{0:0} s) — Medo ({1}) no 2º mob como reserva", (howlReady - DateTime.Now).TotalSeconds, key), LogKind.Warn);
             if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(cfg.LastTargetKey)) { ctlNext = DateTime.Now.AddSeconds(5); return false; }
             Log(usePet ? "2º mob na luta — Sedução da Súcubo nele (" + key + ") e volto ao alvo" : "2º mob na luta — Medo nele (" + key + ") e volto ao alvo", LogKind.Warn);
             Step = usePet ? "Sedução no 2º mob" : "Medo no 2º mob";
@@ -4390,15 +4394,17 @@ namespace NvsHunting
             if (me < 0 || me >= 0.25 || !RiskLive || Risk < 2) return false;
             if (StoneReady || (!string.IsNullOrEmpty(cfg.KeyEmerg) && DateTime.Now >= emergNext)) return false;   // ainda tem cura: ela vem antes
             lastResortDone = true;
-            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo no mob" : "Uivo do Terror") + " para ganhar tempo e alarme", me * 100), LogKind.Error);
+            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (!string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now >= howlReady ? "Uivo do Terror" : "Medo no mob") + " para ganhar tempo e alarme", me * 100), LogKind.Error);
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
             // 3.97: com o Uivo do Terror marcado (e fora de recarga) é ele, não o Medo
             bool howl = !string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now >= howlReady;
-            string fk = howl ? cfg.KeyHowl : (string.IsNullOrEmpty(cfg.KeyHowl) ? cfg.KeyControl : "");
+            // 4.00 (morte de 15/12 20:28:34: "Uivo do Terror para ganhar tempo" com o Uivo em recarga — não apertou NADA):
+            // Uivo em recarga → Medo (6) no mob
+            string fk = howl ? cfg.KeyHowl : (string.Equals(cfg.KeyControl, cfg.KeyHowl, StringComparison.OrdinalIgnoreCase) ? "" : cfg.KeyControl);
             if (!string.IsNullOrEmpty(fk) && !IsAttackKey(fk) && !Silenced && !HardCc)
             {
                 if (!FearMana(f)) return true;
-                if (howl) Log("Uivo do Terror (" + fk + ") para todos fugirem", LogKind.Warn);
+                Log(howl ? "Uivo do Terror (" + fk + ") para todos fugirem" : "Medo (" + fk + ") no mob — o Uivo está em recarga", LogKind.Warn);
                 WaitGcd();
                 Key(fk); lastSpellAt = DateTime.Now;
                 int cast = CastMs(fk); Wait(Math.Max(600, cast > 0 ? cast + 250 : (howl ? 2250 : 1700)));
