@@ -4167,8 +4167,30 @@ namespace NvsHunting
         DateTime addControlledAt = DateTime.MinValue;
         bool mainLootedFirst;
         bool addSeduced;                                 // 3.65: o 2º mob está na Sedução (true) ou no Medo (false)                            // 3.64: o loot do principal já foi pego antes de ir no 2º mob   // 3.59: quando o 2º mob levou Sedução/Medo nesta luta
+        // 3.94 (15/12 17:01:53: Medo no 2º mob, SHIFT+F1 apertado UMA vez e o pet foi atrás do que fugiu e puxou mais 2):
+        // a Sedução que "não saiu" já tinha mandado o pet para o 2º mob, e um aperto só às vezes não pega. Agora repete o
+        // "Atacar" do pet no principal em +1,5 s, +3,5 s e +6 s — só se o alvo ainda é o principal (vida não pulou para cima).
+        DateTime[] petRecallAt = new DateTime[0]; int petRecallIdx; double petRecallHp = -1;
+        void PetRecallArm(double mainHp)
+        {
+            var t0 = DateTime.Now;
+            petRecallAt = new[] { t0.AddMilliseconds(1500), t0.AddMilliseconds(3500), t0.AddMilliseconds(6000) };
+            petRecallIdx = 0; petRecallHp = mainHp;
+        }
+        void PetRecallTick(Frame f)
+        {
+            if (petRecallIdx >= petRecallAt.Length || DateTime.Now < petRecallAt[petRecallIdx]) return;
+            petRecallIdx++;
+            if (string.IsNullOrEmpty(cfg.KeyPetAttack) || !HostileAlive(f) || Vision.PetHp(f) <= 0) return;
+            double t = Vision.TargetHp(f);
+            if (t < 0 || (petRecallHp >= 0 && t > petRecallHp + 0.08)) { petRecallIdx = petRecallAt.Length; return; }   // alvo mudou: não manda o pet
+            petRecallHp = t;
+            Key(cfg.KeyPetAttack);
+            Log("Pet: atacar o principal de novo (" + cfg.KeyPetAttack + ", " + petRecallIdx + "ª vez) — para não ir atrás do que está no Medo", LogKind.Action);
+        }
         bool ControlAdd(Frame f, double mobHp)
         {
+            PetRecallTick(f);
             if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
             // 3.23: antes bastava o pet apanhando — e o pet apanha em TODA luta (ele segura o mob). Aí qualquer mob machucado
             // de outro jogador por perto levava Sedução/Medo: troca de alvo "sem lógica" e um mob a mais na briga.
@@ -4236,6 +4258,7 @@ namespace NvsHunting
             {
                 Key(cfg.KeyPetAttack);
                 Log("Pet: atacar o mob principal (" + cfg.KeyPetAttack + ") — não vai atrás do que fugiu com o Medo", LogKind.Action);
+                PetRecallArm(Vision.TargetHp(Cap()));
             }
             ctlNext = DateTime.Now.AddSeconds(usePet ? 14 : 10);
             if (usePet && seduceUntil < DateTime.Now.AddSeconds(14)) seduceUntil = DateTime.Now.AddSeconds(14);
