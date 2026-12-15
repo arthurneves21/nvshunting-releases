@@ -541,7 +541,32 @@ namespace NvsHunting
             return Math.Abs(bestDeg);
         }
 
-        public static double PlayerHp(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false); }
+        // 3.92 (15/12 15:08: vida lida em 95–99% com a vida real ~26% — em Feralas a grama verde aparece pela parte VAZIA da barra
+        // e passava no "verde"; o fim da barra era achado no pixel verde mais à direita, ou seja, na grama). Agora a vida é a
+        // sequência CONTÍNUA de colunas da barra a partir da esquerda (buraco de até ~12 px por causa do número em cima), com um
+        // verde mais exigente (G ≥ 2× R e 2× B — a barra mede ~40,128,33; a grama que passava ~66,110,57).
+        public static double PlayerHp(Frame f)
+        {
+            double old = BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false);
+            if (old < 0) return old;
+            int y = f.Y(Ref.PlayerBarY), x0 = f.X(Ref.PlayerBarLeft, Anchor.Center), x1 = f.X(Ref.PlayerBarRight, Anchor.Center);
+            int dy = Math.Max(2, f.L(5)), maxGap = Math.Max(4, f.L(18)), last = -1, gap = 0;
+            for (int x = x0; x <= x1 + 2; x++)
+            {
+                bool on = false;
+                for (int yy = y - dy; yy <= y + dy && !on; yy++)
+                {
+                    int c = f.Get(x, yy); int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    on = (g >= 80 && g >= 2 * r && g >= 2 * b) || (g >= 40 && g >= 1.6 * r && g >= 3 * b && g < 80);   // barra / sombra das letras
+                }
+                if (on) { last = x; gap = 0; }
+                else if (last >= 0 && ++gap > maxGap) break;
+                else if (last < 0 && x - x0 > maxGap) break;
+            }
+            if (last < 0) return old;   // não achou nada com a regra nova: fica a antiga (não piora quem já lia certo)
+            double run = Math.Max(0.0, Math.Min(1.0, (last - x0 + 1) / (double)(x1 - x0 + 1)));
+            return Math.Min(old, run);   // nunca lê MAIS vida que antes — só corta a grama que inflava a leitura
+        }
         public static double TargetHp(Frame f) { return BarFill(f, Ref.TargetBarLeft, Ref.TargetBarRight, Ref.TargetBarY); }
         // 3.31: está canalizando? -1 = sem barra verde de canal; senão quanto falta (1 = começou, 0 = acabando).
         // O canal encolhe da direita para a esquerda e, se o mob bate, pula para a frente — por isso o bot olha a barra.

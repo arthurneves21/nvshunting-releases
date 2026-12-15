@@ -4062,6 +4062,16 @@ namespace NvsHunting
                 WarnOnce("lifetap", "Apertei a Conversão de Vida (" + cfg.KeyLifeTap + ") e nem a vida nem a mana mudaram — confira a tecla em Ajustes → Bruxo.", 300);
                 return false;
             }
+            // 3.92 (15/12 15:08:54–15:09:04: 4 Conversões com a vida LIDA em 95% → 97% → 99% → 96% e a vida de verdade em ~26%;
+            // a pedra salvou): a mana subiu e a vida lida NÃO caiu = a leitura da vida está errada (em Feralas a grama verde
+            // aparece pela parte vazia da barra). Conversão gasta vida sempre — se a vida lida não caiu, para por 3 min.
+            if (hp2 >= 0 && hp >= 0 && hp2 >= hp - 0.01 && mana2 > mana + 0.02)
+            {
+                lifeTapNext = DateTime.Now.AddMinutes(3);
+                Log(string.Format("A Conversão de Vida deu mana mas a vida lida não caiu ({0:0}% → {1:0}%) — a leitura da vida está errada; paro a Conversão por 3 min", hp * 100, hp2 * 100), LogKind.Warn);
+                Shot("vida_errada");
+                return true;
+            }
             Log(string.Format("Conversão de Vida: vida {0:0}% → mana {1:0}%", hp2 * 100, mana2 * 100), LogKind.Action);
             return true;
         }
