@@ -3453,6 +3453,12 @@ namespace NvsHunting
             if ((DateTime.Now - addControlledAt).TotalSeconds < 3) return false;
             // 3.27: preso (Enraizado) e fora de alcance: andar não adianta — segurava o W até 8 s sem tacar nada. Fica tacando.
             if (Rooted) { lastFaceAt = DateTime.Now; Step = "Preso — longe do mob, espero soltar"; return false; }
+            // 4.01: mob fugindo do Uivo (até 11 s) — não ando atrás dele (puxava mais mobs); ele volta quando o medo quebra
+            if ((DateTime.Now - howlAt).TotalSeconds < 11)
+            {
+                if (Step != "Mob fugindo do Uivo — espero ele voltar") Log("Mob fugindo do Uivo — não ando atrás dele, espero voltar", LogKind.Info);
+                Step = "Mob fugindo do Uivo — espero ele voltar"; lastFaceAt = DateTime.Now; return false;
+            }
             NoteOutOfRange(f, Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget));
             // 3.12: alvo longe e alguém me batendo agora = é outro mob → não anda até o alvo; larga e luta com quem bate
             if (MeAttacked && (DateTime.Now - lastMeHit).TotalSeconds < 1.5)
@@ -4185,6 +4191,31 @@ namespace NvsHunting
         // a Sedução que "não saiu" já tinha mandado o pet para o 2º mob, e um aperto só às vezes não pega. Agora repete o
         // "Atacar" do pet no principal em +1,5 s, +3,5 s e +6 s — só se o alvo ainda é o principal (vida não pulou para cima).
         DateTime[] petRecallAt = new DateTime[0]; int petRecallIdx; double petRecallHp = -1;
+        // 4.01: depois do Uivo o pet fica no "Seguir" até o principal voltar; aí "Atacar"
+        DateTime howlAt = DateTime.MinValue, petEngageBy = DateTime.MinValue; bool petEngagePending;
+        void PetFollowAfterHowl()
+        {
+            petRecallIdx = petRecallAt.Length;   // nada de repetir "Atacar" em mob fugindo
+            if (Vision.PetHp(Cap()) <= 0) return;
+            if (!string.IsNullOrEmpty(cfg.KeyPetFollow))
+            {
+                Key(cfg.KeyPetFollow);
+                Log("Pet: seguir (" + cfg.KeyPetFollow + ") — o Uivo assusta todos, o pet não vai atrás de quem fugiu", LogKind.Action);
+            }
+            petEngagePending = !string.IsNullOrEmpty(cfg.KeyPetAttack);
+            petEngageBy = DateTime.Now.AddSeconds(11);
+        }
+        void PetEngageTick(Frame f)
+        {
+            if (!petEngagePending || (DateTime.Now - howlAt).TotalMilliseconds < 1500) return;
+            if (!HostileAlive(f) || Vision.PetHp(f) <= 0) { if (DateTime.Now > petEngageBy) petEngagePending = false; return; }
+            var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+            bool near = tp != null && PlateDist(f, tp) < NearMeDist * 1.6;
+            if (!near && DateTime.Now < petEngageBy) return;
+            petEngagePending = false;
+            Key(cfg.KeyPetAttack);
+            Log("Pet: atacar o principal (" + cfg.KeyPetAttack + ") — " + (near ? "ele voltou para perto de mim" : "o medo do Uivo acabou"), LogKind.Action);
+        }
         void PetRecallArm(double mainHp)
         {
             var t0 = DateTime.Now;
@@ -4193,6 +4224,7 @@ namespace NvsHunting
         }
         void PetRecallTick(Frame f)
         {
+            PetEngageTick(f);
             if (petRecallIdx >= petRecallAt.Length || DateTime.Now < petRecallAt[petRecallIdx]) return;
             petRecallIdx++;
             if (string.IsNullOrEmpty(cfg.KeyPetAttack) || !HostileAlive(f) || Vision.PetHp(f) <= 0) return;
@@ -4318,14 +4350,14 @@ namespace NvsHunting
             Wait(Math.Max(300, (cast > 0 ? cast : 2000) + 250 - 350));
             howlReady = DateTime.Now.AddSeconds(41);
             addControlledAt = DateTime.Now; addSeduced = false;
-            // o alvo continua no principal (o Uivo não precisa de alvo); confere e manda o pet nele
-            bool back = ReturnToMain(mobHp, add);
-            if (back && !string.IsNullOrEmpty(cfg.KeyPetAttack) && Vision.PetHp(Cap()) > 0)
-            {
-                Key(cfg.KeyPetAttack);
-                Log("Pet: atacar o mob principal (" + cfg.KeyPetAttack + ") — não vai atrás de quem fugiu com o Uivo", LogKind.Action);
-                PetRecallArm(Vision.TargetHp(Cap()));
-            }
+            // 4.01 (15/12 20:48: "o pet saiu correndo atrás do mob e voltou com 3 mobs"; histórico 20:27:12–20:27:32): o Uivo
+            // assusta TAMBÉM o principal — mandar o pet "Atacar" o principal (que está fugindo) era mandar o pet correr atrás
+            // dele pelo mapa, e o bot ainda andou 9 s atrás do principal ("Fora de alcance — andando até o mob"). Agora: pet
+            // "Seguir" (SHIFT+F2) logo depois do Uivo; o "Atacar" (SHIFT+F1) só quando o principal voltar para perto de mim
+            // (ou em 11 s, quando o medo acaba); e o bot não anda atrás de mob fugindo do Uivo.
+            ReturnToMain(mobHp, add);
+            howlAt = DateTime.Now;
+            PetFollowAfterHowl();
             ctlNext = DateTime.Now.AddSeconds(10);
             loopActiveAt = DateTime.MinValue; EnsureLoopOn();
             return true;
@@ -4408,7 +4440,7 @@ namespace NvsHunting
                 WaitGcd();
                 Key(fk); lastSpellAt = DateTime.Now;
                 int cast = CastMs(fk); Wait(Math.Max(600, cast > 0 ? cast + 250 : (howl ? 2250 : 1700)));
-                if (howl) howlReady = DateTime.Now.AddSeconds(41);
+                if (howl) { howlReady = DateTime.Now.AddSeconds(41); howlAt = DateTime.Now; PetFollowAfterHowl(); }
             }
             return true;
         }

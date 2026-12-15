@@ -135,6 +135,7 @@ namespace NvsHunting
         public string KeyCannibalize = "ALT+5";  // 3.67 (pedido por voz de 11/12 20:00, tecla dita por ele: ALT+5): Canibalizar (morto-vivo) no corpo depois do loot
         public int CannibalizeBelowHp = 85;
         public bool UseCannibalize = true;       // 3.68: liga/desliga nos Ajustes      // 3.67: só canibaliza com a vida abaixo disso (%)
+        public string KeyPetFollow = "SHIFT+F2"; // 4.01: "Seguir" do pet (patinha no slot SHIFT+F2 da barra do pet — print dele de 15/12 17:11)
         public string KeyPetAttack = "SHIFT+F1"; // 3.51 (pedido de 10/12 17:39; tecla dita por ele: SHIFT+F1): "Atacar" do pet — SÓ depois do Medo no 2º mob, para o pet voltar ao principal (o pet atacar primeiro continua fora)
         public string KeyPet = "";           // 1.91: magia de invocar o pet (Classe e magias → Invocar pet); vazio = clique no ícone marcado (F8)
         public string KeyEmerg = "";
@@ -254,6 +255,7 @@ namespace NvsHunting
                 sb.AppendLine("KeyEmerg=" + KeyEmerg);
                 sb.AppendLine("KeyPet=" + KeyPet);
                 sb.AppendLine("KeyPetAttack=" + KeyPetAttack);
+                sb.AppendLine("KeyPetFollow=" + KeyPetFollow);
                 sb.AppendLine("KeyCannibalize=" + KeyCannibalize);
                 sb.AppendLine("CannibalizeBelowHp=" + CannibalizeBelowHp);
                 sb.AppendLine("UseCannibalize=" + (UseCannibalize ? "1" : "0"));
@@ -383,6 +385,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("KeyEmerg", out v)) c.KeyEmerg = v.Trim();
                 if (kv.TryGetValue("KeyPet", out v)) c.KeyPet = v.Trim();
                 if (kv.TryGetValue("KeyPetAttack", out v)) c.KeyPetAttack = v.Trim();
+                if (kv.TryGetValue("KeyPetFollow", out v)) c.KeyPetFollow = v.Trim();
                 if (kv.TryGetValue("KeyCannibalize", out v)) c.KeyCannibalize = v.Trim();
                 if (kv.TryGetValue("UseCannibalize", out v)) c.UseCannibalize = v.Trim() != "0";
                 if (kv.TryGetValue("CannibalizeBelowHp", out v)) { int cb; if (int.TryParse(v, out cb)) c.CannibalizeBelowHp = Math.Max(0, Math.Min(100, cb)); }
