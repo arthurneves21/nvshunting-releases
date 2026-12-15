@@ -2595,7 +2595,7 @@ namespace NvsHunting
             xpFillAtStart = Vision.XpLevelFill(f0);
             if (WinOcr.Available) chatBase = GameText.ChatInk(f0);
             rangeWalked = 0;
-            hpDrainMode = false;
+            hpDrainMode = false; manaDrainMode = false; manaDrainChecked = false;
             // 3.42 (09/12 23:41: "Pulei Rastejante… já me matou" 4–5× seguidas, andando até ele antes de ler o nome): o nome é lido
             // ANTES de andar — mob ruim é largado na hora, com a plaquinha marcada por 2 min (sem andar, ela está no lugar certo)
             if (!aggro)
@@ -2852,7 +2852,7 @@ namespace NvsHunting
         // 3.42 (pedido de 09/12 23:52): com a vida baixa as teclas de "LowSkipKeys" (o 4) não são tacadas nem cobradas no mob —
         // só o 3 e o 2 — e o Drenar Vida não espera por elas. (09/12 23:46: vida 61% → 47% em 13 s tentando o 4 cinco vezes.)
         // 3.43 (correção de 09/12 23:58): "vida baixa" aqui é MENOS de 50% (cfg.LowSkipHp) — não os 70% do Drenar Vida.
-        bool hpDrainMode;
+        bool hpDrainMode, manaDrainMode, manaDrainChecked;   // 3.99: manaDrainMode = começou a luta com mana alta → só Drenar Vida
         bool SkipLow(string key, double me)
         {
             if (string.IsNullOrEmpty(cfg.LowSkipKeys) || cfg.LowSkipHp <= 0) return false;
@@ -4602,7 +4602,31 @@ namespace NvsHunting
                 }
                 else if (meNow >= Math.Min(1.0, (cfg.ChannelBelowHp + 10) / 100.0)) hpDrainMode = false;
             }
-            if (!hpDrainMode && !twoMobs) return false;
+            // 3.99 (pedido de 15/12 19:10: "a mana sobe mais rápido que a vida — acima de 80% de mana ele taca os debuffs e
+            // começa só a drenar a vida"): decide UMA vez por luta, na 1ª vez que a luta pergunta (já depois dos debuffs).
+            // Fica até a mana cair 20 pontos abaixo do limite (80% → 60%) ou o mob morrer. O Drenar Alma do fim (fragmentos) continua.
+            if (!manaDrainChecked)
+            {
+                manaDrainChecked = true;
+                double mn0 = Vision.PlayerMana(f);
+                if (cfg.DrainManaPct > 0 && mn0 >= 0 && mn0 >= Math.Min(0.97, cfg.DrainManaPct / 100.0))
+                {
+                    manaDrainMode = true;
+                    Log(string.Format("Mana em {0:0}% (≥ {1}%) — debuffs e só {2} nesta luta, sem o {3}", mn0 * 100, cfg.DrainManaPct, channelName.Length > 0 ? channelName : "Drenar Vida", cfg.KeyLoop), LogKind.Info);
+                }
+            }
+            // 3.99 (pedido de 15/12 19:10: "quando ele tiver mais ou menos nos 60% de mana, para de drenar e segue a regra normal"):
+            // sai 20 pontos abaixo do limite (80% → 60%)
+            if (manaDrainMode)
+            {
+                double mnN = Vision.PlayerMana(f);
+                if (mnN >= 0 && mnN < Math.Max(0.05, (cfg.DrainManaPct - 20) / 100.0))
+                {
+                    manaDrainMode = false;
+                    Log(string.Format("Mana em {0:0}% — paro o {1} só pela mana e sigo a regra normal", mnN * 100, channelName.Length > 0 ? channelName : "Drenar Vida"), LogKind.Info);
+                }
+            }
+            if (!hpDrainMode && !twoMobs && !manaDrainMode) return false;
             if (ManaOut(f))
             {
                 if (!channelLogged) { channelLogged = true; Log("Sem mana para " + channelName + " — usando o " + cfg.KeyLoop + " até ter 10% de mana", LogKind.Warn); }
