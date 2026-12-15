@@ -557,7 +557,7 @@ namespace NvsHunting
                 for (int yy = y - dy; yy <= y + dy && !on; yy++)
                 {
                     int c = f.Get(x, yy); int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-                    on = (g >= 80 && g >= 2 * r && g >= 2 * b) || (g >= 40 && g >= 1.6 * r && g >= 3 * b && g < 80);   // barra / sombra das letras
+                    on = (g >= 80 && g >= 1.6 * r && g >= 3.5 * b) || (g >= 40 && g >= 1.6 * r && g >= 3 * b && g < 80);   // barra / sombra das letras
                 }
                 if (on) { last = x; gap = 0; }
                 else if (last >= 0 && ++gap > maxGap) break;
