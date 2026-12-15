@@ -89,8 +89,8 @@ namespace NvsHunting
     public static class Ref
     {
         // Unit frames (Edit Mode positions from the recording) – centre anchored.
-        public const int PlayerBannerX0 = 720, PlayerBannerX1 = 830, PlayerBannerY0 = 846, PlayerBannerY1 = 852;
-        public const int PlayerBarLeft = 714, PlayerBarRight = 831, PlayerBarY = 860;
+        public const int PlayerBannerX0 = 726, PlayerBannerX1 = 866, PlayerBannerY0 = 853, PlayerBannerY1 = 861;   // 3.96: quadro do jogador maior (print de 15/12 17:11)
+        public const int PlayerBarLeft = 718, PlayerBarRight = 872, PlayerBarY = 879;   // 3.96: antes 714–831, y 860
         // Quadro do alvo: o usuário o moveu em 30/11 (print com "Protetora de Dalaran"): mesmo desenho, deslocado
         // +279 px na horizontal e -74 px na vertical (barra verde x1187-1304 y703; faixa do nome y678-691).
         // Número do nível do mob, relativo ao centro da plaquinha (FullCx, Cy) — medido em 05/12.
@@ -107,7 +107,7 @@ namespace NvsHunting
         // 3.31: barra de conjuração do personagem ("Canalizando", verde) — medida no print de 09/12 20:38 (interior 858–1065, centro y 849)
         public const int CastBarLeft = 858, CastBarRight = 1065, CastBarY = 849;
         // Mana (barra azul embaixo da vida, y868-874) — medida nos prints de 30/11 e 03/12.
-        public const int PlayerManaY = 871;
+        public const int PlayerManaY = 897;   // 3.96: antes 871 (quadro aumentado em 15/12)
         // 3.41: barras de ação MEDIDAS no print do usuário (barras_inicio.png, 09/12 23:06, 1920x1080): fileira de cima (F1–F4,
         // a-1..a-8) com moldura em y 735–773, fileira de baixo (1..=) em y 780–817; 12 botões, divisórias a cada ~42,3 px,
         // 1º botão centrado em x 684. A busca automática errava a cada Iniciar ("1 barra em 682,752" = pegava a de cima como principal).
