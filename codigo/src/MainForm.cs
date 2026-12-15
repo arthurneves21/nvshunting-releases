@@ -1213,9 +1213,10 @@ namespace NvsHunting
             var st = bot.State;
             btnStart.Enabled = st != RunState.Running;
             btnStart.Text = st == RunState.Paused ? "Continuar" : "Iniciar";
-            btnPause.Enabled = st != RunState.Stopped;
-            btnPause.Text = st == RunState.Paused ? "Continuar" : "Pausar";
-            btnPause.Glyph = st == RunState.Paused ? "\uE768" : "\uE769";
+            // 3.89: pausado mostrava "Continuar" em dois botões — agora só o primeiro continua; o Pausar fica apagado
+            btnPause.Enabled = st == RunState.Running;
+            btnPause.Text = "Pausar";
+            btnPause.Glyph = "\uE769";
             btnStop.Enabled = st != RunState.Stopped;
             btnStart.Invalidate(); btnPause.Invalidate();
             if (tab == 1) UpdateMarks(); else if (tab == 3 && lblPetMark != null) UpdateMarks();
@@ -1449,7 +1450,7 @@ namespace NvsHunting
             using (var b = new SolidBrush(sc)) g.FillEllipse(b, dx - 4, dy - 4, 8, 8);
             using (var f = Theme.F(8.25f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(StateLine(st), f, b, new RectangleF(38, StatusTop + 9, CW - 40 - 70 - (btnDeath.Visible ? 122 : 0), 16), nowrap);
             string big = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
-            using (var f = Theme.Num(12.5f)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(big, f, b, new RectangleF(24, StatusTop + 25, CW - 20, 24), nowrap);
+            using (var f = Theme.Num(12.5f)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(big, f, b, new RectangleF(24, StatusTop + 32, CW - 20, 24), nowrap);   // 3.89: desceu (encostava em "Última morte"/"Zerar")
             var parts = new List<string>();
             int rp = bot.RoutePoint; if (rp >= 0) parts.Add("Ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
             var el = bot.Elapsed;
@@ -1457,9 +1458,9 @@ namespace NvsHunting
             if (bot.Deaths > 0) parts.Add(bot.Deaths + (bot.Deaths == 1 ? " morte" : " mortes"));
             float sx = 24;
             if (bot.BagFull)
-                using (var f = Theme.F(8f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Red)) { g.DrawString("BOLSA CHEIA", f, b, sx, StatusTop + 52); sx += g.MeasureString("BOLSA CHEIA ·", f).Width; }
+                using (var f = Theme.F(8f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Red)) { g.DrawString("BOLSA CHEIA", f, b, sx, StatusTop + 56); sx += g.MeasureString("BOLSA CHEIA ·", f).Width; }
             using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString(parts.Count == 0 ? (st == RunState.Stopped ? "F9 inicia · F10 para" : "começando…") : string.Join(" · ", parts.ToArray()), f, b, new RectangleF(sx, StatusTop + 52, CW + 14 - sx - 4, 16), nowrap);
+                g.DrawString(parts.Count == 0 ? (st == RunState.Stopped ? "F9 inicia · F10 para" : "começando…") : string.Join(" · ", parts.ToArray()), f, b, new RectangleF(sx, StatusTop + 56, CW + 14 - sx - 4, 16), nowrap);
 
             // ---- luta ----
             CardBg(g, new RectangleF(14, FightTop, CW, FightH));
@@ -1998,7 +1999,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.88";
+        public const string Version = "3.89";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
