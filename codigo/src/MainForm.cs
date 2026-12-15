@@ -863,13 +863,10 @@ namespace NvsHunting
             lblPetMark = Lbl("", 250, y + 4, 90, Theme.Muted, 7.75f);
             y += 26;
             // 3.16: 2º mob na luta — Sedução da Súcubo (barra do pet) e Medo
-            Toggle("Controlar o 2º mob que entrar na luta", cfg.ControlAdds, y, v => cfg.ControlAdds = v); y += 26;
-            Lbl("Sedução do pet (vem primeiro)", 30, y + 4, 200, Theme.Muted, 7.75f);
-            KBox(cfg.KeyPetControl, y, v => cfg.KeyPetControl = v.Trim());
-            y += 26;
-            string fearName = binds.Where(kv => kv.Value.Key == SpellRole.Control).Select(kv => NiceName(kv.Key, null)).FirstOrDefault(nmx => nmx != null);
-            Lbl((fearName ?? "Medo") + " (sem pet / vida crítica)", 30, y + 4, 220, Theme.Muted, 7.75f);
-            KBox(cfg.KeyControl, y, v => cfg.KeyControl = v.Trim());
+            // 3.97 (pedido de 15/12 18:34: "substitui aqui"): Sedução e Medo saíram — o controle agora é o Uivo do Terror
+            Toggle("Controlar quando vier mais de 1 mob", cfg.ControlAdds, y, v => cfg.ControlAdds = v); y += 26;
+            Lbl("Uivo do Terror (2+ mobs / vida crítica)", 30, y + 4, 230, Theme.Muted, 7.75f);
+            KBox(cfg.KeyHowl, y, v => cfg.KeyHowl = v.Trim());
             y += 28;
             foreach (var kv in binds.Where(kv => kv.Value.Value.Length > 0 && (kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.PetHeal || kv.Value.Key == SpellRole.Mana || kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.MakeStone)))
             {
@@ -2001,7 +1998,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "3.96";
+        public const string Version = "3.97";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

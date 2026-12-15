@@ -4212,6 +4212,7 @@ namespace NvsHunting
             addSeenPos = ap;
             if ((DateTime.Now - addSeenAt).TotalSeconds < 1.5) return false;
             addSeenAt = DateTime.MaxValue;
+            if (!string.IsNullOrEmpty(cfg.KeyHowl)) return Howl(mobHp, add);
             double pet = Vision.PetHp(f);
             bool usePet = !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
             string key = usePet ? cfg.KeyPetControl : (Silenced || IsAttackKey(cfg.KeyControl) ? "" : cfg.KeyControl);
@@ -4262,6 +4263,52 @@ namespace NvsHunting
             }
             ctlNext = DateTime.Now.AddSeconds(usePet ? 14 : 10);
             if (usePet && seduceUntil < DateTime.Now.AddSeconds(14)) seduceUntil = DateTime.Now.AddSeconds(14);
+            loopActiveAt = DateTime.MinValue; EnsureLoopOn();
+            return true;
+        }
+
+        // 3.97 (pedido de 15/12 18:33: "esquece pôr pra dormir com o pet, jogar fear... esse é o nosso fear agora"):
+        // Uivo do Terror — 2 s de conjuração, recarga 40 s, até 5 inimigos a 10 m fogem 10 s (dano quebra). Com mais de 1 mob
+        // em mim (mesma confirmação de sempre: 2º colado 1,5 s), uivo e continuo no principal; o principal com Corrupção/Agonia
+        // volta logo (o dano quebra o medo dele) e o 2º fica fugindo. Pet: "Atacar" (SHIFT+F1) no principal, repetido.
+        // Uivo em recarga → não faço nada no 2º (sem Sedução/Medo, a pedido).
+        DateTime howlReady = DateTime.MinValue;
+        bool Howl(double mobHp, Nameplate add)
+        {
+            if (DateTime.Now < howlReady)
+            {
+                WarnOnce("howlcd", string.Format("2º mob na luta, mas o Uivo do Terror está em recarga (~{0:0} s) — sigo no principal", (howlReady - DateTime.Now).TotalSeconds), 20);
+                ctlNext = DateTime.Now.AddSeconds(3); return false;
+            }
+            if (Silenced || IsAttackKey(cfg.KeyHowl)) { ctlNext = DateTime.Now.AddSeconds(5); return false; }
+            var f = Cap();
+            if (!FearMana(f)) { ctlNext = DateTime.Now.AddSeconds(5); return false; }
+            Log("Mais de 1 mob em mim — Uivo do Terror (" + cfg.KeyHowl + ")", LogKind.Warn);
+            Step = "Uivo do Terror";
+            WaitGcd();
+            Key(cfg.KeyHowl); lastSpellAt = DateTime.Now;
+            int cast = CastMs(cfg.KeyHowl);
+            Wait(350);
+            var e = Cap();
+            string em = Vision.ErrorText(e) && WinOcr.Available ? GameText.ReadErrorText(e).ToLowerInvariant() : "";
+            if (em.Length > 0 && (em.Contains("pronto") || em.Contains("mana") || em.Contains("inválido") || em.Contains("invalido") || em.Contains("alcance")))
+            {
+                Log("O Uivo não saiu (" + em.Trim() + ")", LogKind.Warn);
+                howlReady = DateTime.Now.AddSeconds(em.Contains("pronto") ? 8 : 4); ctlNext = DateTime.Now.AddSeconds(3);
+                return true;
+            }
+            Wait(Math.Max(300, (cast > 0 ? cast : 2000) + 250 - 350));
+            howlReady = DateTime.Now.AddSeconds(41);
+            addControlledAt = DateTime.Now; addSeduced = false;
+            // o alvo continua no principal (o Uivo não precisa de alvo); confere e manda o pet nele
+            bool back = ReturnToMain(mobHp, add);
+            if (back && !string.IsNullOrEmpty(cfg.KeyPetAttack) && Vision.PetHp(Cap()) > 0)
+            {
+                Key(cfg.KeyPetAttack);
+                Log("Pet: atacar o mob principal (" + cfg.KeyPetAttack + ") — não vai atrás de quem fugiu com o Uivo", LogKind.Action);
+                PetRecallArm(Vision.TargetHp(Cap()));
+            }
+            ctlNext = DateTime.Now.AddSeconds(10);
             loopActiveAt = DateTime.MinValue; EnsureLoopOn();
             return true;
         }
@@ -4329,14 +4376,19 @@ namespace NvsHunting
             if (me < 0 || me >= 0.25 || !RiskLive || Risk < 2) return false;
             if (StoneReady || (!string.IsNullOrEmpty(cfg.KeyEmerg) && DateTime.Now >= emergNext)) return false;   // ainda tem cura: ela vem antes
             lastResortDone = true;
-            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — Medo no mob para ganhar tempo e alarme", me * 100), LogKind.Error);
+            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo no mob" : "Uivo do Terror") + " para ganhar tempo e alarme", me * 100), LogKind.Error);
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
-            if (!string.IsNullOrEmpty(cfg.KeyControl) && !IsAttackKey(cfg.KeyControl) && !Silenced && !HardCc)
+            // 3.97: com o Uivo do Terror marcado (e fora de recarga) é ele, não o Medo
+            bool howl = !string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now >= howlReady;
+            string fk = howl ? cfg.KeyHowl : (string.IsNullOrEmpty(cfg.KeyHowl) ? cfg.KeyControl : "");
+            if (!string.IsNullOrEmpty(fk) && !IsAttackKey(fk) && !Silenced && !HardCc)
             {
                 if (!FearMana(f)) return true;
+                if (howl) Log("Uivo do Terror (" + fk + ") para todos fugirem", LogKind.Warn);
                 WaitGcd();
-                Key(cfg.KeyControl); lastSpellAt = DateTime.Now;
-                int cast = CastMs(cfg.KeyControl); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700));
+                Key(fk); lastSpellAt = DateTime.Now;
+                int cast = CastMs(fk); Wait(Math.Max(600, cast > 0 ? cast + 250 : (howl ? 2250 : 1700)));
+                if (howl) howlReady = DateTime.Now.AddSeconds(41);
             }
             return true;
         }

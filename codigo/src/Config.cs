@@ -111,6 +111,7 @@ namespace NvsHunting
         public int LowSkipHp = 50;             // 3.43 (correção de 09/12 23:58: "o 4 não buffa com menos de 50% de vida"): abaixo disso
         public string KeyCamera = "";          // 3.39: tecla do WoW "Visão 1" da câmera (Atalhos → Câmera) — põe a câmera atrás do personagem
         public bool ControlAdds = true;          // 3.16: 2º mob na luta → Sedução do pet (ou Medo) nele
+        public string KeyHowl = "";            // 3.97: Uivo do Terror (pedido de 15/12 18:33: "esse é o nosso fear agora") — vazio = Sedução/Medo como antes
         public string KeyControl = "6";          // 3.16: Medo (o usuário: "medo fica no 6"); também vem do papel "Controle" na caixa de magias
         public string KeyPetControl = "UP";      // 3.16: Sedução da Súcubo ("fica na seta para cima")           // 3.11: câmera de morte (vídeo dos últimos 30 s em Vídeos\Nvs Hunting)
         public int RestManaPct = 0;            // 3.10: só caça com mana acima disso (0 = Auto: o que ele aprende das lutas)
@@ -234,6 +235,7 @@ namespace NvsHunting
                 sb.AppendLine("KeyCamera=" + KeyCamera);
                 sb.AppendLine("ControlAdds=" + ControlAdds);
                 sb.AppendLine("KeyControl=" + KeyControl);
+                sb.AppendLine("KeyHowl=" + KeyHowl);
                 sb.AppendLine("KeyPetControl=" + KeyPetControl);
                 sb.AppendLine("FunnelMinHp=" + FunnelMinHp);
                 sb.AppendLine("KeyDrainSoul=" + KeyDrainSoul);
@@ -361,6 +363,9 @@ namespace NvsHunting
                 if (kv.TryGetValue("KeyCamera", out v)) c.KeyCamera = v.Trim();
                 if (kv.TryGetValue("ControlAdds", out v) && bool.TryParse(v, out b)) c.ControlAdds = b;
                 if (kv.TryGetValue("KeyControl", out v)) c.KeyControl = v.Trim();
+                if (kv.TryGetValue("KeyHowl", out v)) c.KeyHowl = v.Trim();
+                // 3.97: em 15/12 18:34 o usuário pôs o Uivo (tecla =) na caixa do Medo — passa para a caixa do Uivo; o Medo volta ao 6
+                if (c.KeyHowl.Length == 0 && c.KeyControl == "=") { c.KeyHowl = "="; c.KeyControl = "6"; }
                 if (kv.TryGetValue("KeyPetControl", out v)) c.KeyPetControl = v.Trim();
                 if (kv.TryGetValue("RestManaPct", out v) && int.TryParse(v, out n)) c.RestManaPct = Math.Max(0, Math.Min(100, n));
                 if (kv.TryGetValue("DangerHp", out v) && int.TryParse(v, out n)) c.DangerHp = Math.Max(0, Math.Min(90, n));

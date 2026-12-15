@@ -291,7 +291,7 @@ namespace NvsHunting
             var d = new Dictionary<string, KeyValuePair<SpellRole, string>>();
             foreach (var part in (cfg.SpellBinds ?? "").Split('¦'))
             {
-                int eq = part.LastIndexOf('='), bar = part.IndexOf('|');
+                int bar = part.IndexOf('|'), eq = bar < 0 ? -1 : part.IndexOf('=', bar);   // 3.97: tecla "=" (Uivo do Terror do usuário) — o nome nunca tem "="
                 if (eq <= 0 || bar <= 0 || bar > eq || part.Substring(0, bar) != token) continue;
                 var v = part.Substring(eq + 1); int c = v.IndexOf(':');
                 if (c < 0) continue;
@@ -313,10 +313,10 @@ namespace NvsHunting
         {
             var all = (cfg.SpellBinds ?? "").Split(new[] { '¦' }, StringSplitOptions.RemoveEmptyEntries).ToList();
             string name = e.BindKey;
-            all.RemoveAll(p => { int bar = p.IndexOf('|'), eq = p.LastIndexOf('='); return bar > 0 && eq > bar && p.Substring(0, bar) == token && e.Matches(p.Substring(bar + 1, eq - bar - 1)); });
+            all.RemoveAll(p => { int bar = p.IndexOf('|'), eq = bar < 0 ? -1 : p.IndexOf('=', bar); return bar > 0 && eq > bar && p.Substring(0, bar) == token && e.Matches(p.Substring(bar + 1, eq - bar - 1)); });
             string pre = token + "|" + name + "=";
             key = (key ?? "").Trim().ToUpperInvariant();
-            if (role != SpellRole.None || key.Length > 0) all.Add(pre + role.ToString().ToLowerInvariant() + ":" + key.Replace("¦", "").Replace("=", ""));
+            if (role != SpellRole.None || key.Length > 0) all.Add(pre + role.ToString().ToLowerInvariant() + ":" + key.Replace("¦", ""));
             cfg.SpellBinds = string.Join("¦", all.ToArray());
         }
 
@@ -365,7 +365,14 @@ namespace NvsHunting
             var pt = keys(SpellRole.Pet); cfg.KeyPet = pt.Count > 0 ? pt[0] : ""; if (pt.Count > 0) msgs.Add("pet " + pt[0]);
             var em = keys(SpellRole.Emergency); cfg.KeyEmerg = em.Count > 0 ? em[0] : ""; if (em.Count > 0) msgs.Add("emergência " + em[0]);
             var ch = keys(SpellRole.Channel); cfg.KeyChannel = ch.Count > 0 ? ch[0] : ""; if (ch.Count > 0) msgs.Add("canalizar " + ch[0]);   // 3.30
-            var ct = keys(SpellRole.Control); if (ct.Count > 0) { cfg.KeyControl = ct[0]; msgs.Add("controle " + ct[0]); }   // 3.16: sem papel, fica a tecla da aba Classe
+            // 3.97 (15/12 18:34: o usuário marcou o Uivo do Terror como "Controle (2º mob)" na tecla =): Uivo/Howl com esse papel
+            // vira a tecla do Uivo (substitui Sedução e Medo no 2º mob); os outros "Controle" continuam sendo o Medo.
+            Func<string, bool> isHowl = k => b.Any(kv => kv.Value.Key == SpellRole.Control && kv.Value.Value == k
+                && (kv.Key == "#5484" || kv.Key == "#17928" || data != null && data.Spells.Any(e => e.Matches(kv.Key) && ((e.Name ?? "").IndexOf("uivo", StringComparison.OrdinalIgnoreCase) >= 0 || (e.Name ?? "").IndexOf("howl", StringComparison.OrdinalIgnoreCase) >= 0))));
+            var ctAll = keys(SpellRole.Control);
+            var hw = ctAll.Where(isHowl).ToList(); var ct = ctAll.Where(k => !isHowl(k)).ToList();
+            if (hw.Count > 0) { cfg.KeyHowl = hw[0]; msgs.Add("Uivo do Terror " + hw[0]); }
+            if (ct.Count > 0) { cfg.KeyControl = ct[0]; msgs.Add("controle " + ct[0]); }   // 3.16: sem papel, fica a tecla da aba Classe
             return msgs.Count == 0 ? "nenhuma tecla" : string.Join(" · ", msgs.ToArray());
         }
 
