@@ -1757,7 +1757,19 @@ namespace NvsHunting
                     g.Clip = old;
                 }
                 // vidro: contorno claro, risquinhos de medida e reflexos
-                using (var pen = new Pen(Color.FromArgb(200, 225, 235, 240), 1.3f)) g.DrawPath(pen, glass);
+                // 4.07 (print de 16/12 10:04: "por que esse quadrado dentro do vidro?"): o contorno é UMA linha só — o arco do
+                // bulbo sem o pedaço da boca e as duas laterais do gargalo até onde encostam no bulbo
+                {
+                    float R = d / 2, half = nw / 2, bcy = by + R;
+                    float yi = bcy - (float)Math.Sqrt(Math.Max(0, R * R - half * half));
+                    float a = (float)(Math.Asin(Math.Min(1, half / R)) * 180 / Math.PI);
+                    using (var pen = new Pen(Color.FromArgb(200, 225, 235, 240), 1.3f))
+                    {
+                        g.DrawArc(pen, bulb, 270 + a, 360 - 2 * a);
+                        g.DrawLine(pen, cx - half, neck.Y, cx - half, yi);
+                        g.DrawLine(pen, cx + half, neck.Y, cx + half, yi);
+                    }
+                }
                 using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 0.9f))
                     for (int k = 1; k <= 3; k++) { float yk = bulb.Bottom - bulb.Height * k / 4f; g.DrawLine(pen, bulb.Right - d * 0.26f, yk, bulb.Right - d * 0.14f, yk); }
                 using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 1.6f)) g.DrawArc(pen, RectangleF.Inflate(bulb, -3.5f, -3.5f), 200, 55);
@@ -2183,7 +2195,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.06";
+        public const string Version = "4.07";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
