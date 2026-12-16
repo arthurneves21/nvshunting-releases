@@ -25,12 +25,14 @@ namespace NvsHunting
             // 4.02 (pedido de 15/12 20:52–21:00: "fundo preto, efeito de papel antigo… algo mais assim" — prévia aprovada):
             // pergaminho enrolado (textura gerada, embutida: paper.jpg + roll.png), texto em tinta, fora do papel preto.
             CompactNow = false;
-            Bg = H(0x0a0806); Panel = H(0xe0c088); Panel2 = H(0xecd5a2); Line = H(0x9c7440); Line2 = H(0xb08850); Nav = H(0xd8b678);
-            Text = H(0x2e1a08); Sub = H(0x4a2e12); Muted = H(0x6e4a22); Dim = H(0x86643a);
-            Purple = H(0x7a1c10); Sel = H(0xc99a58); SelText = H(0x2e1a08);
-            Fel = H(0x2f5f1f); Amber = H(0x8a5a0a); Red = H(0x8b1e1e); Blue = H(0x1f4f86); OnPill = H(0xf3e2b8);
-            WarnBg = H(0xe6c27c); WarnText = H(0x5a3608); ErrBg = H(0xe6b09a); MissBg = H(0xe6b8a2); MissText = H(0x6e1a10);
-            MapBg = H(0xdcbf86); HereBg = H(0xc9d79c);
+            // 4.08 (pedido de 16/12 19:42 com a imagem de referência que ele aprovou): moldura de ferro escuro com raios
+            // vil/roxo, fundo de fumaça escura, texto creme, botões de metal chanfrado
+            Bg = H(0x121117); Panel = H(0x1b1a21); Panel2 = H(0x2a2832); Line = H(0x4c4857); Line2 = H(0x34313d); Nav = H(0x15141a);
+            Text = H(0xefe6d0); Sub = H(0xc9c0ae); Muted = H(0x948c9e); Dim = H(0x6f6878);
+            Purple = H(0xa477e6); Sel = H(0x3a2a56); SelText = H(0xeadcff);
+            Fel = H(0x74d97e); Amber = H(0xe2a84c); Red = H(0xe25a4e); Blue = H(0x5a96ec); OnPill = H(0x101014);
+            WarnBg = H(0x3a2e14); WarnText = H(0xf3cf7a); ErrBg = H(0x3c1c1c); MissBg = H(0x3a2030); MissText = H(0xf0a6c0);
+            MapBg = H(0x18171d); HereBg = H(0x1d3524);
         }
         public static FontRef Serif(float size, FontStyle st = FontStyle.Bold) { return Get("Palatino Linotype", size, st); }   // 4.02: letra de livro antigo
         public static FontRef Num(float size) { return Get("Palatino Linotype", size, FontStyle.Bold); }   // 4.02: números e títulos (antes Bahnschrift)
@@ -40,7 +42,7 @@ namespace NvsHunting
             CompactNow = true;
             Bg = H(0x0a0806); Panel = H(0x15110b); Panel2 = H(0x221a10); Line = H(0x6e5428); Line2 = H(0x4a3818); Nav = H(0x0a0806);
             Text = H(0xf2e2bc); Sub = H(0xdcc8a0); Muted = H(0xbaa47c); Dim = H(0x9a8660);
-            Purple = H(0xecba60); Sel = H(0x3a2c14); SelText = H(0xf6dfa8);
+            Purple = H(0xb48cf0); Sel = H(0x3a2c14); SelText = H(0xf6dfa8);
             Fel = H(0x86d472); Amber = H(0xf0c068); Red = H(0xec846c); Blue = H(0x6eaaf2); OnPill = H(0x1a1300);
             WarnBg = H(0x2a2213); WarnText = H(0xf7d58a); ErrBg = H(0x2e171c); MissBg = H(0x2b2033); MissText = H(0xf0a6c0);
             MapBg = H(0x15110b); HereBg = H(0x162e22);
@@ -59,7 +61,7 @@ namespace NvsHunting
 
         // 4.02: o pergaminho (papel + rolos) do tamanho da janela; controles pintam o pedaço que fica atrás deles
         public const int RollT = 34, RollB = 30;
-        static Bitmap paperSrc, rollSrc, paper;
+        static Bitmap paperSrc, paper;
         // 4.03 (print de 15/12 21:14: "Erro genérico de GDI+" e a janela com X vermelhos): o Bitmap feito direto do stream
         // precisa do stream aberto para sempre (o JPEG é lido aos poucos) — o using fechava e o primeiro desenho estourava.
         // Agora copia para um Bitmap próprio, independente do stream.
@@ -80,35 +82,34 @@ namespace NvsHunting
             }
             catch { return null; }
         }
+        // 4.08: moldura (frame_win.png, 380×784, feita a partir da referência dele). A altura da janela muda conforme a aba:
+        // as faixas de cima e de baixo (com os cantos e o ornamento) ficam como estão e o meio estica.
         public static Bitmap Paper(int w, int h)
         {
             if (paper != null && paper.Width == w && paper.Height == h) return paper;
-            if (paperSrc == null) paperSrc = Res("paper.jpg");
-            if (rollSrc == null) rollSrc = Res("roll.png");
+            if (paperSrc == null) paperSrc = Res("frame_win.png");
             var bm = new Bitmap(Math.Max(1, w), Math.Max(1, h), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bm))
             {
                 g.Clear(Bg);
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                int py0 = RollT - 6, py1 = h - RollB + 6;
                 if (paperSrc != null)
                 {
-                    int ph = py1 - py0;
-                    if (ph <= paperSrc.Height) g.DrawImage(paperSrc, new Rectangle(0, py0, w, ph), new Rectangle(0, 0, paperSrc.Width, ph), GraphicsUnit.Pixel);
-                    else g.DrawImage(paperSrc, new Rectangle(0, py0, w, ph));
-                }
-                else using (var b = new SolidBrush(Panel)) g.FillRectangle(b, 6, py0, w - 12, py1 - py0);
-                if (rollSrc != null)
-                {
-                    g.DrawImage(rollSrc, new Rectangle(0, 0, w, RollT));
-                    // sombra do papel saindo do rolo
-                    using (var b = new LinearGradientBrush(new Rectangle(0, RollT - 1, w, 8), Color.FromArgb(110, 30, 14, 2), Color.FromArgb(0, 30, 14, 2), 90f)) g.FillRectangle(b, 6, RollT - 1, w - 12, 8);
-                    using (var flip = (Bitmap)rollSrc.Clone()) { flip.RotateFlip(RotateFlipType.RotateNoneFlipY); g.DrawImage(flip, new Rectangle(0, h - RollB, w, RollB)); }
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    int sw = paperSrc.Width, sh = paperSrc.Height, band = Math.Min(110, Math.Min(sh, h) / 2);
+                    using (var ia = new System.Drawing.Imaging.ImageAttributes())
+                    {
+                        ia.SetWrapMode(WrapMode.TileFlipXY);   // sem borda clara nas emendas
+                        g.DrawImage(paperSrc, new Rectangle(0, 0, w, band), 0, 0, sw, band, GraphicsUnit.Pixel, ia);
+                        g.DrawImage(paperSrc, new Rectangle(0, band, w, h - 2 * band), 0, band, sw, sh - 2 * band, GraphicsUnit.Pixel, ia);
+                        g.DrawImage(paperSrc, new Rectangle(0, h - band, w, band), 0, sh - band, sw, band, GraphicsUnit.Pixel, ia);
+                    }
                 }
             }
             var old = paper; paper = bm; if (old != null) old.Dispose();
             return paper;
         }
+        public static Bitmap Img(string n) { Bitmap b; lock (imgs) if (!imgs.TryGetValue(n, out b)) imgs[n] = b = Res(n); return b; }
+        static readonly Dictionary<string, Bitmap> imgs = new Dictionary<string, Bitmap>();
         public static void PaintPaper(Graphics g, Control c)
         {
             try
@@ -124,14 +125,32 @@ namespace NvsHunting
         public static void Divider(Graphics g, float x0, float x1, float y)
         {
             float mid = (x0 + x1) / 2;
-            using (var pen = new Pen(Color.FromArgb(170, Line), 1.2f)) { g.DrawLine(pen, x0, y, mid - 12, y); g.DrawLine(pen, mid + 12, y, x1, y); }
-            using (var b = new SolidBrush(Color.FromArgb(200, Line)))
-            {
-                g.FillEllipse(b, mid - 3.5f, y - 3.5f, 7, 7);
-                g.FillPolygon(b, new[] { new PointF(mid - 11, y), new PointF(mid - 5, y - 2.5f), new PointF(mid - 5, y + 2.5f) });
-                g.FillPolygon(b, new[] { new PointF(mid + 11, y), new PointF(mid + 5, y - 2.5f), new PointF(mid + 5, y + 2.5f) });
-            }
+            // 4.08: linha de ferro que some nas pontas + losango no meio (como na referência)
+            using (var lb = new LinearGradientBrush(new PointF(x0, y), new PointF(mid, y), Color.FromArgb(0, 90, 86, 100), Color.FromArgb(200, 90, 86, 100)))
+            using (var pen = new Pen(lb, 1f)) g.DrawLine(pen, x0, y, mid - 9, y);
+            using (var lb = new LinearGradientBrush(new PointF(mid, y), new PointF(x1, y), Color.FromArgb(200, 90, 86, 100), Color.FromArgb(0, 90, 86, 100)))
+            using (var pen = new Pen(lb, 1f)) g.DrawLine(pen, mid + 9, y, x1, y);
+            var dia = new[] { new PointF(mid, y - 4.5f), new PointF(mid + 6, y), new PointF(mid, y + 4.5f), new PointF(mid - 6, y) };
+            using (var b = new SolidBrush(Color.FromArgb(255, 58, 55, 66))) g.FillPolygon(b, dia);
+            using (var pen = new Pen(Color.FromArgb(255, 120, 115, 132), 1f)) g.DrawPolygon(pen, dia);
+            using (var b = new SolidBrush(Color.FromArgb(230, 150, 110, 220))) g.FillEllipse(b, mid - 1.6f, y - 1.6f, 3.2f, 3.2f);
         }
+
+        static Color Mix(Color a, Color b, float k) { return Color.FromArgb(255, (int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k)); }
+        // 4.08: botão de metal chanfrado (fundo escuro em degradê, borda de ferro, fio de luz em cima); accent tinge a borda e o texto
+        public static void Bevel(Graphics g, RectangleF r, Color accent, float tint, bool glow)
+        {
+            using (var p = Round(r, 4))
+            {
+                if (glow)
+                    using (var pen = new Pen(Color.FromArgb(70, accent), 3f)) g.DrawPath(pen, p);
+                using (var b = new LinearGradientBrush(r, Mix(H(0x2f2d37), accent, tint * 0.9f), Mix(H(0x15141a), accent, tint * 0.5f), 90f)) g.FillPath(b, p);
+                using (var pen = new Pen(Mix(H(0x5c5868), accent, Math.Min(1, tint * 3.2f)), 1.2f)) g.DrawPath(pen, p);
+            }
+            using (var pen = new Pen(Color.FromArgb(45, 255, 255, 255), 1f)) g.DrawLine(pen, r.X + 4, r.Y + 1.6f, r.Right - 4, r.Y + 1.6f);
+            using (var pen = new Pen(Color.FromArgb(120, 0, 0, 0), 1f)) g.DrawLine(pen, r.X + 4, r.Bottom - 1.4f, r.Right - 4, r.Bottom - 1.4f);
+        }
+        public static Color MixC(Color a, Color b, float k) { return Mix(a, b, k); }
 
         public static GraphicsPath Round(RectangleF r, float rad)
         {
@@ -220,13 +239,10 @@ namespace NvsHunting
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Color fill = !Enabled ? Theme.Panel : down ? ControlPaint.Dark(Accent, 0.1f) : hover ? Accent : Color.FromArgb(46, Accent);
-            Color fg = !Enabled ? Theme.Muted : (hover || down) ? Theme.OnPill : Accent;
-            using (var p = Theme.Round(r, 7))
-            using (var b = new SolidBrush(fill))
-            using (var pen = new Pen(Enabled ? Color.FromArgb(150, Accent) : Theme.Line))
-            { g.FillPath(b, p); g.DrawPath(pen, p); }
+            Theme.PaintPaper(g, this);
+            var r = new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f);
+            Theme.Bevel(g, r, Accent, !Enabled ? 0f : down ? 0.32f : hover ? 0.24f : 0.12f, Enabled && hover);
+            Color fg = !Enabled ? Theme.Dim : Theme.MixC(Theme.Text, Accent, hover ? 0.25f : 0.55f);
             using (var ib = new SolidBrush(fg))
             {
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -283,15 +299,11 @@ namespace NvsHunting
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            Color fill = Selected ? Theme.Sel : hover ? Color.FromArgb(30, Theme.Purple) : Color.Transparent;
-            using (var p = Theme.Round(r, 8))
-            {
-                if (fill.A > 0) using (var b = new SolidBrush(Selected ? Color.FromArgb(110, fill) : fill)) g.FillPath(b, p);
-                if (Sub.Length > 0 || Selected) using (var pen = new Pen(Selected ? Theme.Text : Theme.Line, Selected ? 1.4f : 1f)) g.DrawPath(pen, p);
-            }
+            Theme.PaintPaper(g, this);
+            var r = new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f);
+            Theme.Bevel(g, r, Theme.Purple, Selected ? 0.34f : hover ? 0.14f : 0.02f, Selected);   // 4.08: abas de metal; a escolhida brilha roxo
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-            using (var b = new SolidBrush(Selected ? Theme.SelText : Theme.Muted))
+            using (var b = new SolidBrush(Selected ? Theme.Text : hover ? Theme.Sub : Theme.Muted))
             {
                 if (Sub.Length == 0) g.DrawString(Text, Font, b, new RectangleF(2, 0, Width - 4, Height), sf);
                 else
@@ -1429,13 +1441,13 @@ namespace NvsHunting
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             if (compact) { PaintCompact(g); return; }
             // botões no rolo de cima (tinta): barra minimizada · fixar · minimizar · fechar
-            int by0 = (RT - 26) / 2;
+            int by0 = RT + 5;   // 4.08: na linha do título (em cima fica a moldura)
             closeRect = new Rectangle(W - 22 - 26, by0, 26, 26); minRect = new Rectangle(closeRect.X - 30, by0, 26, 26);
             pinRect = new Rectangle(minRect.X - 30, by0, 26, 26); compactRect = new Rectangle(pinRect.X - 30, by0, 26, 26);
             using (var f = Theme.Icons(10f))
             {
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                Color ink = Color.FromArgb(70, 34, 8);
+                Color ink = Theme.Sub;
                 using (var b = new SolidBrush(cfg.TopMost ? Theme.Red : ink)) g.DrawString(cfg.TopMost ? "\uE840" : "\uE718", f, b, pinRect, sf);   // alfinete (vermelho = fixado)
                 using (var b = new SolidBrush(ink)) g.DrawString("", f, b, compactRect, sf);   // barra minimizada
                 using (var b = new SolidBrush(ink)) g.DrawString("\uE921", f, b, minRect, sf);   // minimizar
@@ -1571,7 +1583,7 @@ namespace NvsHunting
             double[] vals = { Steady("hp", sn.Hp, sn.Combat), Steady("mana", sn.Mana, sn.Combat), Steady("pet", sn.PetHp, sn.Combat), sn.TargetHp };
             Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
             // 3.88 (visual D): anéis com o número no meio, em vez de barras
-            Color[] rcols = { life(sn.Hp), Theme.Blue, Color.FromArgb(0x6a, 0x3c, 0x8a), Theme.Red };   // 4.02: roxo escuro (tinta) no papel
+            Color[] rcols = { life(sn.Hp), Theme.Blue, Color.FromArgb(0xa8, 0x70, 0xf0), Theme.Red };   // 4.08: roxo vivo no fundo escuro
             float slot = (CW - 20) / 4f;
             for (int i = 0; i < 4; i++)
             {
@@ -1706,15 +1718,16 @@ namespace NvsHunting
         // aparecendo entre eles, anéis de vida/mana/pet sem fundo, menor (56 px) e centralizada, terminando antes dos buffs.
         // Nada de informação saiu: estado·tempo, ponto, rota, mapinha, passo + 3 linhas, vida/mana/pet, EXP/h, Mobs/h, Upa em,
         // EXP, Mobs, Buff. Pixels transparentes deixam o clique passar para o WoW.
-        public const int FloatW = 840, FloatH = 56;
+        public const int FloatW = 840, FloatH = 88;   // 4.08: 88 com a moldura de ferro (os blocos continuam com 49 px)
+        const float CIn0 = 18, CIn1 = 69, CX0 = 16, CX1 = 823;   // miolo da moldura (frame_bar.png)
         // 4.02 (opção B, 15/12 21:00): bloco preto translúcido com moldura dupla dourada e rebites nos cantos
-        static readonly Color ChipBg = Color.FromArgb(172, 8, 6, 4), ChipGold = Color.FromArgb(236, 196, 150, 72), ChipGold2 = Color.FromArgb(200, 120, 86, 36);
+        static readonly Color ChipBg = Color.FromArgb(178, 12, 11, 16), ChipGold = Color.FromArgb(235, 92, 88, 104), ChipGold2 = Color.FromArgb(150, 44, 42, 52);   // 4.08: ferro, não ouro
         static void Chip(Graphics g, RectangleF r)
         {
             using (var p = Theme.Round(r, 7)) using (var b = new SolidBrush(ChipBg)) using (var pen = new Pen(ChipGold, 1.6f)) { g.FillPath(b, p); g.DrawPath(pen, p); }
             var ri = RectangleF.Inflate(r, -3f, -3f);
             using (var p = Theme.Round(ri, 5)) using (var pen = new Pen(ChipGold2, 1f)) g.DrawPath(pen, p);
-            using (var b = new SolidBrush(Color.FromArgb(255, 214, 170, 88))) using (var pen = new Pen(Color.FromArgb(255, 90, 60, 20), 0.8f))
+            using (var b = new SolidBrush(Color.FromArgb(255, 150, 146, 160))) using (var pen = new Pen(Color.FromArgb(255, 30, 28, 36), 0.8f))
                 foreach (var c in new[] { new PointF(r.X + 3.5f, r.Y + 3.5f), new PointF(r.Right - 3.5f, r.Y + 3.5f), new PointF(r.X + 3.5f, r.Bottom - 3.5f), new PointF(r.Right - 3.5f, r.Bottom - 3.5f) })
                 { g.FillEllipse(b, c.X - 2f, c.Y - 2f, 4, 4); g.DrawEllipse(pen, c.X - 2f, c.Y - 2f, 4, 4); }
         }
@@ -1782,6 +1795,104 @@ namespace NvsHunting
             using (var f = Theme.Num(fontPt)) Shadowed(g, tx, f, Color.FromArgb(255, 250, 244), new RectangleF(bulb.X - 4, bulb.Y + 1, bulb.Width + 8, bulb.Height), sf);
         }
 
+        // 4.08 (pedido de 16/12 19:42: poções como na imagem que ele mandou, "essa azul tem um raio dentro… imagina se de vez
+        // em quando esse raio aparecesse dentro do frasco, como um relâmpago"): frasco de vidro (potion_back/front.png, 44×56)
+        // com o líquido desenhado aqui — onda, brilho, faíscas e bolhas; na mana, um relâmpago a cada ~6 s.
+        const float PCX = 22f, PCY = 35f, PR = 14.6f;   // bulbo (por dentro do vidro) no desenho do frasco
+        static void Potion(Graphics g, float x0, float y0, double v, Color col, bool bolt, float fontPt)
+        {
+            double t = Environment.TickCount / 1000.0;
+            var back = Theme.Img("potion_back.png"); var front = Theme.Img("potion_front.png");
+            if (back != null) g.DrawImage(back, x0, y0, 44, 56);
+            float cx = x0 + PCX, cy = y0 + PCY;
+            var bulb = new RectangleF(cx - PR, cy - PR, 2 * PR, 2 * PR);
+            if (v > 0)
+            {
+                var old = g.Clip;
+                using (var clip = new GraphicsPath()) { clip.AddEllipse(bulb); g.SetClip(clip, CombineMode.Intersect); }
+                float lvl = bulb.Bottom - bulb.Height * (float)Math.Min(1, v);
+                if (v >= 0.995) lvl = bulb.Top - 4;
+                var pts = new List<PointF>();
+                for (float x = bulb.Left - 2; x <= bulb.Right + 2; x += 1.5f)
+                    pts.Add(new PointF(x, lvl + 1.2f * (float)Math.Sin(x * 0.33 + t * 3.0) + 0.7f * (float)Math.Sin(x * 0.74 - t * 4.1)));
+                var surf = pts.ToArray();
+                pts.Add(new PointF(bulb.Right + 2, bulb.Bottom + 2)); pts.Add(new PointF(bulb.Left - 2, bulb.Bottom + 2));
+                using (var lp = new GraphicsPath())
+                {
+                    lp.AddPolygon(pts.ToArray());
+                    // líquido: centro claro, bordas fundas (parece volume)
+                    using (var rb = new PathGradientBrush(new[] { new PointF(bulb.X - 6, bulb.Y - 6), new PointF(bulb.Right + 6, bulb.Y - 6), new PointF(bulb.Right + 6, bulb.Bottom + 6), new PointF(bulb.X - 6, bulb.Bottom + 6) }))
+                    {
+                        rb.CenterPoint = new PointF(cx - 3, cy - 1);
+                        rb.CenterColor = ControlPaint.Light(col, 0.55f);
+                        rb.SurroundColors = new[] { ControlPaint.Dark(col, 0.55f) };
+                        g.FillPath(rb, lp);
+                    }
+                    // brilho interno que respira
+                    float pulse = 0.5f + 0.5f * (float)Math.Sin(t * 2.2 + col.R);
+                    using (var gp = new GraphicsPath())
+                    {
+                        gp.AddEllipse(cx - PR * 0.75f, cy - PR * 0.55f, PR * 1.5f, PR * 1.4f);
+                        using (var gb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb((int)(70 + 50 * pulse), 255, 255, 255), SurroundColors = new[] { Color.FromArgb(0, col) } })
+                        { var o2 = g.Clip; g.SetClip(lp, CombineMode.Intersect); g.FillPath(gb, gp); g.Clip = o2; }
+                    }
+                    // faíscas flutuando
+                    for (int j = 0; j < 7; j++)
+                    {
+                        double ph = (t * (0.18 + 0.05 * j) + j * 0.37) % 1.0;
+                        float sx = cx + (float)Math.Sin(j * 2.3 + t * 0.7) * PR * 0.7f, sy = bulb.Bottom - 2 - (float)ph * (bulb.Bottom - lvl - 2);
+                        if (sy < lvl + 1.5f) continue;
+                        int a = (int)(220 * Math.Sin(ph * Math.PI));
+                        using (var b = new SolidBrush(Color.FromArgb(a, ControlPaint.LightLight(col)))) g.FillEllipse(b, sx - 0.7f, sy - 0.7f, 1.4f, 1.4f);
+                    }
+                    // bolhas
+                    for (int j = 0; j < 3; j++)
+                    {
+                        double per = 1.9 + 0.6 * j, tt = (t / per + j * 0.41) % 1.0;
+                        float yb = bulb.Bottom - 3 - (float)tt * (bulb.Bottom - 3 - lvl);
+                        if (yb < lvl + 2) continue;
+                        float xb = cx + (float)Math.Sin(tt * 6 + j * 2.1) * PR * 0.35f, r = 0.9f + 0.45f * (j % 2);
+                        using (var pen = new Pen(Color.FromArgb((int)(190 * (1 - tt * 0.5)), 255, 255, 255), 0.7f)) g.DrawEllipse(pen, xb - r, yb - r, 2 * r, 2 * r);
+                    }
+                }
+                using (var pen = new Pen(Color.FromArgb(190, ControlPaint.LightLight(col)), 1.1f)) g.DrawLines(pen, surf);   // menisco
+                // relâmpago na mana: ~6 s de intervalo, dura ~0,45 s piscando
+                if (bolt)
+                {
+                    double per = 6.0, k = t % per; int seed = (int)(t / per);
+                    if (k < 0.45)
+                    {
+                        bool on = k < 0.08 || (k > 0.14 && k < 0.24) || (k > 0.32 && k < 0.4);
+                        if (on)
+                        {
+                            int sub = (int)(k / 0.12);
+                            var rnd = new Random(seed * 7 + sub);
+                            using (var fb = new SolidBrush(Color.FromArgb(70, 200, 225, 255))) g.FillEllipse(fb, bulb);   // clarão
+                            var bp = new List<PointF>();
+                            float bx = cx + (float)(rnd.NextDouble() - 0.5) * PR * 0.8f, byy = Math.Max(bulb.Top + 1, lvl);
+                            float end = bulb.Bottom - 2;
+                            bp.Add(new PointF(bx, byy));
+                            while (byy < end) { byy += 2.5f + (float)rnd.NextDouble() * 3f; bx += (float)(rnd.NextDouble() - 0.5) * 7f; bx = Math.Max(cx - PR + 2, Math.Min(cx + PR - 2, bx)); bp.Add(new PointF(bx, Math.Min(end, byy))); }
+                            var arr = bp.ToArray();
+                            using (var pen = new Pen(Color.FromArgb(90, 120, 180, 255), 4.5f) { LineJoin = LineJoin.Round }) g.DrawLines(pen, arr);
+                            using (var pen = new Pen(Color.FromArgb(200, 170, 215, 255), 2f) { LineJoin = LineJoin.Round }) g.DrawLines(pen, arr);
+                            using (var pen = new Pen(Color.FromArgb(255, 255, 255, 255), 0.9f) { LineJoin = LineJoin.Round }) g.DrawLines(pen, arr);
+                            // um galho
+                            int bi = Math.Max(1, arr.Length / 2);
+                            var br = new List<PointF> { arr[bi] }; float gx = arr[bi].X, gy = arr[bi].Y; int dir = rnd.Next(2) == 0 ? -1 : 1;
+                            for (int q = 0; q < 3; q++) { gx += dir * (2 + (float)rnd.NextDouble() * 3); gy += 2 + (float)rnd.NextDouble() * 2; br.Add(new PointF(gx, gy)); }
+                            using (var pen = new Pen(Color.FromArgb(170, 190, 225, 255), 0.8f)) g.DrawLines(pen, br.ToArray());
+                        }
+                    }
+                }
+                g.Clip = old;
+            }
+            if (front != null) g.DrawImage(front, x0, y0, 44, 56);
+            string tx = v >= 0 ? ((int)Math.Round(v * 100)).ToString() : "—";
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            using (var f = Theme.Num(fontPt)) Shadowed(g, tx, f, Color.FromArgb(255, 250, 244), new RectangleF(cx - 20, cy - 9, 40, 20), sf);
+        }
+
         // 4.02: orbe de vidro com aro dourado — o "líquido" desce conforme a porcentagem (régua)
         static void Orb(Graphics g, float cx, float cy, float size, double v, Color col, float fontPt)
         {
@@ -1824,8 +1935,9 @@ namespace NvsHunting
             float r = size / 2 - stroke / 2 - 1;
             var rc = new RectangleF(cx - r, cy - r, 2 * r, 2 * r);
             if (shadow) using (var b = new SolidBrush(Color.FromArgb(150, 8, 12, 22))) g.FillEllipse(b, rc);
-            else using (var b = new SolidBrush(Color.FromArgb(60, 255, 244, 214))) g.FillEllipse(b, rc);   // 4.02: no papel, sem disco preto
-            using (var pen = new Pen(shadow ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(70, col), stroke)) g.DrawEllipse(pen, rc);
+            else using (var b = new SolidBrush(Color.FromArgb(235, 14, 13, 18))) g.FillEllipse(b, rc);   // 4.08: disco escuro, anel com brilho
+            using (var pen = new Pen(shadow ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(55, col), stroke)) g.DrawEllipse(pen, rc);
+            if (!shadow && v > 0) using (var pen = new Pen(Color.FromArgb(60, col), stroke + 5)) g.DrawArc(pen, rc, -90, (float)(360 * Math.Min(1, v)));
             if (v > 0) using (var pen = new Pen(col, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, rc, -90, (float)(360 * Math.Min(1, v)));
             string t = v >= 0 ? ((int)Math.Round(v * 100)).ToString() : "—";
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -1845,7 +1957,10 @@ namespace NvsHunting
             float H = Height;
             var nowrap = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            float x = 0.5f, gap = 6, top = 0.5f, ch = H - 1.5f;
+            // 4.08: moldura de ferro com os raios (feita da imagem que ele aprovou); dentro dela continua transparente
+            var fbm = Theme.Img("frame_bar.png");
+            if (fbm != null) g.DrawImage(fbm, new Rectangle(0, 0, FloatW, FloatH));
+            float x = CX0 + 2, gap = 5, top = CIn0 + 1, ch = CIn1 - CIn0 - 2;
 
             // pausar/continuar
             var pr = new RectangleF(x, top, 42, ch); Chip(g, pr);
@@ -1876,7 +1991,7 @@ namespace NvsHunting
             }
 
             // passo + 3 linhas do Ao vivo
-            var ar = new RectangleF(x, top, 250, ch); Chip(g, ar);
+            var ar = new RectangleF(x, top, 236, ch); Chip(g, ar);
             {
                 var old = g.Clip; g.SetClip(new RectangleF(ar.X + 8, ar.Y, ar.Width - 14, ar.Height));
                 string step = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
@@ -1886,7 +2001,7 @@ namespace NvsHunting
                     for (int i = 0; i < 3 && i < allLog.Count; i++)
                     {
                         var it = allLog[allLog.Count - 1 - i];
-                        using (var b = new SolidBrush(i == 0 ? Theme.Text : Theme.Sub)) g.DrawString(it.Msg, f, b, new RectangleF(ar.X + 10, top + 18 + i * 11.5f, ar.Width - 16, 12), nowrap);
+                        using (var b = new SolidBrush(i == 0 ? Theme.Text : Theme.Sub)) g.DrawString(it.Msg, f, b, new RectangleF(ar.X + 10, top + 17 + i * 10.5f, ar.Width - 16, 12), nowrap);
                     }
                 g.Clip = old;
             }
@@ -1896,17 +2011,17 @@ namespace NvsHunting
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
             double[] vals = { Steady("hp", sn.Hp, sn.Combat), Steady("mana", sn.Mana, sn.Combat), Steady("pet", sn.PetHp, sn.Combat) };
             Color[] cols = { Color.FromArgb(205, 32, 32), Color.FromArgb(40, 100, 225), Color.FromArgb(140, 60, 195) };   // 4.06: vida vermelha (pedido de 16/12), mana azul, pet roxo
-            float rs = 42;
+            float rs = 44;
             for (int i = 0; i < 3; i++)
             {
                 double v = vals[i] >= 0 ? Anim.Ease("c" + i, vals[i], 7) : -1;
-                Flask(g, x + rs / 2, H / 2, rs, v, cols[i], 8.5f);   // 4.06: balão de laboratório com líquido
-                x += rs + 5;
+                Potion(g, x, H / 2 - 30, v, cols[i], i == 1, 8.5f);   // 4.08: poção de vidro com rolha; a de mana solta raio de vez em quando
+                x += rs + 4;
             }
             x += gap - 3;
 
             // números: EXP/h · Mobs/h · Upa em / EXP · Mobs · Buff
-            var nr = new RectangleF(x, top, FloatW - 40 - gap - x - 1, ch); Chip(g, nr);
+            var nr = new RectangleF(x, top, CX1 - 2 - 40 - gap - x, ch); Chip(g, nr);
             string mh = hours > 0.05 && bot.Kills > 0 ? ((int)Math.Round(bot.Kills / hours)).ToString() : "—";
             string[,] lab = { { "EXP/H", "MOBS/H", "UPA EM" }, { "EXP", "MOBS", "BUFF" } };
             string[,] val = {
@@ -1918,13 +2033,13 @@ namespace NvsHunting
                 for (int c = 0; c < 3; c++)
                 {
                     // 3.90 (print de 15/12 14:50: o número ficava em cima do rótulo): sem o recuo automático do Windows e mais espaço
-                    float cx0 = nr.X + 9 + c * cw, cy0 = top + 4 + row * 26;
+                    float cx0 = nr.X + 9 + c * cw, cy0 = top + 3 + row * 23;
                     var tf = StringFormat.GenericTypographic;
                     using (var f = Theme.F(5.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(lab[row, c], f, b, cx0, cy0, tf);
                     using (var f = Theme.Num(8.25f)) using (var b = new SolidBrush(vc[row, c])) g.DrawString(val[row, c], f, b, cx0, cy0 + 10, tf);
                 }
             // abrir a janela
-            var orr = new RectangleF(FloatW - 40, top, 39, ch); Chip(g, orr);
+            var orr = new RectangleF(CX1 - 2 - 40, top, 40, ch); Chip(g, orr);
             cOpenRect = Rectangle.Round(orr);
             using (var f = Theme.Icons(9.5f)) using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, orr, center);
 
@@ -2195,7 +2310,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.07";
+        public const string Version = "4.08";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

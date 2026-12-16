@@ -14,7 +14,7 @@ if not exist out mkdir out
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 ^
   /out:out\NvsHunting.exe ^
   /win32manifest:res\app.manifest /win32icon:res\icon.ico ^
-  /resource:assets\buff.png,buff.png /resource:assets\paper.jpg,paper.jpg /resource:assets\roll.png,roll.png ^
+  /resource:assets\buff.png,buff.png /resource:assets\frame_win.png,frame_win.png /resource:assets\frame_bar.png,frame_bar.png /resource:assets\potion_back.png,potion_back.png /resource:assets\potion_front.png,potion_front.png ^
   /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll ^
   src\*.cs
 set ERR=%ERRORLEVEL%
