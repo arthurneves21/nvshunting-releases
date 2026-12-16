@@ -1718,6 +1718,58 @@ namespace NvsHunting
                 foreach (var c in new[] { new PointF(r.X + 3.5f, r.Y + 3.5f), new PointF(r.Right - 3.5f, r.Y + 3.5f), new PointF(r.X + 3.5f, r.Bottom - 3.5f), new PointF(r.Right - 3.5f, r.Bottom - 3.5f) })
                 { g.FillEllipse(b, c.X - 2f, c.Y - 2f, 4, 4); g.DrawEllipse(pen, c.X - 2f, c.Y - 2f, 4, 4); }
         }
+        // 4.06 (pedido de 16/12 09:58: "aspecto líquido nessas bolinhas, tipo uma animação… vida vermelha… estilo vidraria
+        // de laboratório"): balão de laboratório (fundo redondo + gargalo) com líquido que ondula e bolhas subindo.
+        // A régua já é redesenhada a ~60 quadros/s (timer anim), então a onda anda sozinha.
+        static void Flask(Graphics g, float cx, float cy, float w, double v, Color col, float fontPt)
+        {
+            double t = Environment.TickCount / 1000.0;
+            float d = w - 6, bx = cx - d / 2, by = cy - d / 2 + 6;          // bulbo
+            var bulb = new RectangleF(bx, by, d, d);
+            float nw = d * 0.34f, ny0 = cy - 24, ny1 = by + 4;              // gargalo
+            var neck = new RectangleF(cx - nw / 2, ny0 + 2, nw, ny1 - ny0);
+            using (var glass = new GraphicsPath { FillMode = FillMode.Winding })
+            {
+                glass.AddEllipse(bulb); glass.AddRectangle(neck);
+                using (var b = new SolidBrush(Color.FromArgb(120, 12, 14, 18))) g.FillPath(b, glass);   // vidro escuro (o jogo aparece um pouco)
+                var old = g.Clip;
+                if (v > 0)
+                {
+                    using (var clip = new GraphicsPath()) { clip.AddEllipse(RectangleF.Inflate(bulb, -1.2f, -1.2f)); g.SetClip(clip, CombineMode.Intersect); }
+                    float lvl = bulb.Bottom - bulb.Height * (float)Math.Min(1, v);
+                    if (v >= 0.995) lvl = bulb.Top - 3;
+                    var pts = new List<PointF>();
+                    for (float x = bulb.Left - 2; x <= bulb.Right + 2; x += 1.5f)
+                        pts.Add(new PointF(x, lvl + 1.4f * (float)Math.Sin(x * 0.32 + t * 3.1) + 0.8f * (float)Math.Sin(x * 0.71 - t * 4.3)));
+                    pts.Add(new PointF(bulb.Right + 2, bulb.Bottom + 2)); pts.Add(new PointF(bulb.Left - 2, bulb.Bottom + 2));
+                    using (var lb = new LinearGradientBrush(new RectangleF(bulb.X, lvl - 3, bulb.Width, bulb.Bottom - lvl + 6), ControlPaint.Light(col, 0.25f), ControlPaint.Dark(col, 0.35f), 90f))
+                        g.FillPolygon(lb, pts.ToArray());
+                    using (var pen = new Pen(Color.FromArgb(170, ControlPaint.LightLight(col)), 1.1f)) g.DrawLines(pen, pts.Take(pts.Count - 2).ToArray());   // brilho da superfície
+                    // bolhas subindo
+                    for (int j = 0; j < 4; j++)
+                    {
+                        double per = 1.7 + 0.55 * j, tt = (t / per + j * 0.31) % 1.0;
+                        float yb = bulb.Bottom - 3 - (float)tt * (bulb.Bottom - 3 - lvl);
+                        if (yb < lvl + 2) continue;
+                        float xb = cx + (float)Math.Sin(tt * 7 + j * 2.1) * d * 0.22f, rb = 0.9f + 0.5f * (j % 2);
+                        using (var bb = new SolidBrush(Color.FromArgb((int)(200 * (1 - tt * 0.6)), 255, 255, 255))) g.FillEllipse(bb, xb - rb, yb - rb, 2 * rb, 2 * rb);
+                    }
+                    g.Clip = old;
+                }
+                // vidro: contorno claro, risquinhos de medida e reflexos
+                using (var pen = new Pen(Color.FromArgb(200, 225, 235, 240), 1.3f)) g.DrawPath(pen, glass);
+                using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 0.9f))
+                    for (int k = 1; k <= 3; k++) { float yk = bulb.Bottom - bulb.Height * k / 4f; g.DrawLine(pen, bulb.Right - d * 0.26f, yk, bulb.Right - d * 0.14f, yk); }
+                using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 1.6f)) g.DrawArc(pen, RectangleF.Inflate(bulb, -3.5f, -3.5f), 200, 55);
+                using (var pen = new Pen(Color.FromArgb(110, 255, 255, 255), 1.2f)) g.DrawLine(pen, neck.X + 2, neck.Y + 2, neck.X + 2, neck.Bottom - 2);
+                // boca do balão
+                using (var pr = Theme.Round(new RectangleF(cx - nw / 2 - 2.5f, ny0, nw + 5, 4), 2)) using (var b = new SolidBrush(Color.FromArgb(210, 225, 235, 240))) g.FillPath(b, pr);
+            }
+            string tx = v >= 0 ? ((int)Math.Round(v * 100)).ToString() : "—";
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            using (var f = Theme.Num(fontPt)) Shadowed(g, tx, f, Color.FromArgb(255, 250, 244), new RectangleF(bulb.X - 4, bulb.Y + 1, bulb.Width + 8, bulb.Height), sf);
+        }
+
         // 4.02: orbe de vidro com aro dourado — o "líquido" desce conforme a porcentagem (régua)
         static void Orb(Graphics g, float cx, float cy, float size, double v, Color col, float fontPt)
         {
@@ -1831,12 +1883,12 @@ namespace NvsHunting
             // anéis: você · mana · pet (sem fundo, por cima do jogo)
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
             double[] vals = { Steady("hp", sn.Hp, sn.Combat), Steady("mana", sn.Mana, sn.Combat), Steady("pet", sn.PetHp, sn.Combat) };
-            Color[] cols = { sn.Hp >= 0.25 || sn.Hp < 0 ? Color.FromArgb(40, 150, 50) : Color.FromArgb(190, 40, 30), Color.FromArgb(40, 90, 200), Color.FromArgb(130, 60, 170) };   // 4.02: verde/azul/roxo dos orbes (vida vermelha abaixo de 25%)
+            Color[] cols = { Color.FromArgb(205, 32, 32), Color.FromArgb(40, 100, 225), Color.FromArgb(140, 60, 195) };   // 4.06: vida vermelha (pedido de 16/12), mana azul, pet roxo
             float rs = 42;
             for (int i = 0; i < 3; i++)
             {
                 double v = vals[i] >= 0 ? Anim.Ease("c" + i, vals[i], 7) : -1;
-                Orb(g, x + rs / 2, H / 2, rs, v, cols[i], 8.5f);   // 4.02: orbe de vidro
+                Flask(g, x + rs / 2, H / 2, rs, v, cols[i], 8.5f);   // 4.06: balão de laboratório com líquido
                 x += rs + 5;
             }
             x += gap - 3;
@@ -2131,7 +2183,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.05";
+        public const string Version = "4.06";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
