@@ -1448,7 +1448,7 @@ namespace NvsHunting
                 if (on) RenderLayered();
                 else Native.RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x1 | 0x4 | 0x80 | 0x100);   // INVALIDATE|ERASE|ALLCHILDREN|UPDATENOW
             }
-            catch { layered = false; }
+            catch (Exception ex) { layered = false; floatErr = ex.GetType().Name + ": " + ex.Message; }
         }
 
         // desenha a régua num bitmap com transparência e entrega pronto ao Windows (sem WM_PAINT)
@@ -1466,7 +1466,8 @@ namespace NvsHunting
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.CompositingQuality = CompositingQuality.HighQuality;
-                if (compact) PaintCompact(g, true); else PaintFloatFull(g);
+                try { if (compact) PaintCompact(g, true); else PaintFloatFull(g); }
+                catch (Exception ex) { if (floatErr == null) { floatErr = "desenho: " + ex.GetType().Name + ": " + ex.Message; AddLog("Visual flutuante: erro no desenho — " + floatErr, LogKind.Warn); } }
             }
             IntPtr screen = Native.GetDC(IntPtr.Zero), mem = Native.CreateCompatibleDC(screen), hbmp = IntPtr.Zero, oldBmp = IntPtr.Zero;
             try
@@ -2011,7 +2012,7 @@ namespace NvsHunting
                 // relâmpago na mana: ~6 s de intervalo, dura ~0,45 s piscando
                 if (bolt)
                 {
-                    double per = 6.0, k = t % per; int seed = (int)(t / per);
+                    double per = 30.0, k = (t + 5) % per; int seed = (int)((t + 5) / per);   // 4.11: relâmpago da mana também a cada ~30 s
                     if (k < 0.45)
                     {
                         bool on = k < 0.08 || (k > 0.14 && k < 0.24) || (k > 0.32 && k < 0.4);
@@ -2187,10 +2188,10 @@ namespace NvsHunting
         // ali"): raios curtos em lugares e ângulos diferentes, às vezes dois juntos, com galhos — roxo-claro
         static void LocalBolts(Graphics g, RectangleF area, int salt)
         {
-            double t = Anim.T / 1000.0 + salt * 1.3, per = 2.3; int n = (int)(t / per); double k = t % per;
+            double t = Anim.T / 1000.0 + salt * 11.0, per = 30.0; int n = (int)(t / per); double k = t % per;   // 4.11 (20:51): "trovão demais… de 30 em 30 s"
             if (k > 0.75) return;
             var rnd = new Random(n * 7919 + salt * 101);
-            int count = rnd.NextDouble() < 0.35 ? 2 : 1;
+            int count = 1;
             for (int b = 0; b < count; b++)
             {
                 double kb = k - b * 0.18; if (kb < 0 || kb > 0.55) continue;
@@ -2254,9 +2255,9 @@ namespace NvsHunting
                 }
             }
             // raios correndo pela moldura (1 a cada ~2,6 s, às vezes 2)
-            double per2 = 2.6; int n = (int)(t / per2); double k = t % per2;
+            double per2 = 30.0; int n = (int)((t + 20) / per2); double k = (t + 20) % per2;   // 4.11: ~30 s
             var rnd = new Random(n * 7919 + 3);
-            int cnt = rnd.NextDouble() < 0.3 ? 2 : 1;
+            int cnt = 1;
             for (int b = 0; b < cnt; b++)
             {
                 double kb = k - b * 0.2; if (kb < 0 || kb > 0.6) continue;
@@ -2287,7 +2288,8 @@ namespace NvsHunting
         // Pedido de 16/12 20:05–20:09: sem fundo, sem bordas, letras nítidas, raios com vida, nada quadradão — "e a versão
         // completa?". A Caçada vira uma janela com transparência por pixel (como a régua): tudo desenhado aqui, os botões são
         // áreas clicáveis (floatHits). As abas de configuração continuam janelas normais (fundo escuro).
-        bool FloatLive { get { return false; } }   // 4.10: a completa voltou a ter moldura (pedido de 16/12 20:47)
+        bool FloatLive { get { return tab == 0 && !compact && !floatFailed; } }   // 4.11 (20:50): a Caçada flutuante é a escolhida
+        bool floatFailed; int floatTries; string floatErr;
         readonly List<KeyValuePair<Rectangle, Action>> floatHits = new List<KeyValuePair<Rectangle, Action>>();
         Point mouseAt = new Point(-1, -1); int logScroll, floatTick;
         void Hit(Graphics g, RectangleF r, Action a)
@@ -2858,6 +2860,12 @@ namespace NvsHunting
             if (WindowState == FormWindowState.Minimized) return;
             if (compact) { if (layered) RenderLayered(); else Invalidate(); return; }
             if (layered) { if ((++floatTick & 1) == 0) RenderLayered(); return; }
+            // 4.11: a Caçada deveria estar flutuante e não está (print de 20:47) — tenta de novo algumas vezes e avisa o motivo
+            if (FloatLive && !layered && IsHandleCreated && Visible && floatTick % 60 == 0)
+            {
+                if (++floatTries <= 3) { try { UpdateTabs(); } catch (Exception ex) { floatErr = ex.Message; } }
+                else { floatFailed = true; AddLog("Não consegui deixar a janela flutuante (" + (floatErr ?? "sem motivo") + ") — usando a janela com moldura. Me manda um print disso.", LogKind.Warn); UpdateTabs(); }
+            }
             if ((++floatTick & 1) == 0) foreach (var r in FxStrips()) Invalidate(r, false);   // 4.10: moldura viva a ~30 quadros/s
             if (tab != 0) return;
             bool run = bot.State == RunState.Running, moving = Anim.Moving;
@@ -2931,6 +2939,7 @@ namespace NvsHunting
             base.OnHandleCreated(e);
             SetupDwm();
             if (FloatLive) BeginInvoke(new Action(() => { try { UpdateTabs(); } catch { } }));
+            Shown += (s9, e9) => { try { UpdateTabs(); } catch { } };
             var names = new[] { "F7", "F8", "F9", "F10", "F6", "F11", "F12" };
             var failed = new List<string>();
             for (int i = 0; i < HotVk.Length; i++)
@@ -3042,7 +3051,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.10";
+        public const string Version = "4.11";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
