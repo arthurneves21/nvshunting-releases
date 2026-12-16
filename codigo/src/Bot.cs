@@ -4281,8 +4281,9 @@ namespace NvsHunting
             addSeenAt = DateTime.MaxValue;
             // 4.00 (morte de 15/12 20:28: Uivo usado às 20:28:01, o 2º voltou em 10 s e o Uivo só ficava pronto às 20:28:42 —
             // sem nada para segurar o 2º, ele bateu até a morte): Uivo em recarga → Medo (6) no 2º, como reserva. Sedução não volta.
-            bool howlCd = !string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now < howlReady;
-            if (!string.IsNullOrEmpty(cfg.KeyHowl) && !howlCd) return Howl(mobHp, add);
+            // 4.05 (pedido de 15/12 21:21: "o Medo não usamos mais, só o Uivo"): com tecla de Uivo, só o Uivo — em recarga, nada
+            bool howlCd = false;
+            if (!string.IsNullOrEmpty(cfg.KeyHowl)) return Howl(mobHp, add);
             double pet = Vision.PetHp(f);
             bool usePet = !howlCd && !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
             string key = usePet ? cfg.KeyPetControl : (Silenced || IsAttackKey(cfg.KeyControl) || (howlCd && string.Equals(cfg.KeyControl, cfg.KeyHowl, StringComparison.OrdinalIgnoreCase)) ? "" : cfg.KeyControl);
@@ -4447,13 +4448,14 @@ namespace NvsHunting
             if (me < 0 || me >= 0.25 || !RiskLive || Risk < 2) return false;
             if (StoneReady || (!string.IsNullOrEmpty(cfg.KeyEmerg) && DateTime.Now >= emergNext)) return false;   // ainda tem cura: ela vem antes
             lastResortDone = true;
-            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (!string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now >= howlReady ? "Uivo do Terror" : "Medo no mob") + " para ganhar tempo e alarme", me * 100), LogKind.Error);
+            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo no mob para ganhar tempo e alarme" : DateTime.Now >= howlReady ? "Uivo do Terror para ganhar tempo e alarme" : "Uivo em recarga, só o alarme"), me * 100), LogKind.Error);
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
             // 3.97: com o Uivo do Terror marcado (e fora de recarga) é ele, não o Medo
             bool howl = !string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now >= howlReady;
             // 4.00 (morte de 15/12 20:28:34: "Uivo do Terror para ganhar tempo" com o Uivo em recarga — não apertou NADA):
             // Uivo em recarga → Medo (6) no mob
-            string fk = howl ? cfg.KeyHowl : (string.Equals(cfg.KeyControl, cfg.KeyHowl, StringComparison.OrdinalIgnoreCase) ? "" : cfg.KeyControl);
+            // 4.05: com tecla de Uivo, o Medo não é usado (pedido de 15/12 21:21)
+            string fk = howl ? cfg.KeyHowl : (string.IsNullOrEmpty(cfg.KeyHowl) ? cfg.KeyControl : "");
             if (!string.IsNullOrEmpty(fk) && !IsAttackKey(fk) && !Silenced && !HardCc)
             {
                 if (!FearMana(f)) return true;
