@@ -719,7 +719,7 @@ namespace NvsHunting
             bool loopPressed = false;
             while (DateTime.Now < limit && (HardCc || (!isLoop && Silenced)))
             {
-                if (Silenced && !isLoop && !loopPressed && LoopOn != true && !string.IsNullOrEmpty(cfg.KeyLoop)) { Key(cfg.KeyLoop); loopPressed = true; Log("Silenciado — ligando o " + cfg.KeyLoop + " (varinha) enquanto isso", LogKind.Action); }
+                if (Silenced && !isLoop && !loopPressed && LoopOn != true && !string.IsNullOrEmpty(cfg.KeyLoop)) { Key(cfg.KeyLoop); loopPressed = true; Log("Silenciado — ligando " + SN(cfg.KeyLoop) + " (varinha) enquanto isso", LogKind.Action); }
                 Step = CcText + " — esperando passar";
                 Wait(150);
                 var g = Cap();
@@ -1106,7 +1106,6 @@ namespace NvsHunting
                 if (Vision.TargetHp(f) > 0) Log("Já existe um alvo: a referência de alcance foi medida com ele.", LogKind.Warn);
             }
             else if (rangeKeySlot < 0) Log("Nenhuma tecla de ataque está nas barras (1–0, -, =, F1–F4, ALT+1–8): checagem de alcance desligada.", LogKind.Warn);
-            Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys) + " → " + cfg.KeyLoop + " (loop) · debuff que já está no mob é pulado", LogKind.Info);
             Log("Aprendizado: " + learn.Summary(), LogKind.Info);
 
             journal.Clear(); lootPending = 0; lootSeen = null; tooFar.Clear();
@@ -1126,6 +1125,7 @@ namespace NvsHunting
                 else Log("Não achei a pasta do WoW para instalar o addon NvsBeacon. Copie a pasta " + r.Substring(7) + " para \"Interface\\AddOns\" do WoW e dê /reload.", LogKind.Warn);
             }
             LoadSpellSetup();
+            Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys.Select(SN).ToArray()) + " → " + SN(cfg.KeyLoop) + " (loop) · debuff que já está no mob é pulado", LogKind.Info);
             CheckStone(Cap(), true);
             // 3.39 (09/12 21:54 "ainda não fez outra pedra"): sem ler o número do botão, ele achava que tinha pedra e nunca
             // criava. Agora tenta criar uma fora de luta — se já tiver, o WoW recusa ("já tem") e ele conta como tendo.
@@ -2733,7 +2733,7 @@ namespace NvsHunting
                 if (!WaitCc(cfg.KeyLoop)) return;
                 Key(cfg.KeyLoop);
                 lastSpellAt = DateTime.Now;
-                Log(attempt == 1 ? "Ataque " + cfg.KeyLoop + " (em loop)" : "O " + cfg.KeyLoop + " não ligou — apertando de novo", LogKind.Action);
+                Log(attempt == 1 ? "Ataque: " + SN(cfg.KeyLoop) + " (em loop)" : SN(cfg.KeyLoop) + " não ligou — apertando de novo", LogKind.Action);
                 if (LoopOn == null) return;
                 var end = DateTime.Now.AddSeconds(3);
                 while (DateTime.Now < end)
@@ -2742,7 +2742,7 @@ namespace NvsHunting
                     var f = Cap();
                     if (!HostileAlive(f)) return;
                     WatchLoop(f);
-                    if (LoopOn == true) { Log("O " + cfg.KeyLoop + " está ligado (ícone girando)", LogKind.Good); return; }
+                    if (LoopOn == true) { Log(SN(cfg.KeyLoop) + " está ligado (ícone girando)", LogKind.Good); return; }
                     if (FacingError(f)) { Point? p = null; FixFacing(ref p, cfg.KeyLoop); break; }
                 }
             }
@@ -2787,8 +2787,8 @@ namespace NvsHunting
                 double meK = Vision.PlayerHp(f0);
                 // 3.65 (vídeo 18:15:32: 2º mob com a mana em 9% — tentou o 3 e o 2 por 13 s, "não pegou" 7 vezes): sem mana, a
                 // abertura não taca nada — vai direto para o 1 / Drenar Vida (mesma regra da 3.53: volta às magias acima de 10%)
-                if (ManaOut(f0)) { Log("Mana acabando — pulo as magias de abertura e vou no " + cfg.KeyLoop, LogKind.Info); break; }
-                if (SkipLow(k, meK)) { Log(string.Format("Vida em {0:0}% — não taco o {1} (com menos de {2}% de vida só as outras)", meK * 100, k, cfg.LowSkipHp), LogKind.Info); continue; }
+                if (ManaOut(f0)) { Log("Mana acabando — pulo as magias de abertura e vou de " + SN(cfg.KeyLoop), LogKind.Info); break; }
+                if (SkipLow(k, meK)) { Log(string.Format("Vida em {0:0}% — não taco {1} (com menos de {2}% de vida só as outras)", meK * 100, SN(k), cfg.LowSkipHp), LogKind.Info); continue; }
                 if (attacks.Contains(k)) { if (!CastOnce(k)) return false; firstDone = true; continue; }
                 if (KeyOnTarget(k, Vision.TargetDebuffSigs(f0)) == true) { Log("O " + k + " já está no mob — pulando", LogKind.Info); continue; }
                 if (!NextSpell(k, !firstDone)) return false;
@@ -2806,7 +2806,7 @@ namespace NvsHunting
             if (!HostileAlive(Cap())) return false;
             Key(k); lastSpellAt = DateTime.Now;
             int cast = CastMs(k);
-            Log("Ataque " + k, LogKind.Action);
+            Log("Ataque: " + SN(k), LogKind.Action);
             var end = DateTime.Now.AddMilliseconds(cast > 0 ? cast + 350 : 1700);
             while (DateTime.Now < end)
             {
@@ -2875,7 +2875,7 @@ namespace NvsHunting
             {
                 bool had = learn.DebuffSig.ContainsKey(key);
                 learn.DebuffSig[key] = fresh[0];
-                Log((had ? "Reaprendi" : "Aprendi") + " o ícone do " + key + " em cima do mob", LogKind.Info);
+                Log((had ? "Reaprendi" : "Aprendi") + " o ícone de " + SN(key) + " em cima do mob", LogKind.Info);
                 return true;
             }
             return !learn.DebuffSig.ContainsKey(key) && fresh.Count > 0;
@@ -2902,7 +2902,7 @@ namespace NvsHunting
                     double hpNow = Vision.PlayerHp(Cap());
                     if (hpStart > 0 && hpNow >= 0 && hpStart - hpNow >= 0.15)
                     {
-                        Log(string.Format("Apanhando forte (vida {0:0}% → {1:0}%) — deixo o {2} para depois e cuido da luta", hpStart * 100, hpNow * 100, key), LogKind.Warn);
+                        Log(string.Format("Apanhando forte (vida {0:0}% → {1:0}%) — deixo {2} para depois e cuido da luta", hpStart * 100, hpNow * 100, SN(key)), LogKind.Warn);
                         return true;
                     }
                 }
@@ -2912,7 +2912,7 @@ namespace NvsHunting
                 var before = Vision.TargetDebuffSigs(f0);
                 Key(key);
                 lastSpellAt = DateTime.Now;
-                Log(attempt == 1 ? "Ataque " + key : "Ataque " + key + " de novo (não pegou)", LogKind.Action);
+                Log(attempt == 1 ? "Ataque: " + SN(key) : "Ataque: " + SN(key) + " de novo (não pegou)", LogKind.Action);
                 // 3.29 (09/12: "está tacando Corrupção duas vezes, a tecla 4"): a Corrupção tem 2 s de conjuração e a espera
                 // pelo ícone era 1,6 s — ele achava que não pegou e apertava de novo no meio do cast. Agora espera pelo
                 // menos o tempo de conjurar (lido do jogo) + 0,9 s.
@@ -2932,7 +2932,7 @@ namespace NvsHunting
                     if (Landed(key, before, Vision.TargetDebuffSigs(f)))
                     {
                         sigMiss[key] = 0;
-                        Log("O " + key + " está em cima do mob", LogKind.Good);
+                        Log(SN(key) + " está em cima do mob", LogKind.Good);
                         var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                         if (tp != null) learn.AddIn(PlateDist(f, tp));     // pegou dessa distância: está no alcance
                         Wait(150); return true;
@@ -2944,22 +2944,22 @@ namespace NvsHunting
                     {
                         // 3.65 (vídeo 18:15:34: "O feitiço ainda não está pronto" e ele insistiu 4× no 3 e 3× no 2): espera 1 s e
                         // tenta mais uma vez só; se o WoW disser de novo, pula essa tecla agora.
-                        if (++notReady >= 2) { Log("O WoW diz que o " + key + " não está pronto — pulo ele agora", LogKind.Warn); notReady = 0; return true; }
+                        if (++notReady >= 2) { Log("O WoW diz que " + SN(key) + " não está pronto — pulo agora", LogKind.Warn); notReady = 0; return true; }
                         Wait(1000); retry = true; break;
                     }
                     if (ek == "outro" && (DateTime.Now - lastSpellAt).TotalMilliseconds < 900) { Wait(600); retry = true; break; }   // "ainda não está pronto"
                 }
-                if (!retry && attempt < tries) Log("O " + key + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
+                if (!retry && attempt < tries) Log(SN(key) + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
                 WaitGcd();
             }
-            Log("O " + key + " não apareceu no mob depois de " + tries + " tentativas — seguindo", LogKind.Warn);
+            Log(SN(key) + " não apareceu no mob depois de " + tries + " tentativas — seguindo", LogKind.Warn);
             // 3.23: se o ícone guardado dessa tecla estiver errado, ele nunca "aparece" e o bot reaplica a luta inteira
             // (gasta mana e tempo). 2 vezes seguidas sem bater = esquece o ícone e reaprende no próximo mob.
             int miss; sigMiss.TryGetValue(key, out miss); sigMiss[key] = ++miss;
             if (miss >= 2 && learn.DebuffSig.ContainsKey(key))
             {
                 learn.DebuffSig.Remove(key); sigMiss[key] = 0;
-                Log("Esqueci o ícone que eu tinha guardado do " + key + " (não bateu 2 vezes seguidas) — reaprendo no próximo mob", LogKind.Warn);
+                Log("Esqueci o ícone que eu tinha guardado de " + SN(key) + " (não bateu 2 vezes seguidas) — reaprendo no próximo mob", LogKind.Warn);
             }
             return true;
         }
@@ -3641,7 +3641,7 @@ namespace NvsHunting
                         && hp > 0.25 && (DateTime.Now - lastReapply).TotalSeconds > 4 && reapplies < 8)   // 3.39: era 12% (relançava a Corrupção a 14% e 3%)
                     {
                         lastReapply = DateTime.Now; debuffLowSince = DateTime.MaxValue; reapplies++;
-                        Log("Não está no mob: " + string.Join(" e ", missing.ToArray()) + " — aplicando de novo", LogKind.Action);
+                        Log("Não está no mob: " + string.Join(" e ", missing.Select(SN).ToArray()) + " — aplicando de novo", LogKind.Action);
                         foreach (var k in missing) if (!NextSpell(k)) break;
                         loopActiveAt = DateTime.MinValue;
                         EnsureLoopOn();
@@ -3651,7 +3651,7 @@ namespace NvsHunting
                     // 3.42: religa em 1 s (era 3 s: depois de cada canal ficava parado) — nunca no meio de uma conjuração
                     if (LoopOn == false && (DateTime.Now - lastSpellAt).TotalSeconds > 1 && !Vision.Casting(f) && !ChannelReady(f, hp))
                     {
-                        Log("O " + cfg.KeyLoop + " desligou — ligando de novo", LogKind.Warn);
+                        Log(SN(cfg.KeyLoop) + " desligou — ligando de novo", LogKind.Warn);
                         EnsureLoopOn();
                         lastChange = DateTime.Now;
                     }
@@ -3816,7 +3816,7 @@ namespace NvsHunting
 
         void LoadSpellSetup()
         {
-            buffList.Clear(); buffRetry.Clear(); keyCast.Clear(); finisherEvery = cfg.DrainSoulEvery; finisherName = "Drenar Alma"; lifeName = "Drenar Vida";
+            buffList.Clear(); buffRetry.Clear(); keyCast.Clear(); keyName.Clear(); finisherEvery = cfg.DrainSoulEvery; finisherName = "Drenar Alma"; lifeName = "Drenar Vida";
             if (!string.IsNullOrEmpty(Beacon.LastWowDir) && cfg.WowDir != Beacon.LastWowDir) { cfg.WowDir = Beacon.LastWowDir; cfg.Save(); }
             var game = SpellBook.Load(SpellBook.WowDirs(cfg));
             SpellBook.UpdateNeedIcons(cfg, game);
@@ -3849,6 +3849,7 @@ namespace NvsHunting
                 string key = kv.Value.Value;
                 if (e == null || key.Length == 0 || kv.Value.Key == SpellRole.None) continue;
                 keyCast[key] = e.Top.Cast;
+                if (!keyName.ContainsKey(key)) keyName[key] = e.Name;   // 4.02: o Ao vivo fala o nome da magia
                 used.Add(key + " " + e.Name + " (" + SpellBook.RoleNames[(int)kv.Value.Key] + ")");
                 if (kv.Value.Key == SpellRole.Buff)
                 {
@@ -3870,6 +3871,14 @@ namespace NvsHunting
             if (used.Count > 0) Log("Magias (" + SpellBook.NameOf(cfg.ClassSel) + "): " + string.Join(" · ", used.ToArray()), LogKind.Info);
         }
         string lifeName = "Drenar Vida";
+        // 4.02 (pedido de 15/12 21:00: "em vez de chamarmos de skills 4, 3, 2... chamar elas pelo nome"): nome da magia da tecla
+        readonly Dictionary<string, string> keyName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string SN(string key)
+        {
+            string n;
+            if (string.IsNullOrEmpty(key)) return "a magia";
+            return keyName.TryGetValue(key, out n) && !string.IsNullOrEmpty(n) ? n : "a tecla " + key;
+        }
 
         int CastMs(string key) { int c; return keyCast.TryGetValue(key ?? "", out c) ? c : -1; }
 
@@ -4564,7 +4573,7 @@ namespace NvsHunting
                 if (keep.Length > 0 && DateTime.Now >= keepNext && MissingKeys(Vision.TargetDebuffSigs(f)).Contains(keep, StringComparer.OrdinalIgnoreCase))
                 {
                     keepNext = DateTime.Now.AddSeconds(4);
-                    Log("O " + keep + " saiu do mob — aplicando de novo e volto a drenar", LogKind.Action);
+                    Log(SN(keep) + " saiu do mob — aplicando de novo e volto a drenar", LogKind.Action);
                     if (!NextSpell(keep)) return true;
                 }
                 DrainLife(me, false);
@@ -4618,7 +4627,7 @@ namespace NvsHunting
             var e = Cap();
             if (!Vision.ErrorText(e) || !WinOcr.Available) return;
             string em = GameText.ReadErrorText(e).ToLowerInvariant();
-            if (em.Contains("mana")) { manaOut = true; Log("O WoW disse \"" + em.Trim() + "\" — só o " + cfg.KeyLoop + " até ter 10% de mana", LogKind.Warn); }
+            if (em.Contains("mana")) { manaOut = true; Log("O WoW disse \"" + em.Trim() + "\" — só " + SN(cfg.KeyLoop) + " até ter 10% de mana", LogKind.Warn); }
         }
 
         DateTime channelNext = DateTime.MinValue; string channelName = "";
@@ -4667,7 +4676,7 @@ namespace NvsHunting
             if (!hpDrainMode && !twoMobs && !manaDrainMode) return false;
             if (ManaOut(f))
             {
-                if (!channelLogged) { channelLogged = true; Log("Sem mana para " + channelName + " — usando o " + cfg.KeyLoop + " até ter 10% de mana", LogKind.Warn); }
+                if (!channelLogged) { channelLogged = true; Log("Sem mana para " + channelName + " — usando " + SN(cfg.KeyLoop) + " até ter 10% de mana", LogKind.Warn); }
                 return false;
             }
             channelLogged = false;
@@ -4723,7 +4732,7 @@ namespace NvsHunting
                 else if (castBarSeen && (DateTime.Now - start).TotalMilliseconds > 1200)
                 {
                     // apertou e a barra não apareceu: não saiu (sem mana, longe, fora de visão…)
-                    if (++castBarMisses >= 2) { castBarMisses = 0; Log("O " + name + " não começou a canalizar — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info); notTaking(); return false; }
+                    if (++castBarMisses >= 2) { castBarMisses = 0; Log("O " + name + " não começou a canalizar — " + SN(cfg.KeyLoop) + " por 10 s e tento de novo", LogKind.Info); notTaking(); return false; }
                     return false;
                 }
                 if (barOn) castBarMisses = 0;
@@ -4740,7 +4749,7 @@ namespace NvsHunting
                 if (checkDebuffs && DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.25 && MissingNow(Vision.TargetDebuffSigs(g), me).Count > 0) return false; }
                 if (!castBarSeen && (DateTime.Now - lastProgress).TotalSeconds > 2.5)
                 {
-                    Log("O " + name + " não está pegando — " + cfg.KeyLoop + " por 10 s e tento de novo", LogKind.Info);
+                    Log("O " + name + " não está pegando — " + SN(cfg.KeyLoop) + " por 10 s e tento de novo", LogKind.Info);
                     notTaking();
                     return false;
                 }
@@ -4829,7 +4838,7 @@ namespace NvsHunting
                 // 3.44: a vida caiu para a faixa do Drenar Vida (70%) — corta o Drenar Alma e vai drenar vida
                 if (LifeForChannel(me)) { Log(string.Format("Vida em {0:0}% — paro o {1} e vou para o Drenar Vida", me * 100, finisherName), LogKind.Info); return; }
             }
-            Log("O " + finisherName + " não terminou o mob — voltando ao " + cfg.KeyLoop, LogKind.Info);
+            Log("O " + finisherName + " não terminou o mob — voltando para " + SN(cfg.KeyLoop), LogKind.Info);
             loopActiveAt = DateTime.MinValue;
             if (HostileAlive(Cap())) EnsureLoopOn();
         }

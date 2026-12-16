@@ -22,25 +22,28 @@ namespace NvsHunting
         public static void UseMain()
         {
             // 3.88 (opção "D · Anéis" escolhida pelo usuário em 15/12 12:36): azul-noite com laranja, anéis para vida/mana/pet/mob.
+            // 4.02 (pedido de 15/12 20:52–21:00: "fundo preto, efeito de papel antigo… algo mais assim" — prévia aprovada):
+            // pergaminho enrolado (textura gerada, embutida: paper.jpg + roll.png), texto em tinta, fora do papel preto.
             CompactNow = false;
-            Bg = H(0x0d1220); Panel = H(0x131a2b); Panel2 = H(0x1a2338); Line = H(0x243049); Line2 = H(0x1b2438); Nav = H(0x0a0e1a);
-            Text = H(0xeef2fb); Sub = H(0xb3bdd4); Muted = H(0x8592ad); Dim = H(0x66718c);
-            Purple = H(0xff9f43); Sel = H(0x3a2a18); SelText = H(0xffd8b0);
-            Fel = H(0x4ade80); Amber = H(0xffb547); Red = H(0xff6b6b); Blue = H(0x5aa9ff); OnPill = H(0x1f1203);
-            WarnBg = H(0x2c2414); WarnText = H(0xffd89a); ErrBg = H(0x2e1a22); MissBg = H(0x2a2036); MissText = H(0xf3b0cf);
-            MapBg = H(0x10172a); HereBg = H(0x15302a);
+            Bg = H(0x0a0806); Panel = H(0xe0c088); Panel2 = H(0xecd5a2); Line = H(0x9c7440); Line2 = H(0xb08850); Nav = H(0xd8b678);
+            Text = H(0x2e1a08); Sub = H(0x4a2e12); Muted = H(0x6e4a22); Dim = H(0x86643a);
+            Purple = H(0x7a1c10); Sel = H(0xc99a58); SelText = H(0x2e1a08);
+            Fel = H(0x2f5f1f); Amber = H(0x8a5a0a); Red = H(0x8b1e1e); Blue = H(0x1f4f86); OnPill = H(0xf3e2b8);
+            WarnBg = H(0xe6c27c); WarnText = H(0x5a3608); ErrBg = H(0xe6b09a); MissBg = H(0xe6b8a2); MissText = H(0x6e1a10);
+            MapBg = H(0xdcbf86); HereBg = H(0xc9d79c);
         }
-        public static FontRef Serif(float size, FontStyle st = FontStyle.Bold) { return Get("Georgia", size, st); }   // 3.88: títulos
-        public static FontRef Num(float size) { return Get("Bahnschrift", size, FontStyle.Bold); }   // 3.88: números e títulos (visual D)
+        public static FontRef Serif(float size, FontStyle st = FontStyle.Bold) { return Get("Palatino Linotype", size, st); }   // 4.02: letra de livro antigo
+        public static FontRef Num(float size) { return Get("Palatino Linotype", size, FontStyle.Bold); }   // 4.02: números e títulos (antes Bahnschrift)
         public static void UseCompact()
         {
+            // 4.02 (opção B escolhida em 15/12 21:00): régua preta translúcida com moldura dourada — texto claro, destaque ouro
             CompactNow = true;
-            Bg = H(0x13111b); Panel = H(0x1a1725); Panel2 = H(0x262236); Line = H(0x2a2638); Line2 = H(0x221f2e); Nav = H(0x100e17);
-            Text = H(0xece9f5); Sub = H(0xb8b2cc); Muted = H(0x8d87a3); Dim = H(0x6f6987);
-            Purple = H(0xa78bfa); Sel = H(0x2a2342); SelText = H(0xe5dcff);
-            Fel = H(0x3ddc84); Amber = H(0xf5b942); Red = H(0xef5a5a); Blue = H(0x5b8cff); OnPill = H(0x1a1300);
+            Bg = H(0x0a0806); Panel = H(0x15110b); Panel2 = H(0x221a10); Line = H(0x6e5428); Line2 = H(0x4a3818); Nav = H(0x0a0806);
+            Text = H(0xf2e2bc); Sub = H(0xdcc8a0); Muted = H(0xbaa47c); Dim = H(0x9a8660);
+            Purple = H(0xecba60); Sel = H(0x3a2c14); SelText = H(0xf6dfa8);
+            Fel = H(0x86d472); Amber = H(0xf0c068); Red = H(0xec846c); Blue = H(0x6eaaf2); OnPill = H(0x1a1300);
             WarnBg = H(0x2a2213); WarnText = H(0xf7d58a); ErrBg = H(0x2e171c); MissBg = H(0x2b2033); MissText = H(0xf0a6c0);
-            MapBg = H(0x151320); HereBg = H(0x162e22);
+            MapBg = H(0x15110b); HereBg = H(0x162e22);
         }
         // 1.69: fontes guardadas (antes cada quadro criava e destruía dezenas de Font — pesado a 60 quadros/s).
         // O "using (var f = Theme.F(..))" continua valendo: FontRef.Dispose não faz nada.
@@ -53,6 +56,59 @@ namespace NvsHunting
         }
         public static FontRef F(float size, FontStyle st = FontStyle.Regular) { return Get("Segoe UI", size, st); }
         public static FontRef Icons(float size) { return Get("Segoe MDL2 Assets", size, FontStyle.Regular); }
+
+        // 4.02: o pergaminho (papel + rolos) do tamanho da janela; controles pintam o pedaço que fica atrás deles
+        public const int RollT = 34, RollB = 30;
+        static Bitmap paperSrc, rollSrc, paper;
+        static Bitmap Res(string n) { try { using (var st = typeof(Theme).Assembly.GetManifestResourceStream(n)) return st == null ? null : new Bitmap(st); } catch { return null; } }
+        public static Bitmap Paper(int w, int h)
+        {
+            if (paper != null && paper.Width == w && paper.Height == h) return paper;
+            if (paperSrc == null) paperSrc = Res("paper.jpg");
+            if (rollSrc == null) rollSrc = Res("roll.png");
+            var bm = new Bitmap(Math.Max(1, w), Math.Max(1, h));
+            using (var g = Graphics.FromImage(bm))
+            {
+                g.Clear(Bg);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                int py0 = RollT - 6, py1 = h - RollB + 6;
+                if (paperSrc != null)
+                {
+                    int ph = py1 - py0;
+                    if (ph <= paperSrc.Height) g.DrawImage(paperSrc, new Rectangle(0, py0, w, ph), new Rectangle(0, 0, paperSrc.Width, ph), GraphicsUnit.Pixel);
+                    else g.DrawImage(paperSrc, new Rectangle(0, py0, w, ph));
+                }
+                else using (var b = new SolidBrush(Panel)) g.FillRectangle(b, 6, py0, w - 12, py1 - py0);
+                if (rollSrc != null)
+                {
+                    g.DrawImage(rollSrc, new Rectangle(0, 0, w, RollT));
+                    // sombra do papel saindo do rolo
+                    using (var b = new LinearGradientBrush(new Rectangle(0, RollT - 1, w, 8), Color.FromArgb(110, 30, 14, 2), Color.FromArgb(0, 30, 14, 2), 90f)) g.FillRectangle(b, 6, RollT - 1, w - 12, 8);
+                    using (var flip = (Bitmap)rollSrc.Clone()) { flip.RotateFlip(RotateFlipType.RotateNoneFlipY); g.DrawImage(flip, new Rectangle(0, h - RollB, w, RollB)); }
+                }
+            }
+            var old = paper; paper = bm; if (old != null) old.Dispose();
+            return paper;
+        }
+        public static void PaintPaper(Graphics g, Control c)
+        {
+            var f = c.FindForm();
+            if (f == null || paper == null || CompactNow) { using (var b = new SolidBrush(Panel)) g.FillRectangle(b, c.ClientRectangle); return; }
+            var o = f.PointToClient(c.PointToScreen(Point.Empty));
+            g.DrawImageUnscaled(paper, -o.X, -o.Y);
+        }
+        // 4.02: separador de tinta com um floreio no meio (no lugar das bordas dos cartões)
+        public static void Divider(Graphics g, float x0, float x1, float y)
+        {
+            float mid = (x0 + x1) / 2;
+            using (var pen = new Pen(Color.FromArgb(170, Line), 1.2f)) { g.DrawLine(pen, x0, y, mid - 12, y); g.DrawLine(pen, mid + 12, y, x1, y); }
+            using (var b = new SolidBrush(Color.FromArgb(200, Line)))
+            {
+                g.FillEllipse(b, mid - 3.5f, y - 3.5f, 7, 7);
+                g.FillPolygon(b, new[] { new PointF(mid - 11, y), new PointF(mid - 5, y - 2.5f), new PointF(mid - 5, y + 2.5f) });
+                g.FillPolygon(b, new[] { new PointF(mid + 11, y), new PointF(mid + 5, y - 2.5f), new PointF(mid + 5, y + 2.5f) });
+            }
+        }
 
         public static GraphicsPath Round(RectangleF r, float rad)
         {
@@ -74,7 +130,7 @@ namespace NvsHunting
         protected override void OnPaintBackground(PaintEventArgs e) { }
         protected override void OnPaint(PaintEventArgs e)
         {
-            using (var b = new SolidBrush(BackColor)) e.Graphics.FillRectangle(b, ClientRectangle);
+            Theme.PaintPaper(e.Graphics, this);   // 4.02: pergaminho atrás do Ao vivo
             if (Items.Count == 0) return;
             for (int i = Math.Max(0, TopIndex); i < Items.Count; i++)
             {
@@ -131,7 +187,7 @@ namespace NvsHunting
         public FlatButton()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-            Cursor = Cursors.Hand; Font = Theme.F(9f, FontStyle.Bold); BackColor = Color.Transparent;
+            Cursor = Cursors.Hand; Font = Theme.Serif(9f); BackColor = Color.Transparent;
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
@@ -143,7 +199,7 @@ namespace NvsHunting
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Color fill = !Enabled ? Theme.Panel : down ? ControlPaint.Dark(Accent, 0.1f) : hover ? Accent : Color.FromArgb(46, Accent);
-            Color fg = !Enabled ? Theme.Muted : (hover || down) ? Theme.Bg : Accent;
+            Color fg = !Enabled ? Theme.Muted : (hover || down) ? Theme.OnPill : Accent;
             using (var p = Theme.Round(r, 7))
             using (var b = new SolidBrush(fill))
             using (var pen = new Pen(Enabled ? Color.FromArgb(150, Accent) : Theme.Line))
@@ -182,7 +238,7 @@ namespace NvsHunting
             var track = SwitchRight ? new RectangleF(Width - 34, 4, 32, 16) : new RectangleF(1, 4, 30, 16);
             using (var p = Theme.Round(track, 8)) using (var b = new SolidBrush(on ? Theme.Fel : Theme.Line)) g.FillPath(b, p);
             float kx = on ? track.Right - 14 : track.X + 2;
-            using (var b = new SolidBrush(on ? Theme.Bg : Theme.Muted)) g.FillEllipse(b, kx, track.Y + 2, 12, 12);
+            using (var b = new SolidBrush(on ? Theme.OnPill : Theme.Panel2)) g.FillEllipse(b, kx, track.Y + 2, 12, 12);
             var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
             var tr = SwitchRight ? new RectangleF(0, 0, Width - 42, Height) : new RectangleF(38, 0, Width - 38, Height);
             using (var b = new SolidBrush(SwitchRight ? Theme.Sub : Theme.Text)) g.DrawString(Text, Font, b, tr, sf);
@@ -197,7 +253,7 @@ namespace NvsHunting
         public TabBtn()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-            Cursor = Cursors.Hand; BackColor = Color.Transparent; Font = Theme.F(9f, FontStyle.Bold);
+            Cursor = Cursors.Hand; BackColor = Color.Transparent; Font = Theme.Serif(10f);
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
@@ -208,8 +264,8 @@ namespace NvsHunting
             Color fill = Selected ? Theme.Sel : hover ? Color.FromArgb(30, Theme.Purple) : Color.Transparent;
             using (var p = Theme.Round(r, 8))
             {
-                if (fill.A > 0) using (var b = new SolidBrush(fill)) g.FillPath(b, p);
-                if (Sub.Length > 0) using (var pen = new Pen(Selected ? Color.FromArgb(150, Theme.Purple) : Theme.Line)) g.DrawPath(pen, p);
+                if (fill.A > 0) using (var b = new SolidBrush(Selected ? Color.FromArgb(110, fill) : fill)) g.FillPath(b, p);
+                if (Sub.Length > 0 || Selected) using (var pen = new Pen(Selected ? Theme.Text : Theme.Line, Selected ? 1.4f : 1f)) g.DrawPath(pen, p);
             }
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             using (var b = new SolidBrush(Selected ? Theme.SelText : Theme.Muted))
@@ -236,11 +292,10 @@ namespace NvsHunting
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            using (var b = new SolidBrush(Parent != null ? Parent.BackColor : Theme.Bg)) g.FillRectangle(b, ClientRectangle);
-            using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 10))
-            using (var b = new SolidBrush(Theme.Panel)) using (var pen = new Pen(Theme.Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+            Theme.PaintPaper(g, this);   // 4.02: sem caixa — o pergaminho com um floreio separando as seções
+            Theme.Divider(g, 6, Width - 6, 2.5f);
             if (Title.Length > 0)
-                using (var f = Theme.F(7.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(Title.ToUpperInvariant(), f, b, 11, 9);
+                using (var f = Theme.Serif(7.75f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(Title.ToUpperInvariant(), f, b, 11, 9);
             if (Right.Length > 0)
                 using (var f = Theme.F(7.25f)) using (var b = new SolidBrush(Theme.Dim))
                 {
@@ -414,7 +469,8 @@ namespace NvsHunting
         RouteMap routeMap;
 
         // 3.00: janela mais larga, no visual da prévia
-        const int W = 380, HeaderH = 48, NavY = 48, NavH = 42, Top0 = 100, CW = 352, LiveH = 720;
+        // 4.02: tudo desce RollT (rolo de cima) e a janela ganha o rolo de baixo (RollB)
+        const int RT = Theme.RollT, RB = Theme.RollB, W = 380, HeaderH = RT + 48, NavY = RT + 48, NavH = 42, Top0 = RT + 100, CW = 352, LiveH = 720 + RT + RB;
         // F7 marca buff, F8 marca pet, F9 iniciar/pausar, F10 parar, F6 print, F11 barra minimizada, F12 ponto da rota
         static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75, 0x7A, 0x7B };
         readonly bool[] hotRegistered = new bool[7], hotWasDown = new bool[7];
@@ -466,7 +522,7 @@ namespace NvsHunting
             btnReset.Font = Theme.F(7.5f, FontStyle.Bold);
             foreach (var bb in new[] { btnStart, btnPause, btnStop }) bb.Font = Theme.F(8.5f, FontStyle.Bold);
 
-            log.Bounds = new Rectangle(16, LogTop + 36, CW - 4, LiveH - 30 - (LogTop + 36) - 4);
+            log.Bounds = new Rectangle(16, LogTop + 36, CW - 4, LiveH - RB - 30 - (LogTop + 36) - 4);
             log.BorderStyle = BorderStyle.None;
             log.BackColor = Theme.Panel; log.ForeColor = Theme.Text;
             log.DrawMode = DrawMode.OwnerDrawVariable; log.Font = Theme.F(8.25f);
@@ -492,7 +548,8 @@ namespace NvsHunting
 
             foreach (var pnl in new[] { settings, routePanel, classPanel })
             {
-                pnl.Bounds = new Rectangle(14, Top0, CW, 200); pnl.BackColor = Theme.Bg; pnl.AutoScroll = false; pnl.Visible = false;
+                pnl.Bounds = new Rectangle(14, Top0, CW, 200); pnl.BackColor = Color.Transparent; pnl.AutoScroll = false; pnl.Visible = false;
+                pnl.Scroll += (s1, e1) => pnl.Invalidate(true);   // 4.02: fundo transparente (pergaminho) — redesenha ao rolar
                 var pp = pnl;
                 pp.HandleCreated += (s0, e0) => { try { Native.SetWindowTheme(pp.Handle, "DarkMode_Explorer", null); } catch { } };
                 Controls.Add(pnl);
@@ -561,7 +618,7 @@ namespace NvsHunting
             if (panel != null)
             {
                 // 3.00: cabe na tela; se não couber (Ajustes em tela baixa), o painel rola
-                int contentH = Math.Max(40, ContentBottom(panel) - panel.AutoScrollPosition.Y), maxH = wa.Height - Top0 - 34 - 2;
+                int contentH = Math.Max(40, ContentBottom(panel) - panel.AutoScrollPosition.Y), maxH = wa.Height - Top0 - 34 - RB - 2;
                 if (contentH > maxH)
                 {
                     // 3.03: só a barra de cima para baixo — o painel fica 17 px mais largo (cabe a barra) e a lateral é desligada
@@ -577,7 +634,7 @@ namespace NvsHunting
             tabLive.Selected = tab == 0; tabSet.Selected = tab == 1; tabRoute.Selected = tab == 2; tabClass.Selected = tab == 3;
             foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Invalidate();
             if (compact) return;
-            int newH = panel == null ? LiveH : Math.Max(420, Top0 + panel.Height + 34);
+            int newH = panel == null ? LiveH : Math.Max(420 + RT + RB, Top0 + panel.Height + 34 + RB);
             newH = Math.Min(newH, wa.Height);
             if (ClientSize.Height != newH)
             {
@@ -669,7 +726,7 @@ namespace NvsHunting
         {
             var outer = settings;
             // modo
-            var mode = new Panel { Left = 0, Top = 0, Width = CW, Height = 48, BackColor = Theme.Bg };
+            var mode = new Panel { Left = 0, Top = 0, Width = CW, Height = 48, BackColor = Color.Transparent };   // 4.02: pergaminho
             outer.Controls.Add(mode);
             int mw = (CW - 6) / 2;
             var mHunt = new TabBtn { Text = "Caçar sozinho", Sub = "puxa mob isolado", Bounds = new Rectangle(0, 0, mw, 46) };
@@ -1032,7 +1089,7 @@ namespace NvsHunting
             };
             rClear.Click += (s2, e2) => { cfg.Route = ""; cfg.SyncNamedRoute(); bot.ReloadRoute(); ShowRoute(); AddLog("Rota: pontos apagados — marque de novo com F12 dentro do WoW", LogKind.Info); };
             host.Controls.Add(rUndo); host.Controls.Add(rClear);
-            routeList = new Panel { Left = 1, Top = 34, Width = CW - 2, Height = 10, BackColor = Theme.Panel };
+            routeList = new Panel { Left = 1, Top = 34, Width = CW - 2, Height = 10, BackColor = Color.Transparent };   // 4.02: pergaminho
             host.Controls.Add(routeList);
             host = settings;
             showSel();
@@ -1231,7 +1288,6 @@ namespace NvsHunting
         void DrawLog(object sender, DrawItemEventArgs e)
         {
             var g = e.Graphics;
-            using (var bg = new SolidBrush(Theme.Panel)) g.FillRectangle(bg, e.Bounds);
             if (e.Index < 0 || e.Index >= log.Items.Count) return;
             var it = (LogLine)log.Items[e.Index];
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
@@ -1331,53 +1387,53 @@ namespace NvsHunting
         }
 
 
+        // 4.02: o pergaminho é o fundo da janela (os painéis transparentes e os cartões mostram o pedaço deles)
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (compact) { base.OnPaintBackground(e); return; }
+            e.Graphics.DrawImageUnscaled(Theme.Paper(ClientSize.Width, ClientSize.Height), 0, 0);
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             if (compact) { PaintCompact(g); return; }
-            if (!dwmRound) using (var p = Theme.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), WinRadius - 0.5f)) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
-            // título
-            DrawLogo(g, 14, 13, 22);
-            float tx = 42;
-            using (var f = Theme.Num(13f)) using (var b = new SolidBrush(Theme.Text)) { g.DrawString("Nvs Hunting", f, b, tx, 10); tx += g.MeasureString("Nvs Hunting", f).Width + 2; }
-            using (var f = Theme.F(7.5f))
-            {
-                string v = Program.Version + (Program.Teste ? " TESTE" : ""); var sz = g.MeasureString(v, f);
-                var vr = new RectangleF(tx, 15, sz.Width + 6, 18);
-                using (var p = Theme.Round(vr, 6)) using (var b = new SolidBrush(Theme.Panel2)) g.FillPath(b, p);
-                using (var b = new SolidBrush(Theme.Muted)) g.DrawString(v, f, b, vr.X + 3, vr.Y + 2);
-            }
-            closeRect = new Rectangle(W - 14 - 28, 10, 28, 28); minRect = new Rectangle(closeRect.X - 34, 10, 28, 28);
-            pinRect = new Rectangle(minRect.X - 34, 10, 28, 28); compactRect = new Rectangle(pinRect.X - 34, 10, 28, 28);
-            using (var f = Theme.Icons(9.5f))
+            // botões no rolo de cima (tinta): barra minimizada · fixar · minimizar · fechar
+            int by0 = (RT - 26) / 2;
+            closeRect = new Rectangle(W - 22 - 26, by0, 26, 26); minRect = new Rectangle(closeRect.X - 30, by0, 26, 26);
+            pinRect = new Rectangle(minRect.X - 30, by0, 26, 26); compactRect = new Rectangle(pinRect.X - 30, by0, 26, 26);
+            using (var f = Theme.Icons(10f))
             {
                 var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                foreach (var r in new[] { compactRect, pinRect, minRect, closeRect })
-                    using (var p = Theme.Round(r, 8)) using (var b = new SolidBrush(Theme.Panel2)) g.FillPath(b, p);
-                using (var b = new SolidBrush(cfg.TopMost ? Theme.Fel : Theme.Sub)) g.DrawString(cfg.TopMost ? "\uE840" : "\uE718", f, b, pinRect, sf);   // alfinete
-                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("", f, b, compactRect, sf);   // barra minimizada
-                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("\uE921", f, b, minRect, sf);   // minimizar
-                using (var b = new SolidBrush(Theme.Sub)) g.DrawString("\uE8BB", f, b, closeRect, sf);   // fechar
+                Color ink = Color.FromArgb(70, 34, 8);
+                using (var b = new SolidBrush(cfg.TopMost ? Theme.Red : ink)) g.DrawString(cfg.TopMost ? "\uE840" : "\uE718", f, b, pinRect, sf);   // alfinete (vermelho = fixado)
+                using (var b = new SolidBrush(ink)) g.DrawString("", f, b, compactRect, sf);   // barra minimizada
+                using (var b = new SolidBrush(ink)) g.DrawString("\uE921", f, b, minRect, sf);   // minimizar
+                using (var b = new SolidBrush(ink)) g.DrawString("\uE8BB", f, b, closeRect, sf);   // fechar
             }
-            using (var pen = new Pen(Theme.Line2)) g.DrawLine(pen, 1, HeaderH, W - 2, HeaderH);
-            using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 1, NavY + 1, W - 2, NavH);
+            // título (no papel, logo abaixo do rolo)
+            DrawLogo(g, 16, RT + 12, 22);
+            float tx = 44;
+            using (var f = Theme.Num(15f)) using (var b = new SolidBrush(Theme.Text)) { g.DrawString("Nvs Hunting", f, b, tx, RT + 6); tx += g.MeasureString("Nvs Hunting", f).Width + 6; }
+            using (var f = Theme.Serif(8f, FontStyle.Regular)) using (var b = new SolidBrush(Theme.Muted))
+                g.DrawString("v" + Program.Version + (Program.Teste ? " TESTE" : ""), f, b, tx, RT + 15);
+            if (tab != 0) Theme.Divider(g, 16, W - 16, Top0 - 5);
             if (tab == 0) PaintHunt(g);
             string foot = tab == 2 ? "F12 dentro do WoW marca onde você está como próximo ponto" : "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
             using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Dim))
-                g.DrawString(foot, f, b, new RectangleF(0, Height - 22, W, 16), new StringFormat { Alignment = StringAlignment.Center });
+                g.DrawString(foot, f, b, new RectangleF(0, Height - RB - 20, W, 16), new StringFormat { Alignment = StringAlignment.Center });
         }
 
         static void CardBg(Graphics g, RectangleF r, float rad = 12)
         {
-            // 3.88: cartão com leve degradê de cima para baixo (antes cor chapada) e borda mais suave
-            using (var p = Theme.Round(r, rad)) using (var b = new SolidBrush(Theme.Panel)) using (var pen = new Pen(Theme.Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+            // 4.02: pergaminho — sem caixa; só um floreio de tinta em cima da seção
+            Theme.Divider(g, r.X + 2, r.Right - 2, r.Y - 4);
         }
         static Color Lighter(Color c, int d) { return Color.FromArgb(c.A, Math.Min(255, c.R + d), Math.Min(255, c.G + d), Math.Min(255, c.B + d)); }
         // 3.88: título de seção com um tracinho na cor de destaque
         static void Section(Graphics g, string text, float x, float y)
         {
-            using (var f = Theme.F(7.25f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(text.ToUpperInvariant(), f, b, x + 3, y);
+            using (var f = Theme.Serif(7.75f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(text.ToUpperInvariant(), f, b, x + 3, y);
         }
 
         // 3.13 (pedido de 08/12: "a barra azul da mana indo e voltando"): o que a TELA mostra é a mediana do último 1 s
@@ -1485,7 +1541,7 @@ namespace NvsHunting
             double[] vals = { Steady("hp", sn.Hp, sn.Combat), Steady("mana", sn.Mana, sn.Combat), Steady("pet", sn.PetHp, sn.Combat), sn.TargetHp };
             Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
             // 3.88 (visual D): anéis com o número no meio, em vez de barras
-            Color[] rcols = { life(sn.Hp), Theme.Blue, Color.FromArgb(0xc0, 0x84, 0xfc), Theme.Red };
+            Color[] rcols = { life(sn.Hp), Theme.Blue, Color.FromArgb(0x6a, 0x3c, 0x8a), Theme.Red };   // 4.02: roxo escuro (tinta) no papel
             float slot = (CW - 20) / 4f;
             for (int i = 0; i < 4; i++)
             {
@@ -1552,12 +1608,12 @@ namespace NvsHunting
             {
                 float k = (float)(sinceXp / 2.5);
                 using (var f = Theme.F(8.5f + (k < 0.15f ? (0.15f - k) * 16 : 0), FontStyle.Bold))
-                using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), 213, 140, 255)))
+                using (var b = new SolidBrush(Color.FromArgb((int)(255 * (1 - k * k)), Theme.Purple)))
                     g.DrawString("+" + bot.LastXpGain, f, b, 14 + 2 * (tw + 6) + 24, TileTop + 2 - 10 * k);
             }
 
             // ---- ao vivo ----
-            CardBg(g, new RectangleF(14, LogTop, CW, LiveH - 30 - LogTop));
+            CardBg(g, new RectangleF(14, LogTop, CW, LiveH - RB - 30 - LogTop));
             Section(g, "Ao vivo", 22, LogTop + 11);
             string[] fl = { "Tudo", "Luta", "Rota", unseenWarn > 0 ? "Avisos " + Math.Min(99, unseenWarn) : "Avisos" };
             int[] fv = { 0, 1, 2, 4 };
@@ -1579,10 +1635,11 @@ namespace NvsHunting
         void Tile(Graphics g, int i, float tw, string label, string value, string extra, Color extraColor)
         {
             var r = new RectangleF(14 + i * (tw + 6), TileTop, tw, TileH);
-            CardBg(g, r, 10);
+            if (i == 0) Theme.Divider(g, 16, 14 + CW - 2, TileTop - 4);   // 4.02: um floreio só, e risquinhos de tinta entre os números
+            else using (var pen = new Pen(Color.FromArgb(110, Theme.Line))) g.DrawLine(pen, r.X - 3, r.Y + 8, r.X - 3, r.Bottom - 6);
 
             using (var f = Theme.F(6.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, f, b, r.X + 8, r.Y + 7);
-            using (var f = Theme.F(value.Length > 4 ? 10f : 12f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text))
+            using (var f = Theme.Num(value.Length > 4 ? 10.5f : 12.5f)) using (var b = new SolidBrush(Theme.Text))
             {
                 g.DrawString(value, f, b, r.X + 6, r.Y + 22);
                 if (extra.Length > 0)
@@ -1611,17 +1668,56 @@ namespace NvsHunting
         {
             // 3.88 (pedido de 15/12 12:22: "pode mudar as cores e o formato do minimizado também, sem perder informação"):
             // a régua usa a mesma paleta nova da janela grande (Theme.UseCompact fica guardado caso ele queira o roxo de volta)
-            PaintCompactInner(g, transparent);
+            // 4.02: a régua tem a paleta dela (preto + ouro); a janela volta para o pergaminho logo depois
+            Theme.UseCompact();
+            try { PaintCompactInner(g, transparent); } finally { Theme.UseMain(); }
         }
         // 3.88 (pedido de 15/12 12:36–12:41, opção "E" do quadro): régua FLUTUANDO sobre o jogo — blocos soltos com o jogo
         // aparecendo entre eles, anéis de vida/mana/pet sem fundo, menor (56 px) e centralizada, terminando antes dos buffs.
         // Nada de informação saiu: estado·tempo, ponto, rota, mapinha, passo + 3 linhas, vida/mana/pet, EXP/h, Mobs/h, Upa em,
         // EXP, Mobs, Buff. Pixels transparentes deixam o clique passar para o WoW.
         public const int FloatW = 840, FloatH = 56;
-        static readonly Color ChipBg = Color.FromArgb(208, 13, 18, 32), ChipLine = Color.FromArgb(30, 255, 255, 255);
+        // 4.02 (opção B, 15/12 21:00): bloco preto translúcido com moldura dupla dourada e rebites nos cantos
+        static readonly Color ChipBg = Color.FromArgb(172, 8, 6, 4), ChipGold = Color.FromArgb(236, 196, 150, 72), ChipGold2 = Color.FromArgb(200, 120, 86, 36);
         static void Chip(Graphics g, RectangleF r)
         {
-            using (var p = Theme.Round(r, 11)) using (var b = new SolidBrush(ChipBg)) using (var pen = new Pen(ChipLine)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+            using (var p = Theme.Round(r, 7)) using (var b = new SolidBrush(ChipBg)) using (var pen = new Pen(ChipGold, 1.6f)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+            var ri = RectangleF.Inflate(r, -3f, -3f);
+            using (var p = Theme.Round(ri, 5)) using (var pen = new Pen(ChipGold2, 1f)) g.DrawPath(pen, p);
+            using (var b = new SolidBrush(Color.FromArgb(255, 214, 170, 88))) using (var pen = new Pen(Color.FromArgb(255, 90, 60, 20), 0.8f))
+                foreach (var c in new[] { new PointF(r.X + 3.5f, r.Y + 3.5f), new PointF(r.Right - 3.5f, r.Y + 3.5f), new PointF(r.X + 3.5f, r.Bottom - 3.5f), new PointF(r.Right - 3.5f, r.Bottom - 3.5f) })
+                { g.FillEllipse(b, c.X - 2f, c.Y - 2f, 4, 4); g.DrawEllipse(pen, c.X - 2f, c.Y - 2f, 4, 4); }
+        }
+        // 4.02: orbe de vidro com aro dourado — o "líquido" desce conforme a porcentagem (régua)
+        static void Orb(Graphics g, float cx, float cy, float size, double v, Color col, float fontPt)
+        {
+            float r = size / 2 - 2;
+            var rc = new RectangleF(cx - r, cy - r, 2 * r, 2 * r);
+            using (var clip = new GraphicsPath())
+            {
+                clip.AddEllipse(rc);
+                var old = g.Clip; g.SetClip(clip, CombineMode.Intersect);
+                using (var b = new SolidBrush(Color.FromArgb(225, 16, 12, 8))) g.FillEllipse(b, rc);
+                if (v > 0)
+                {
+                    float lvl = rc.Bottom - rc.Height * (float)Math.Min(1, v);
+                    var lr = new RectangleF(rc.X, lvl, rc.Width, rc.Bottom - lvl + 1);
+                    using (var b = new LinearGradientBrush(new RectangleF(rc.X - 1, rc.Y - 1, rc.Width + 2, rc.Height + 2), ControlPaint.Light(col, 0.35f), ControlPaint.Dark(col, 0.45f), 60f)) g.FillRectangle(b, lr);
+                    using (var pen = new Pen(Color.FromArgb(120, ControlPaint.LightLight(col)), 1f)) if (v < 0.99) g.DrawLine(pen, rc.X, lvl, rc.Right, lvl);
+                }
+                using (var hp = new GraphicsPath())
+                {
+                    var hr = new RectangleF(cx - r * 0.7f, cy - r * 0.85f, r * 1.0f, r * 0.62f);
+                    hp.AddEllipse(hr);
+                    using (var b = new PathGradientBrush(hp) { CenterColor = Color.FromArgb(150, 255, 255, 255), SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) } }) g.FillPath(b, hp);
+                }
+                g.Clip = old;
+            }
+            using (var pen = new Pen(Color.FromArgb(255, 70, 46, 14), 1f)) g.DrawEllipse(pen, RectangleF.Inflate(rc, 2.2f, 2.2f));
+            using (var pen = new Pen(Color.FromArgb(255, 212, 166, 80), 2.2f)) g.DrawEllipse(pen, rc);
+            string t = v >= 0 ? ((int)Math.Round(v * 100)).ToString() : "—";
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            using (var f = Theme.Num(fontPt)) Shadowed(g, t, f, Color.FromArgb(250, 236, 200), new RectangleF(cx - size / 2, cy - size / 2 + 1, size, size), sf);
         }
         static void Shadowed(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf)
         {
@@ -1633,8 +1729,9 @@ namespace NvsHunting
         {
             float r = size / 2 - stroke / 2 - 1;
             var rc = new RectangleF(cx - r, cy - r, 2 * r, 2 * r);
-            using (var b = new SolidBrush(Color.FromArgb(shadow ? 150 : 255, shadow ? Color.FromArgb(8, 12, 22) : Theme.Bg))) g.FillEllipse(b, rc);
-            using (var pen = new Pen(shadow ? Color.FromArgb(40, 255, 255, 255) : Theme.Line, stroke)) g.DrawEllipse(pen, rc);
+            if (shadow) using (var b = new SolidBrush(Color.FromArgb(150, 8, 12, 22))) g.FillEllipse(b, rc);
+            else using (var b = new SolidBrush(Color.FromArgb(60, 255, 244, 214))) g.FillEllipse(b, rc);   // 4.02: no papel, sem disco preto
+            using (var pen = new Pen(shadow ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(70, col), stroke)) g.DrawEllipse(pen, rc);
             if (v > 0) using (var pen = new Pen(col, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, rc, -90, (float)(360 * Math.Min(1, v)));
             string t = v >= 0 ? ((int)Math.Round(v * 100)).ToString() : "—";
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -1672,7 +1769,7 @@ namespace NvsHunting
             var sr = new RectangleF(x, top, 132, ch); Chip(g, sr);
             float ly = s3.Length > 0 ? top + 6 : top + 12;
             using (var f = Theme.F(6.75f, FontStyle.Bold)) using (var b = new SolidBrush(sc)) g.DrawString(s1, f, b, new RectangleF(sr.X + 10, ly, sr.Width - 14, 13), nowrap);
-            using (var f = Theme.F(8f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(s2, f, b, new RectangleF(sr.X + 10, ly + 13, sr.Width - 14, 15), nowrap);
+            using (var f = Theme.Serif(8.5f)) using (var b = new SolidBrush(Theme.Text)) g.DrawString(s2, f, b, new RectangleF(sr.X + 10, ly + 13, sr.Width - 14, 15), nowrap);
             if (s3.Length > 0) using (var f = Theme.F(7.25f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(s3, f, b, new RectangleF(sr.X + 10, ly + 28, sr.Width - 14, 14), nowrap);
             x = sr.Right + gap;
 
@@ -1690,7 +1787,7 @@ namespace NvsHunting
                 var old = g.Clip; g.SetClip(new RectangleF(ar.X + 8, ar.Y, ar.Width - 14, ar.Height));
                 string step = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
                 bool restLine = step.StartsWith("Descansando") || step.StartsWith("Aguardando o WoW");
-                using (var f = Theme.Num(8.75f)) using (var b = new SolidBrush(restLine ? Theme.Amber : Theme.Text)) g.DrawString(step, f, b, new RectangleF(ar.X + 10, top + 3, ar.Width - 16, 15), nowrap);
+                using (var f = Theme.Serif(8.75f)) using (var b = new SolidBrush(restLine ? Theme.Amber : Theme.Text)) g.DrawString(step, f, b, new RectangleF(ar.X + 10, top + 3, ar.Width - 16, 15), nowrap);
                 using (var f = Theme.F(6.75f))
                     for (int i = 0; i < 3 && i < allLog.Count; i++)
                     {
@@ -1704,12 +1801,12 @@ namespace NvsHunting
             // anéis: você · mana · pet (sem fundo, por cima do jogo)
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
             double[] vals = { Steady("hp", sn.Hp, sn.Combat), Steady("mana", sn.Mana, sn.Combat), Steady("pet", sn.PetHp, sn.Combat) };
-            Color[] cols = { life(sn.Hp), Theme.Blue, Color.FromArgb(0xc0, 0x84, 0xfc) };
+            Color[] cols = { sn.Hp >= 0.25 || sn.Hp < 0 ? Color.FromArgb(40, 150, 50) : Color.FromArgb(190, 40, 30), Color.FromArgb(40, 90, 200), Color.FromArgb(130, 60, 170) };   // 4.02: verde/azul/roxo dos orbes (vida vermelha abaixo de 25%)
             float rs = 42;
             for (int i = 0; i < 3; i++)
             {
                 double v = vals[i] >= 0 ? Anim.Ease("c" + i, vals[i], 7) : -1;
-                Ring(g, x + rs / 2, H / 2, rs, 4, v, cols[i], true, 8f);
+                Orb(g, x + rs / 2, H / 2, rs, v, cols[i], 8.5f);   // 4.02: orbe de vidro
                 x += rs + 5;
             }
             x += gap - 3;
@@ -2004,7 +2101,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.01";
+        public const string Version = "4.02";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
