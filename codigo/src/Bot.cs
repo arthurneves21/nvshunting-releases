@@ -3825,6 +3825,18 @@ namespace NvsHunting
             ClassData cd;
             all.TryGetValue(cfg.ClassSel, out cd);
             if (cd == null) { Log("Classe e magias: ainda não li a lista do " + SpellBook.NameOf(cfg.ClassSel) + " (dê /reload no WoW com o addon NvsBeacon)", LogKind.Info); return; }
+            // 4.04 (pedido de 15/12 21:18: "o Uivo, que tinha atalho, quando abri não tinha mais"): o config.ini dele às 21:17
+            // estava com Canalizar (ALT+2), Conversão de Vida (5), Criar pedra (ALT+6) e Pet (ALT+3) VAZIOS, mas a lista de
+            // magias (SpellBinds) inteira — as teclas que o bot usa só eram copiadas da lista quando a caixa de magias abria.
+            // Agora toda vez que a caçada começa a lista é a fonte: copia as teclas dela (o mesmo "Aplicar" da caixa).
+            try
+            {
+                string before = cfg.KeyChannel + "|" + cfg.KeyLifeTap + "|" + cfg.KeyMakeStone + "|" + cfg.KeyPet + "|" + cfg.KeyHowl + "|" + cfg.KeyControl;
+                SpellBook.Apply(cfg, cfg.ClassSel, cd);
+                string after = cfg.KeyChannel + "|" + cfg.KeyLifeTap + "|" + cfg.KeyMakeStone + "|" + cfg.KeyPet + "|" + cfg.KeyHowl + "|" + cfg.KeyControl;
+                if (after != before) { cfg.Save(); Log("Teclas das magias conferidas com a lista da aba Classe (algumas estavam vazias e voltaram)", LogKind.Info); }
+            }
+            catch { }
             // 3.21/3.23: as teclas do Drenar Alma e do Drenar Vida saem das magias ligadas em "Fim do mob" (pelo nome da magia),
             // sem depender do que estava gravado antes (a 3.21 podia trocar uma pela outra em config antiga)
             {

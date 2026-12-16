@@ -577,6 +577,16 @@ namespace NvsHunting
                 pp.HandleCreated += (s0, e0) => { try { Native.SetWindowTheme(pp.Handle, "DarkMode_Explorer", null); } catch { } };
                 Controls.Add(pnl);
             }
+            // 4.04: ao abrir, as teclas que o bot usa saem da lista de magias (algumas tinham ficado vazias no config)
+            try
+            {
+                if (!string.IsNullOrEmpty(cfg.ClassSel))
+                {
+                    var allc = Catalog.Merge(SpellBook.Load(SpellBook.WowDirs(cfg))); ClassData cdc;
+                    if (allc.TryGetValue(cfg.ClassSel, out cdc) && cdc != null) { SpellBook.Apply(cfg, cfg.ClassSel, cdc); cfg.Save(); }
+                }
+            }
+            catch { }
             BuildSettings();
             BuildRoute();
             BuildClass();
@@ -2125,7 +2135,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.03";
+        public const string Version = "4.04";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
