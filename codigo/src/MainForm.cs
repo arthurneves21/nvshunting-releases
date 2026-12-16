@@ -97,9 +97,20 @@ namespace NvsHunting
             var bm = new Bitmap(Math.Max(1, w), Math.Max(1, h), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bm))
             {
-                g.Clear(Bg);   // 4.09b: abas de configuração = fundo escuro liso com fumaça (a Caçada é flutuante, sem fundo)
+                g.Clear(Bg);
                 if (paperSrc != null)
-                    using (var tb = new TextureBrush(paperSrc, new Rectangle(40, 120, 300, 540))) { tb.WrapMode = WrapMode.TileFlipXY; g.FillRectangle(tb, 0, 0, w, h); }
+                {
+                    // 4.10: moldura roxa (frame_win.png) — cantos/ornamento em cima e embaixo fixos, o meio estica
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    int sw = paperSrc.Width, sh = paperSrc.Height, band = Math.Min(110, Math.Min(sh, h) / 2);
+                    using (var ia = new System.Drawing.Imaging.ImageAttributes())
+                    {
+                        ia.SetWrapMode(WrapMode.TileFlipXY);
+                        g.DrawImage(paperSrc, new Rectangle(0, 0, w, band), 0, 0, sw, band, GraphicsUnit.Pixel, ia);
+                        g.DrawImage(paperSrc, new Rectangle(0, band, w, h - 2 * band), 0, band, sw, sh - 2 * band, GraphicsUnit.Pixel, ia);
+                        g.DrawImage(paperSrc, new Rectangle(0, h - band, w, band), 0, sh - band, sw, band, GraphicsUnit.Pixel, ia);
+                    }
+                }
             }
             var old = paper; paper = bm; paperSig = sig; if (old != null) old.Dispose();
             return paper;
@@ -373,7 +384,8 @@ namespace NvsHunting
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            Theme.PaintPaper(g, this);   // 4.09: a caixa do cartão já está no fundo (MainForm.Boxes)
+            Theme.PaintPaper(g, this);
+            Theme.Divider(g, 6, Width - 6, 2.5f);
             if (Title.Length > 0)
                 using (var f = Theme.Serif(7.75f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(Title.ToUpperInvariant(), f, b, 11, 9);
             if (Right.Length > 0)
@@ -1543,7 +1555,7 @@ namespace NvsHunting
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             if (compact) { base.OnPaintBackground(e); return; }
-            try { e.Graphics.DrawImageUnscaled(Theme.Paper(ClientSize.Width, ClientSize.Height, Boxes()), 0, 0); }
+            try { e.Graphics.DrawImageUnscaled(Theme.Paper(ClientSize.Width, ClientSize.Height, null), 0, 0); }
             catch { using (var b = new SolidBrush(Theme.Panel)) e.Graphics.FillRectangle(b, ClientRectangle); }   // 4.03: sem textura, papel liso
         }
         protected override void OnPaint(PaintEventArgs e)
@@ -1570,7 +1582,9 @@ namespace NvsHunting
             using (var f = Theme.Num(15f)) using (var b = new SolidBrush(Theme.Text)) { g.DrawString("Nvs Hunting", f, b, tx, RT + 6); tx += g.MeasureString("Nvs Hunting", f).Width + 6; }
             using (var f = Theme.Serif(8f, FontStyle.Regular)) using (var b = new SolidBrush(Theme.Muted))
                 g.DrawString("v" + Program.Version + (Program.Teste ? " TESTE" : ""), f, b, tx, RT + 15);
+            if (tab != 0) Theme.Divider(g, 16, W - 16, Top0 - 5);
             if (tab == 0) PaintHunt(g);
+            try { FrameFx(g); } catch { }
             string foot = tab == 2 ? "F12 dentro do WoW marca onde você está como próximo ponto" : "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
             using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Dim))
                 g.DrawString(foot, f, b, new RectangleF(0, Height - RB - 20, W, 16), new StringFormat { Alignment = StringAlignment.Center });
@@ -1579,7 +1593,7 @@ namespace NvsHunting
 
         static void CardBg(Graphics g, RectangleF r, float rad = 12)
         {
-            // 4.09: a caixa está no fundo (Boxes)
+            Theme.Divider(g, r.X + 2, r.Right - 2, r.Y - 4);
         }
         static Color Lighter(Color c, int d) { return Color.FromArgb(c.A, Math.Min(255, c.R + d), Math.Min(255, c.G + d), Math.Min(255, c.B + d)); }
         // 3.88: título de seção com um tracinho na cor de destaque
@@ -1694,17 +1708,22 @@ namespace NvsHunting
             Color[] cols = { life(sn.Hp), Theme.Blue, life(sn.PetHp), Theme.Red };
             // 3.88 (visual D): anéis com o número no meio, em vez de barras
             Color[] rcols = { life(sn.Hp), Theme.Blue, Color.FromArgb(0xa8, 0x70, 0xf0), Theme.Red };   // 4.08: roxo vivo no fundo escuro
+            Color[] pcols = { Color.FromArgb(205, 32, 32), Color.FromArgb(40, 100, 225), Color.FromArgb(140, 60, 195), Color.FromArgb(70, 66, 78) };
             float slot = (CW - 20) / 4f;
             for (int i = 0; i < 4; i++)
             {
-                float cxr = 14 + 10 + slot * i + slot / 2, cyr = FightTop + 58;
+                float cxr = 14 + 10 + slot * i + slot / 2, cyr = FightTop + 62;
                 double v = vals[i] >= 0 ? Anim.Ease("f" + i, vals[i], 7) : -1;
-                Ring(g, cxr, cyr, 50, 5.5f, v, rcols[i], false, 10f);
+                // 4.10 (vídeo de referência dele): poções no lugar dos anéis — vida vermelha, mana azul (com relâmpago), pet roxo, mob escuro
+                var gs = g.Save();
+                g.TranslateTransform(cxr - 22 * 1.2f, cyr - 33 * 1.2f); g.ScaleTransform(1.2f, 1.2f);
+                Potion(g, 0, 0, v, pcols[i], i == 1, 9f);
+                g.Restore(gs);
                 using (var f = Theme.F(6.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted))
-                    g.DrawString(names[i].ToUpperInvariant(), f, b, new RectangleF(cxr - 30, cyr + 26, 60, 12), new StringFormat { Alignment = StringAlignment.Center });
+                    g.DrawString(names[i].ToUpperInvariant(), f, b, new RectangleF(cxr - 30, cyr + 30, 60, 12), new StringFormat { Alignment = StringAlignment.Center });
             }
             // tempos estimados + pedra
-            float ty = FightTop + 106, tx2 = 25;
+            float ty = FightTop + 110, tx2 = 25;
             Action<string, Color, bool> run = (t, c, bold) =>
             {
                 using (var f = Theme.F(8f, bold ? FontStyle.Bold : FontStyle.Regular)) using (var b = new SolidBrush(c))
@@ -1720,7 +1739,7 @@ namespace NvsHunting
             }
             if (!string.IsNullOrEmpty(cfg.KeyStone)) run(bot.StoneReady ? "  Pedra pronta." : "  Pedra em espera.", bot.StoneReady ? Theme.Sub : Theme.Muted, false);
             // debuffs no mob
-            float cx = 25, cyy = FightTop + 124;
+            float cx = 25, cyy = FightTop + 128;
             var keys = bot.DebuffKeys; var on = bot.DebuffsOn;
             using (var f = Theme.F(7.5f))
                 foreach (var k in keys)
@@ -1787,7 +1806,8 @@ namespace NvsHunting
         void Tile(Graphics g, int i, float tw, string label, string value, string extra, Color extraColor)
         {
             var r = new RectangleF(14 + i * (tw + 6), TileTop, tw, TileH);
-            if (i > 0) using (var pen = new Pen(Color.FromArgb(110, Theme.Line))) g.DrawLine(pen, r.X - 3, r.Y + 8, r.X - 3, r.Bottom - 6);
+            if (i == 0) Theme.Divider(g, 16, 14 + CW - 2, TileTop - 4);
+            else using (var pen = new Pen(Color.FromArgb(110, Theme.Line))) g.DrawLine(pen, r.X - 3, r.Y + 8, r.X - 3, r.Bottom - 6);
 
             using (var f = Theme.F(6.75f, FontStyle.Bold)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(label, f, b, r.X + 8, r.Y + 7);
             using (var f = Theme.Num(value.Length > 4 ? 10.5f : 12.5f)) using (var b = new SolidBrush(Theme.Text))
@@ -2202,11 +2222,72 @@ namespace NvsHunting
             }
         }
 
+        // ---------------- 4.10: moldura viva ----------------
+        // Pedido de 16/12 20:47 (vídeo de outra IA, "em vez de verde, põe roxo; essas bolinhas em volta, que sejam raios"):
+        // fumaça roxa subindo pelas laterais, brilho da moldura pulsando e raios correndo pela moldura de vez em quando.
+        Rectangle[] FxStrips()
+        {
+            int h = ClientSize.Height;
+            return new[] { new Rectangle(0, 0, 22, h), new Rectangle(W - 22, 0, 22, h), new Rectangle(0, 0, W, RT), new Rectangle(0, h - RB, W, RB) };
+        }
+        void FrameFx(Graphics g)
+        {
+            int h = ClientSize.Height; double t = Anim.T / 1000.0;
+            var old = g.Clip;
+            using (var rg = new Region(Rectangle.Empty)) { foreach (var r in FxStrips()) rg.Union(r); g.SetClip(rg, CombineMode.Intersect); }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // brilho da moldura pulsando (roxo)
+            float pulse = 0.5f + 0.5f * (float)Math.Sin(t * 1.7);
+            using (var pen = new Pen(Color.FromArgb((int)(40 + 50 * pulse), 170, 110, 255), 3f)) g.DrawRectangle(pen, 7, 25, W - 15, h - 52);
+            using (var pen = new Pen(Color.FromArgb((int)(20 + 30 * pulse), 170, 110, 255), 7f)) g.DrawRectangle(pen, 7, 25, W - 15, h - 52);
+            // fumaça subindo nas laterais
+            for (int i = 0; i < 10; i++)
+            {
+                double per = 5 + (i % 4), ph = (t / per + i * 0.137) % 1.0;
+                bool left = i % 2 == 0;
+                float x = (left ? 9 : W - 9) + (float)Math.Sin(t * 0.9 + i) * 5, y = (float)(h - 30 - ph * (h - 70));
+                float rr = 8 + 10 * (float)ph; int a = (int)(55 * Math.Sin(ph * Math.PI));
+                using (var gp = new GraphicsPath())
+                {
+                    gp.AddEllipse(x - rr, y - rr * 1.6f, rr * 2, rr * 3.2f);
+                    using (var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(a, 160, 100, 240), SurroundColors = new[] { Color.FromArgb(0, 120, 60, 200) } }) g.FillPath(pb, gp);
+                }
+            }
+            // raios correndo pela moldura (1 a cada ~2,6 s, às vezes 2)
+            double per2 = 2.6; int n = (int)(t / per2); double k = t % per2;
+            var rnd = new Random(n * 7919 + 3);
+            int cnt = rnd.NextDouble() < 0.3 ? 2 : 1;
+            for (int b = 0; b < cnt; b++)
+            {
+                double kb = k - b * 0.2; if (kb < 0 || kb > 0.6) continue;
+                int side = rnd.Next(4);
+                float len = 60 + (float)rnd.NextDouble() * 140;
+                PointF a, e;
+                if (side < 2) { float x = side == 0 ? 8 : W - 8, y0 = 40 + (float)rnd.NextDouble() * (h - 80 - len); a = new PointF(x, y0); e = new PointF(x + (float)(rnd.NextDouble() - 0.5) * 8, y0 + len); }
+                else { float y = side == 2 ? 26 : h - 26, x0 = 20 + (float)rnd.NextDouble() * (W - 40 - Math.Min(len, W - 60)); a = new PointF(x0, y); e = new PointF(x0 + Math.Min(len, W - 60), y + (float)(rnd.NextDouble() - 0.5) * 6); }
+                if (rnd.Next(2) == 0) { var tmp = a; a = e; e = tmp; }
+                float grow = (float)Math.Min(1, kb / 0.1);
+                float alpha = kb < 0.1 ? 1f : kb < 0.15 ? 0.3f : kb < 0.24 ? 1f : kb < 0.29 ? 0.35f : (float)Math.Max(0, 1 - (kb - 0.29) / 0.31) * 0.85f;
+                Color c = rnd.NextDouble() < 0.3 ? Color.FromArgb(225, 205, 255) : Color.FromArgb(190, 150, 255);
+                var main = BoltPath(a, e, 10, new Random(n * 31 + b * 7 + (kb < 0.24 ? 0 : 1)));
+                int cut = Math.Max(2, (int)(main.Count * grow));
+                DrawBolt(g, main.GetRange(0, cut), c, 0.6f, alpha);
+                for (int j = 0; j < 2; j++)
+                {
+                    int at = (int)(main.Count * (0.2 + rnd.NextDouble() * 0.6)); if (at >= cut - 1) continue;
+                    var s0 = main[at]; float bl = 10 + (float)rnd.NextDouble() * 16;
+                    var dir = side < 2 ? new PointF((side == 0 ? 1 : -1) * bl, (float)(rnd.NextDouble() - 0.5) * bl) : new PointF((float)(rnd.NextDouble() - 0.5) * bl, (side == 2 ? 1 : -1) * bl * 0.6f);
+                    DrawBolt(g, BoltPath(s0, new PointF(s0.X + dir.X, s0.Y + dir.Y), 6, new Random(n * 97 + j + b)), c, 0.4f, alpha * 0.8f);
+                }
+            }
+            g.Clip = old;
+        }
+
         // ---------------- 4.09b: janela completa FLUTUANTE (aba Caçada) ----------------
         // Pedido de 16/12 20:05–20:09: sem fundo, sem bordas, letras nítidas, raios com vida, nada quadradão — "e a versão
         // completa?". A Caçada vira uma janela com transparência por pixel (como a régua): tudo desenhado aqui, os botões são
         // áreas clicáveis (floatHits). As abas de configuração continuam janelas normais (fundo escuro).
-        bool FloatLive { get { return tab == 0 && !compact; } }
+        bool FloatLive { get { return false; } }   // 4.10: a completa voltou a ter moldura (pedido de 16/12 20:47)
         readonly List<KeyValuePair<Rectangle, Action>> floatHits = new List<KeyValuePair<Rectangle, Action>>();
         Point mouseAt = new Point(-1, -1); int logScroll, floatTick;
         void Hit(Graphics g, RectangleF r, Action a)
@@ -2776,7 +2857,8 @@ namespace NvsHunting
         {
             if (WindowState == FormWindowState.Minimized) return;
             if (compact) { if (layered) RenderLayered(); else Invalidate(); return; }
-            if (layered) { if ((++floatTick & 1) == 0) RenderLayered(); return; }   // 4.09b: Caçada flutuante a ~30 quadros/s
+            if (layered) { if ((++floatTick & 1) == 0) RenderLayered(); return; }
+            if ((++floatTick & 1) == 0) foreach (var r in FxStrips()) Invalidate(r, false);   // 4.10: moldura viva a ~30 quadros/s
             if (tab != 0) return;
             bool run = bot.State == RunState.Running, moving = Anim.Moving;
             Anim.Moving = false;
@@ -2960,7 +3042,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.09";
+        public const string Version = "4.10";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
