@@ -97,20 +97,14 @@ namespace NvsHunting
             var bm = new Bitmap(Math.Max(1, w), Math.Max(1, h), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bm))
             {
-                g.Clear(Bg);
+                g.Clear(H(0x0e0d12));   // 4.12: sem moldura — fundo quase preto com a fumaça bem fraca, como a Caçada
                 if (paperSrc != null)
-                {
-                    // 4.10: moldura roxa (frame_win.png) — cantos/ornamento em cima e embaixo fixos, o meio estica
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    int sw = paperSrc.Width, sh = paperSrc.Height, band = Math.Min(110, Math.Min(sh, h) / 2);
                     using (var ia = new System.Drawing.Imaging.ImageAttributes())
                     {
-                        ia.SetWrapMode(WrapMode.TileFlipXY);
-                        g.DrawImage(paperSrc, new Rectangle(0, 0, w, band), 0, 0, sw, band, GraphicsUnit.Pixel, ia);
-                        g.DrawImage(paperSrc, new Rectangle(0, band, w, h - 2 * band), 0, band, sw, sh - 2 * band, GraphicsUnit.Pixel, ia);
-                        g.DrawImage(paperSrc, new Rectangle(0, h - band, w, band), 0, sh - band, sw, band, GraphicsUnit.Pixel, ia);
+                        var cm = new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.55f };
+                        ia.SetColorMatrix(cm); ia.SetWrapMode(WrapMode.TileFlipXY);
+                        g.DrawImage(paperSrc, new Rectangle(0, 0, w, h), 40, 120, 300, 540, GraphicsUnit.Pixel, ia);
                     }
-                }
             }
             var old = paper; paper = bm; paperSig = sig; if (old != null) old.Dispose();
             return paper;
@@ -385,7 +379,7 @@ namespace NvsHunting
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             Theme.PaintPaper(g, this);
-            Theme.Divider(g, 6, Width - 6, 2.5f);
+            using (var pen = new Pen(Color.FromArgb(40, 196, 160, 255), 1f)) g.DrawLine(pen, 10, 2.5f, Width - 10, 2.5f);   // 4.12: traço roxo bem leve
             if (Title.Length > 0)
                 using (var f = Theme.Serif(7.75f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(Title.ToUpperInvariant(), f, b, 11, 9);
             if (Right.Length > 0)
@@ -563,7 +557,8 @@ namespace NvsHunting
 
         // 3.00: janela mais larga, no visual da prévia
         // 4.02: tudo desce RollT (rolo de cima) e a janela ganha o rolo de baixo (RollB)
-        const int RT = Theme.RollT, RB = Theme.RollB, W = 380, HeaderH = RT + 48, NavY = RT + 48, NavH = 42, Top0 = RT + 100, CW = 352, LiveH = 720 + RT + RB;
+        const int RT = Theme.RollT, RB = Theme.RollB, W = 380, HeaderH = 72, NavY = RT + 48, NavH = 42, Top0 = 86,   // 4.12: cabeçalho igual ao da Caçada flutuante (abas = palavras)
+            CW = 352, LiveH = 720 + RT + RB;
         // F7 marca buff, F8 marca pet, F9 iniciar/pausar, F10 parar, F6 print, F11 barra minimizada, F12 ponto da rota
         static readonly int[] HotVk = { 0x76, 0x77, 0x78, 0x79, 0x75, 0x7A, 0x7B };
         readonly bool[] hotRegistered = new bool[7], hotWasDown = new bool[7];
@@ -717,7 +712,7 @@ namespace NvsHunting
             foreach (var bb in new Control[] { btnStart, btnPause, btnStop }) bb.Visible = live;
             btnDeath.Visible = live && deathVideo != null;
             btnReset.Visible = live;
-            foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Visible = !compact && !(tab == 0 && layered);
+            foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Visible = false;   // 4.12: abas = palavras desenhadas no cabeçalho
             settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; classPanel.Visible = tab == 3 && !compact;
             var panel = tab == 1 ? settings : tab == 2 ? routePanel : tab == 3 ? classPanel : null;
             var wa = Screen.FromControl(this).WorkingArea;
@@ -1564,28 +1559,12 @@ namespace NvsHunting
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             if (compact) { PaintCompact(g); return; }
-            // botões no rolo de cima (tinta): barra minimizada · fixar · minimizar · fechar
-            int by0 = RT + 5;   // 4.08: na linha do título (em cima fica a moldura)
-            closeRect = new Rectangle(W - 22 - 26, by0, 26, 26); minRect = new Rectangle(closeRect.X - 30, by0, 26, 26);
-            pinRect = new Rectangle(minRect.X - 30, by0, 26, 26); compactRect = new Rectangle(pinRect.X - 30, by0, 26, 26);
-            using (var f = Theme.Icons(10f))
-            {
-                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                Color ink = Theme.Sub;
-                using (var b = new SolidBrush(cfg.TopMost ? Theme.Red : ink)) g.DrawString(cfg.TopMost ? "\uE840" : "\uE718", f, b, pinRect, sf);   // alfinete (vermelho = fixado)
-                using (var b = new SolidBrush(ink)) g.DrawString("", f, b, compactRect, sf);   // barra minimizada
-                using (var b = new SolidBrush(ink)) g.DrawString("\uE921", f, b, minRect, sf);   // minimizar
-                using (var b = new SolidBrush(ink)) g.DrawString("\uE8BB", f, b, closeRect, sf);   // fechar
-            }
-            // título (no papel, logo abaixo do rolo)
-            DrawLogo(g, 16, RT + 12, 22);
-            float tx = 44;
-            using (var f = Theme.Num(15f)) using (var b = new SolidBrush(Theme.Text)) { g.DrawString("Nvs Hunting", f, b, tx, RT + 6); tx += g.MeasureString("Nvs Hunting", f).Width + 6; }
-            using (var f = Theme.Serif(8f, FontStyle.Regular)) using (var b = new SolidBrush(Theme.Muted))
-                g.DrawString("v" + Program.Version + (Program.Teste ? " TESTE" : ""), f, b, tx, RT + 15);
-            if (tab != 0) Theme.Divider(g, 16, W - 16, Top0 - 5);
+            floatHits.Clear();
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            PaintFloatHeader(g, W, Color.FromArgb(244, 236, 220), Color.FromArgb(214, 206, 192), Color.FromArgb(178, 170, 190), Color.FromArgb(242, 104, 92), Color.FromArgb(196, 160, 255));
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             if (tab == 0) PaintHunt(g);
-            try { FrameFx(g); } catch { }
+
             string foot = tab == 2 ? "F12 dentro do WoW marca onde você está como próximo ponto" : "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
             using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Dim))
                 g.DrawString(foot, f, b, new RectangleF(0, Height - RB - 20, W, 16), new StringFormat { Alignment = StringAlignment.Center });
@@ -2289,7 +2268,7 @@ namespace NvsHunting
         // completa?". A Caçada vira uma janela com transparência por pixel (como a régua): tudo desenhado aqui, os botões são
         // áreas clicáveis (floatHits). As abas de configuração continuam janelas normais (fundo escuro).
         bool FloatLive { get { return tab == 0 && !compact && !floatFailed; } }   // 4.11 (20:50): a Caçada flutuante é a escolhida
-        bool floatFailed; int floatTries; string floatErr;
+        bool floatFailed; int floatTries; string floatErr; DateTime hoverAt;
         readonly List<KeyValuePair<Rectangle, Action>> floatHits = new List<KeyValuePair<Rectangle, Action>>();
         Point mouseAt = new Point(-1, -1); int logScroll, floatTick;
         void Hit(Graphics g, RectangleF r, Action a)
@@ -2339,17 +2318,9 @@ namespace NvsHunting
             Glow(g, text, Theme.F(9.5f, FontStyle.Bold), fc, x0 + 18, r.Y + r.Height / 2 - 8);
             if (enabled) Hit(g, r, a);
         }
-        void PaintFloatFull(Graphics g)
+        // 4.12 (pedido de 16/12 20:54: "Rota, Classe e Ajustes mais parecidos com a aba Caçada"): o mesmo cabeçalho em todas
+        void PaintFloatHeader(Graphics g, float Wd, Color cream, Color soft, Color dim, Color red, Color violet)
         {
-            floatHits.Clear();
-            g.TextRenderingHint = TextRenderingHint.AntiAlias;
-            float Wd = Width, Hh = Height;
-            var st = bot.State; var sn = bot.Snap;
-            Color cream = Color.FromArgb(244, 236, 220), soft = Color.FromArgb(214, 206, 192), dim = Color.FromArgb(178, 170, 190);
-            Color green = Color.FromArgb(120, 230, 130), amber = Color.FromArgb(244, 192, 92), red = Color.FromArgb(242, 104, 92), violet = Color.FromArgb(196, 160, 255);
-            Color sc = st == RunState.Running ? green : st == RunState.Paused ? amber : red;
-            try { LocalBolts(g, new RectangleF(4, 4, Wd - 8, Hh - 8), 2); } catch { }
-
             // ---- título + ícones ----
             Hit(g, new RectangleF(8, 4, Wd - 150, 34), () => { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); });
             floatHits.RemoveAt(floatHits.Count - 1);   // o título só arrasta (cai no "arrastar" do clique)
@@ -2381,6 +2352,20 @@ namespace NvsHunting
                 int idx = ti[i]; Hit(g, r, () => { tab = idx; UpdateTabs(); });
                 tx += w + 26;
             }
+
+        }
+        void PaintFloatFull(Graphics g)
+        {
+            floatHits.Clear();
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            float Wd = Width, Hh = Height;
+            var st = bot.State; var sn = bot.Snap;
+            Color cream = Color.FromArgb(244, 236, 220), soft = Color.FromArgb(214, 206, 192), dim = Color.FromArgb(178, 170, 190);
+            Color green = Color.FromArgb(120, 230, 130), amber = Color.FromArgb(244, 192, 92), red = Color.FromArgb(242, 104, 92), violet = Color.FromArgb(196, 160, 255);
+            Color sc = st == RunState.Running ? green : st == RunState.Paused ? amber : red;
+            try { LocalBolts(g, new RectangleF(4, 4, Wd - 8, Hh - 8), 2); } catch { }
+
+            PaintFloatHeader(g, Wd, cream, soft, dim, red, violet);
 
             // ---- estado ----
             float y = 84;
@@ -2866,7 +2851,8 @@ namespace NvsHunting
                 if (++floatTries <= 3) { try { UpdateTabs(); } catch (Exception ex) { floatErr = ex.Message; } }
                 else { floatFailed = true; AddLog("Não consegui deixar a janela flutuante (" + (floatErr ?? "sem motivo") + ") — usando a janela com moldura. Me manda um print disso.", LogKind.Warn); UpdateTabs(); }
             }
-            if ((++floatTick & 1) == 0) foreach (var r in FxStrips()) Invalidate(r, false);   // 4.10: moldura viva a ~30 quadros/s
+            ++floatTick;
+            if (!layered && (DateTime.Now - hoverAt).TotalMilliseconds < 400) Invalidate(new Rectangle(0, 0, W, HeaderH), false);   // 4.12: brilho do mouse no cabeçalho
             if (tab != 0) return;
             bool run = bot.State == RunState.Running, moving = Anim.Moving;
             Anim.Moving = false;
@@ -2910,6 +2896,7 @@ namespace NvsHunting
                 foreach (var h in floatHits) if (h.Key.Contains(e.Location)) { h.Value(); RenderLayered(); return; }
                 Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); return;
             }
+            foreach (var h in floatHits.ToArray()) if (h.Key.Contains(e.Location)) { h.Value(); Invalidate(); return; }   // 4.12: cabeçalho novo
             if (compactRect.Contains(e.Location)) { SetCompact(true); return; }
             if (pinRect.Contains(e.Location)) { cfg.TopMost = !cfg.TopMost; cfg.Save(); overWow = null; KeepOverWow(); Invalidate(); return; }
             if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
@@ -2926,7 +2913,7 @@ namespace NvsHunting
         {
             base.OnMouseMove(e);
             mouseAt = e.Location;
-            if (layered && !compact) Cursor = floatHits.Any(h => h.Key.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+            if (!compact) { Cursor = floatHits.Any(h => h.Key.Contains(e.Location)) ? Cursors.Hand : Cursors.Default; if (e.Y < HeaderH) hoverAt = DateTime.Now; }
         }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); mouseAt = new Point(-1, -1); }
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -3051,7 +3038,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.11";
+        public const string Version = "4.12";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
