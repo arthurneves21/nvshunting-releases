@@ -60,13 +60,32 @@ namespace NvsHunting
         // 4.02: o pergaminho (papel + rolos) do tamanho da janela; controles pintam o pedaço que fica atrás deles
         public const int RollT = 34, RollB = 30;
         static Bitmap paperSrc, rollSrc, paper;
-        static Bitmap Res(string n) { try { using (var st = typeof(Theme).Assembly.GetManifestResourceStream(n)) return st == null ? null : new Bitmap(st); } catch { return null; } }
+        // 4.03 (print de 15/12 21:14: "Erro genérico de GDI+" e a janela com X vermelhos): o Bitmap feito direto do stream
+        // precisa do stream aberto para sempre (o JPEG é lido aos poucos) — o using fechava e o primeiro desenho estourava.
+        // Agora copia para um Bitmap próprio, independente do stream.
+        static Bitmap Res(string n)
+        {
+            try
+            {
+                using (var st = typeof(Theme).Assembly.GetManifestResourceStream(n))
+                {
+                    if (st == null) return null;
+                    using (var tmp = new Bitmap(st))
+                    {
+                        var copy = new Bitmap(tmp.Width, tmp.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        using (var g = Graphics.FromImage(copy)) g.DrawImage(tmp, new Rectangle(0, 0, tmp.Width, tmp.Height));
+                        return copy;
+                    }
+                }
+            }
+            catch { return null; }
+        }
         public static Bitmap Paper(int w, int h)
         {
             if (paper != null && paper.Width == w && paper.Height == h) return paper;
             if (paperSrc == null) paperSrc = Res("paper.jpg");
             if (rollSrc == null) rollSrc = Res("roll.png");
-            var bm = new Bitmap(Math.Max(1, w), Math.Max(1, h));
+            var bm = new Bitmap(Math.Max(1, w), Math.Max(1, h), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bm))
             {
                 g.Clear(Bg);
@@ -92,10 +111,14 @@ namespace NvsHunting
         }
         public static void PaintPaper(Graphics g, Control c)
         {
-            var f = c.FindForm();
-            if (f == null || paper == null || CompactNow) { using (var b = new SolidBrush(Panel)) g.FillRectangle(b, c.ClientRectangle); return; }
-            var o = f.PointToClient(c.PointToScreen(Point.Empty));
-            g.DrawImageUnscaled(paper, -o.X, -o.Y);
+            try
+            {
+                var f = c.FindForm();
+                if (f == null || paper == null || CompactNow) { using (var b = new SolidBrush(Panel)) g.FillRectangle(b, c.ClientRectangle); return; }
+                var o = f.PointToClient(c.PointToScreen(Point.Empty));
+                g.DrawImageUnscaled(paper, -o.X, -o.Y);
+            }
+            catch { using (var b = new SolidBrush(Panel)) g.FillRectangle(b, c.ClientRectangle); }   // 4.03: nunca derruba a janela
         }
         // 4.02: separador de tinta com um floreio no meio (no lugar das bordas dos cartões)
         public static void Divider(Graphics g, float x0, float x1, float y)
@@ -1391,7 +1414,8 @@ namespace NvsHunting
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             if (compact) { base.OnPaintBackground(e); return; }
-            e.Graphics.DrawImageUnscaled(Theme.Paper(ClientSize.Width, ClientSize.Height), 0, 0);
+            try { e.Graphics.DrawImageUnscaled(Theme.Paper(ClientSize.Width, ClientSize.Height), 0, 0); }
+            catch { using (var b = new SolidBrush(Theme.Panel)) e.Graphics.FillRectangle(b, ClientRectangle); }   // 4.03: sem textura, papel liso
         }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -2101,7 +2125,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.02";
+        public const string Version = "4.03";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
