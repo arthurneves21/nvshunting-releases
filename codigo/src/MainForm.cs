@@ -172,9 +172,11 @@ namespace NvsHunting
             {
                 gp.AddString(s, f.FontFamily, (int)f.Style, em, r, sf);
                 var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 3, 3), CombineMode.Intersect);
-                using (var pen = new Pen(Color.FromArgb(c.A * 60 / 255, 0, 0, 0), 4.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
+                using (var pen = new Pen(Color.FromArgb(c.A * 60 / 255, 0, 0, 0), 3.6f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
                 using (var pen = new Pen(Color.FromArgb(c.A * 220 / 255, 6, 5, 8), 2.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var b = new SolidBrush(c)) g.FillPath(b, gp);
+                var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using (var b = new SolidBrush(c)) g.DrawString(s, f, b, r, sf);
+                g.TextRenderingHint = th;
                 g.Clip = old;
             }
             g.SmoothingMode = sm;
@@ -2142,9 +2144,16 @@ namespace NvsHunting
                 else gp.AddString(s, f.FontFamily, (int)f.Style, em, new PointF(x, y), sf);
                 var old = g.Clip;
                 if (maxW > 0) g.SetClip(new RectangleF(x - 4, y - 4, maxW + 4, em * 1.6f + 8), CombineMode.Intersect);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 45 / 255, 0, 0, 0), 4.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 150 / 255, 0, 0, 0), 2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var b = new SolidBrush(c)) g.FillPath(b, gp);
+                using (var pen = new Pen(Color.FromArgb((int)c.A * 50 / 255, 0, 0, 0), 3.6f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
+                using (var pen = new Pen(Color.FromArgb((int)c.A * 210 / 255, 0, 0, 0), 2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
+                // 4.14 (print de 21:03: "ainda meio borrado"): a letra em si vai com DrawString + AntiAliasGridFit (alinhada aos pixels)
+                var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using (var b = new SolidBrush(c))
+                {
+                    if (maxW > 0) g.DrawString(s, f, b, new RectangleF(x, y, maxW, em * 1.5f), sf);
+                    else g.DrawString(s, f, b, x, y, sf);
+                }
+                g.TextRenderingHint = th;
                 g.Clip = old;
             }
         }
@@ -2329,11 +2338,14 @@ namespace NvsHunting
             Font f = fr; float em = f.SizeInPoints * 96f / 72f;
             using (var gp = new GraphicsPath())
             {
-                gp.AddString(s, f.FontFamily, (int)f.Style, em, r, new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord });
+                var wsf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord };
+                gp.AddString(s, f.FontFamily, (int)f.Style, em, r, wsf);
                 var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 4, 4), CombineMode.Intersect);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 45 / 255, 0, 0, 0), 4.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 150 / 255, 0, 0, 0), 2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var b = new SolidBrush(c)) g.FillPath(b, gp);
+                using (var pen = new Pen(Color.FromArgb((int)c.A * 50 / 255, 0, 0, 0), 3.6f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
+                using (var pen = new Pen(Color.FromArgb((int)c.A * 210 / 255, 0, 0, 0), 2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
+                var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using (var b = new SolidBrush(c)) g.DrawString(s, f, b, r, wsf);
+                g.TextRenderingHint = th;
                 g.Clip = old;
             }
         }
@@ -2547,24 +2559,35 @@ namespace NvsHunting
             }
             float ly0 = y + 26, ly1 = Hh - 30;
             var items = allLog.Where(PassFilter).ToList();
-            int last = Math.Max(0, items.Count - 1 - logScroll);
-            float cy = ly1;
             float textW = Wd - 16 - 62;
-            using (var f = Theme.F(8.5f))
-                for (int i = last; i >= 0 && cy > ly0; i--)
+            // 4.14 (print de 21:03: "o ao vivo tá lá embaixo"): as linhas começam logo abaixo do título; quando enche, as mais novas
+            // ficam embaixo e as velhas saem por cima. Lista vazia não quebra mais o desenho (era o erro de "índice" do print).
+            if (items.Count > 0)
+                using (var f = Theme.F(9f))
                 {
-                    var it = items[i];
-                    float h = Math.Min(60, g.MeasureString(it.Msg, f, (int)textW).Height) + 4;
-                    cy -= h;
-                    if (cy < ly0) break;
-                    bool warn = it.Kind == LogKind.Warn, err = it.Kind == LogKind.Error;
-                    Color dot = it.Kind == LogKind.Good ? green : warn ? amber : err ? red : it.Kind == LogKind.Action ? Color.FromArgb(110, 165, 250) : violet;
-                    Color fg = warn ? Color.FromArgb(246, 210, 130) : err ? red : i == items.Count - 1 ? cream : soft;
-                    string time = it.Time.Length >= 5 ? it.Time.Substring(0, 5) : it.Time;
-                    Glow(g, time, Theme.F(8f), dim, 16, cy + 1);
-                    using (var b = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillEllipse(b, 54, cy + 5, 8, 8);
-                    using (var b = new SolidBrush(dot)) g.FillEllipse(b, 55, cy + 6, 6, 6);
-                    GlowWrap(g, it.Msg, Theme.F(8.5f), fg, new RectangleF(66, cy, textW, h));
+                    logScroll = Math.Min(logScroll, Math.Max(0, items.Count - 1));
+                    int last = items.Count - 1 - logScroll;
+                    var hs = new List<float>(); int first = last; float tot = 0;
+                    for (int i = last; i >= 0; i--)
+                    {
+                        float h = Math.Min(62, g.MeasureString(items[i].Msg, f, (int)textW).Height) + 5;
+                        if (tot + h > ly1 - ly0) break;
+                        tot += h; hs.Insert(0, h); first = i;
+                    }
+                    float cy = ly0;
+                    for (int i = first, j = 0; i <= last && j < hs.Count; i++, j++)
+                    {
+                        var it = items[i]; float h = hs[j];
+                        bool warn = it.Kind == LogKind.Warn, err = it.Kind == LogKind.Error;
+                        Color dot = it.Kind == LogKind.Good ? green : warn ? amber : err ? red : it.Kind == LogKind.Action ? Color.FromArgb(110, 165, 250) : violet;
+                        Color fg = warn ? Color.FromArgb(250, 214, 135) : err ? red : i == items.Count - 1 ? cream : soft;
+                        string time = it.Time.Length >= 5 ? it.Time.Substring(0, 5) : it.Time;
+                        Glow(g, time, Theme.F(8.25f), dim, 16, cy + 1);
+                        using (var b = new SolidBrush(Color.FromArgb(160, 0, 0, 0))) g.FillEllipse(b, 54, cy + 5, 9, 9);
+                        using (var b = new SolidBrush(dot)) g.FillEllipse(b, 55.5f, cy + 6.5f, 6, 6);
+                        GlowWrap(g, it.Msg, Theme.F(9f), fg, new RectangleF(66, cy, textW, h));
+                        cy += h;
+                    }
                 }
             if (logScroll > 0) Glow(g, "▼ " + logScroll + " mais novas (role para baixo)", Theme.F(7f, FontStyle.Bold), violet, 16, ly1 + 2);
             string foot = "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
@@ -3084,7 +3107,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.13";
+        public const string Version = "4.14";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
