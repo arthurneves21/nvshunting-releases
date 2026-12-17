@@ -768,6 +768,7 @@ namespace NvsHunting
             if (log.IsHandleCreated) try { Native.SetWindowTheme(log.Handle, "DarkMode_Explorer", null); } catch { }
 
             bot.OnAlarm += Alarm;
+            bot.OnStopped += m => MailStop("O bot parou: " + m);   // 4.23
             Background("Atualização", CheckUpdate);   // procura atualização sozinho ao abrir
             // 3.05: já instala/atualiza o addon NvsBeacon ao abrir o app (com o WoW aberto) — basta um /reload no jogo
             Background("Addon", () =>
@@ -777,7 +778,7 @@ namespace NvsHunting
                 string r = Beacon.Install();
                 if (r.StartsWith("novo:")) AddLog("Addon NvsBeacon instalado/atualizado (agora aceito pelo WoW: Forever). Feche o WoW e abra de novo (o WoW só relê o .toc ao abrir) e confira se ele está ligado na lista de AddOns.", LogKind.Warn);
             });
-            tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); };
+            tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); StuckWatch(); };
             tick.Start();
             anim.Tick += (s, e) => { try { KeepOverWow(); } catch { } Animate(); };
             anim.Start();
@@ -1027,6 +1028,41 @@ namespace NvsHunting
             };
             host.Controls.Add(vDanger);
             Lbl("Onde o personagem morreu: o bot evita puxar mob ali.", 12, 166, CW - 24, Theme.Dim, 7.5f);
+            // 4.23 (pedido de 17/12 12:31): e-mail quando o bot parar (iCloud: e-mail + SENHA DE APP da Apple)
+            Toggle("E-mail quando o bot parar", cfg.MailOn, 194, v => cfg.MailOn = v);
+            Lbl("E-mail", 12, 224, 86, Theme.Sub);
+            var mTo = Box(cfg.MailTo, 104, 220, CW - 116, v => cfg.MailTo = v);
+            mTo.TextAlign = HorizontalAlignment.Left;
+            Lbl("Senha de app", 12, 252, 88, Theme.Sub);
+            var mPw = new TextBox { Left = 104, Top = 248, Width = CW - 116, BorderStyle = BorderStyle.FixedSingle, BackColor = Theme.Panel2, ForeColor = Theme.Text, Font = Theme.F(9f), UseSystemPasswordChar = true };
+            mPw.Text = Mailer.Unprotect(cfg.MailPass).Length > 0 ? "••••••••" : "";
+            mPw.Enter += (s2, e2) => { if (mPw.Text == "••••••••") mPw.Text = ""; };
+            mPw.Leave += (s2, e2) =>
+            {
+                string t = mPw.Text.Trim();
+                if (t.Length == 0 || t == "••••••••") { if (Mailer.Unprotect(cfg.MailPass).Length > 0) mPw.Text = "••••••••"; return; }
+                cfg.MailPass = Mailer.Protect(t.Replace(" ", "")); cfg.Save();
+                mPw.Text = "••••••••";
+                AddLog(cfg.MailPass.Length > 0 ? "Senha de app guardada (cifrada pelo Windows)" : "Não consegui guardar a senha de app", cfg.MailPass.Length > 0 ? LogKind.Good : LogKind.Warn);
+            };
+            host.Controls.Add(mPw);
+            var mTest = new FlatButton { Text = "Enviar e-mail de teste", Accent = Theme.Purple, Bounds = new Rectangle(12, 278, 160, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            mTest.Click += (s2, e2) =>
+            {
+                ActiveControl = mTest;   // salva a senha se ainda estava digitando
+                if (!cfg.MailTo.Contains("@") || Mailer.Unprotect(cfg.MailPass).Length == 0) { AddLog("Para o teste: preencha o e-mail e a senha de app", LogKind.Warn); return; }
+                AddLog("Enviando e-mail de teste para " + cfg.MailTo + "…", LogKind.Info);
+                string to = cfg.MailTo, pw = Mailer.Unprotect(cfg.MailPass);
+                Background("E-mail", () =>
+                {
+                    string err = Mailer.SendNow(to, pw, "Nvs Hunting — teste", "Teste do aviso por e-mail do Nvs Hunting v" + Program.Version + " (" + DateTime.Now.ToString("dd/MM HH:mm") + ").\nQuando o bot parar sozinho (morte, WoW fechou/desconectou, erro, 15 min travado ou o app cair), chega um e-mail assim.");
+                    BeginInvoke(new Action(() => AddLog(err == null ? "E-mail de teste enviado — confira a caixa de entrada (e o lixo eletrônico)" : "O e-mail de teste não saiu: " + err, err == null ? LogKind.Good : LogKind.Warn)));
+                });
+            };
+            host.Controls.Add(mTest);
+            Lbl("Senha de app: account.apple.com → Iniciar sessão e", 12, 306, CW - 24, Theme.Dim, 7.5f);
+            Lbl("segurança → Senhas específicas de app (não é a senha", 12, 324, CW - 24, Theme.Dim, 7.5f);
+            Lbl("da Apple). Fica cifrada pelo Windows neste PC.", 12, 342, CW - 24, Theme.Dim, 7.5f);
             FitCard(c5);
 
             var c6 = OpenCard(outer, "Leitura da tela");
@@ -1411,6 +1447,38 @@ namespace NvsHunting
                     System.Threading.Thread.Sleep(500);
                 }
             }) { IsBackground = true, Name = "NvsHuntingAlarme" }.Start();
+        }
+
+        // 4.23 (pedido de 17/12 12:31): e-mail quando o bot para sozinho, quando fica 15 min sem matar/saquear rodando
+        // (travado) e quando o app cai. Parar pelo botão/F-tecla não manda nada.
+        void MailStop(string why)
+        {
+            if (!Mailer.Ready(cfg)) return;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine(why);
+            sb.AppendLine();
+            sb.AppendLine("Quando: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss"));
+            sb.AppendLine("Nvs Hunting v" + Program.Version + " · mobs " + bot.Kills + " · EXP " + bot.Xp + " · mortes " + bot.Deaths);
+            sb.AppendLine();
+            sb.AppendLine("Últimas linhas do Ao vivo:");
+            var rl = bot.RecentLog();
+            foreach (var kv in rl.Skip(Math.Max(0, rl.Length - 15))) sb.AppendLine("  " + kv.Key);
+            Mailer.Send(cfg, "Nvs Hunting parou — " + (why.Length > 70 ? why.Substring(0, 70) + "…" : why), sb.ToString(), err =>
+            {
+                try { BeginInvoke(new Action(() => AddLog(err == null ? "E-mail de aviso enviado para " + cfg.MailTo : "O e-mail de aviso não saiu: " + err, err == null ? LogKind.Good : LogKind.Warn))); } catch { }
+            });
+        }
+
+        bool stuckMailed;
+        void StuckWatch()
+        {
+            if (bot.State != RunState.Running) { stuckMailed = false; return; }
+            double min = (DateTime.Now - bot.LastProgress).TotalMinutes;
+            if (min < 15) { stuckMailed = false; return; }
+            if (stuckMailed) return;
+            stuckMailed = true;
+            AddLog("15 min rodando sem matar nem saquear nada — pode estar travado", LogKind.Warn);
+            MailStop("O bot está ligado, mas há 15 min não mata nem saqueia nada — pode estar travado.");
         }
 
         void CheckUpdate()
@@ -3256,7 +3324,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.22";
+        public const string Version = "4.23";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
@@ -3279,6 +3347,18 @@ namespace NvsHunting
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 var cfg = Config.Load();
+                // 4.23: o app caiu de vez (erro fatal) → e-mail de aviso, se ligado (espera até ~25 s para enviar)
+                AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+                {
+                    try
+                    {
+                        if (!Mailer.Ready(cfg)) return;
+                        var ex = e.ExceptionObject as Exception;
+                        Mailer.SendNow(cfg.MailTo, Mailer.Unprotect(cfg.MailPass), "Nvs Hunting parou — o app fechou com erro",
+                            "O Nvs Hunting v" + Version + " fechou com erro em " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss") + ".\n\n" + (ex != null ? ex.ToString() : "" + e.ExceptionObject));
+                    }
+                    catch { }
+                };
                 Application.Run(new MainForm(cfg));
             }
         }

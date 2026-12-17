@@ -42,6 +42,9 @@ namespace NvsHunting
         void RaiseAlert(string m) { var h = OnAlert; if (h != null) h(m); }
         public event Action<string> OnAlarm;          // morreu / desconectou: alarme no PC + aviso urgente no celular
         void RaiseAlarm(string m) { var h = OnAlarm; if (h != null) h(m); RaiseAlert(m); }
+        // 4.23: o bot parou SOZINHO (morte, WoW fechou/desconectou, erro) — a tela manda o e-mail
+        public event Action<string> OnStopped;
+        void RaiseStopped(string m) { var h = OnStopped; if (h != null) try { h(m); } catch { } }
 
         public int Kills;
         public long Xp;
@@ -508,6 +511,7 @@ namespace NvsHunting
                         {
                             Log("O WoW fechou (caiu ou desconectou). Bot parado.", LogKind.Error);
                             RaiseAlarm("O WoW fechou (caiu ou desconectou). O bot parou.");
+                            RaiseStopped("O WoW fechou (caiu ou desconectou).");
                             state = RunState.Stopped; clock.Stop();
                             throw new StopSignal();
                         }
@@ -909,6 +913,7 @@ namespace NvsHunting
                         {
                             Log("O WoW parece desconectado (a interface sumiu da tela). Bot parado.", LogKind.Error);
                             RaiseAlarm("O WoW desconectou (a interface sumiu da tela). O bot parou.");
+                            RaiseStopped("O WoW desconectou (a interface sumiu da tela).");
                         }
                         else
                         {
@@ -918,6 +923,7 @@ namespace NvsHunting
                             Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error);
                             if (lastPos.HasValue) { learn.AddDanger(lastPos.Value); learn.Save(); Log("Guardei este lugar como perigoso (" + lastPos.Value + ") — não volto a caçar perto dele", LogKind.Warn); }
                             RaiseAlarm("Seu personagem morreu. O bot parou.");
+                            RaiseStopped("Seu personagem morreu" + (kn != null ? " (" + kn + ")" : "") + ".");
                             // 3.11: câmera de morte — grava os últimos ~35 s em Vídeos\Nvs Hunting (as 5 últimas mortes)
                             if (cfg.DeathCam)
                             {
@@ -1025,8 +1031,8 @@ namespace NvsHunting
                 }
             }
             catch (StopSignal) { }
-            catch (DeadSignal) { Input.ReleaseAll(); Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error); state = RunState.Stopped; clock.Stop(); RaiseAlarm("Seu personagem morreu. O bot parou."); }
-            catch (Exception e) { Log("Erro: " + e.Message, LogKind.Error); Shot("erro"); state = RunState.Stopped; clock.Stop(); RaiseAlert("O bot parou por erro: " + e.Message); }
+            catch (DeadSignal) { Input.ReleaseAll(); Log("Seu personagem parece morto (barra de vida vazia). Bot parado.", LogKind.Error); state = RunState.Stopped; clock.Stop(); RaiseAlarm("Seu personagem morreu. O bot parou."); RaiseStopped("Seu personagem morreu."); }
+            catch (Exception e) { Log("Erro: " + e.Message, LogKind.Error); Shot("erro"); state = RunState.Stopped; clock.Stop(); RaiseAlert("O bot parou por erro: " + e.Message); RaiseStopped("Erro: " + e.Message); }
             finally
             {
                 Input.ReleaseAll();
