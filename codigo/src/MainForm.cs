@@ -56,7 +56,9 @@ namespace NvsHunting
             lock (fonts) if (!fonts.TryGetValue(k, out r)) fonts[k] = r = new FontRef(new Font(fam, size, st, GraphicsUnit.Point));
             return r;
         }
-        public static FontRef F(float size, FontStyle st = FontStyle.Regular) { return Get("Segoe UI", size, st); }
+        public static FontRef F(float size, FontStyle st = FontStyle.Regular) { return Get(st == FontStyle.Regular && HasSemibold ? "Segoe UI Semibold" : "Segoe UI", size, st); }   // 4.17: corpo em Semibold (mais nítido)
+        static int semi = -1;
+        static bool HasSemibold { get { if (semi < 0) { try { using (var ff = new FontFamily("Segoe UI Semibold")) semi = 1; } catch { semi = 0; } } return semi == 1; } }
         public static FontRef Icons(float size) { return Get("Segoe MDL2 Assets", size, FontStyle.Regular); }
 
         // 4.02: o pergaminho (papel + rolos) do tamanho da janela; controles pintam o pedaço que fica atrás deles
@@ -163,23 +165,46 @@ namespace NvsHunting
         // cor-chave (Key) — tudo que não é desenhado some. O texto vai sempre com halo escuro (HaloText), assim a borda da letra
         // se mistura com o halo e não com a cor-chave (sem serrilhado colorido).
         public static bool Glass;
+        // 4.17 (pedido de 16/12 21:18: "texto extremamente nítido, como 4K"): a letra é desenhada alinhada ao pixel (posição
+        // inteira + AntiAliasGridFit) e o contorno é a MESMA letra desenhada 1 px para cada lado em quase-preto (contorno firme,
+        // como o texto do WoW) — sem o halo largo e borrado e sem o contorno de caminho, que não casava com a letra.
+        // Corpo em Segoe UI Semibold (traço mais cheio fica mais nítido por cima do jogo).
+        static readonly Dictionary<string, Font> crispFonts = new Dictionary<string, Font>();
+        public static Font CrispFont(Font f)
+        {
+            if (f.FontFamily.Name != "Segoe UI" || f.Bold) return f;
+            string k = f.SizeInPoints + "|" + (int)f.Style; Font r;
+            lock (crispFonts) if (!crispFonts.TryGetValue(k, out r)) { try { r = new Font("Segoe UI Semibold", f.SizeInPoints, f.Style, GraphicsUnit.Point); if (r.FontFamily.Name != "Segoe UI Semibold") r = f; } catch { r = f; } crispFonts[k] = r; }
+            return r;
+        }
+        static readonly PointF[] outline = { new PointF(-1, -1), new PointF(0, -1), new PointF(1, -1), new PointF(-1, 0), new PointF(1, 0), new PointF(-1, 1), new PointF(0, 1), new PointF(1, 1) };
+        public static void Crisp(Graphics g, string s, Font f0, Color c, RectangleF r, StringFormat sf, bool point)
+        {
+            if (string.IsNullOrEmpty(s)) return;
+            var f = CrispFont(f0);
+            var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            float x = (float)Math.Round(r.X), y = (float)Math.Round(r.Y);
+            using (var sb = new SolidBrush(Color.FromArgb(c.A * 70 / 255, 0, 0, 0)))
+            {
+                if (point) g.DrawString(s, f, sb, x + 1.5f, y + 2f, sf); else g.DrawString(s, f, sb, new RectangleF(x + 1.5f, y + 2f, r.Width, r.Height), sf);   // sombra leve
+            }
+            using (var ob = new SolidBrush(Color.FromArgb(c.A * 215 / 255, 8, 6, 12)))
+                foreach (var o in outline)
+                {
+                    if (point) g.DrawString(s, f, ob, x + o.X, y + o.Y, sf); else g.DrawString(s, f, ob, new RectangleF(x + o.X, y + o.Y, r.Width, r.Height), sf);
+                }
+            using (var b = new SolidBrush(c))
+            {
+                if (point) g.DrawString(s, f, b, x, y, sf); else g.DrawString(s, f, b, new RectangleF(x, y, r.Width, r.Height), sf);
+            }
+            g.TextRenderingHint = th;
+        }
         public static void HaloText(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf)
         {
             if (string.IsNullOrEmpty(s)) return;
-            var sm = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
-            float em = f.SizeInPoints * 96f / 72f;
-            using (var gp = new GraphicsPath())
-            {
-                gp.AddString(s, f.FontFamily, (int)f.Style, em, r, sf);
-                var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 8, 4), CombineMode.Intersect);
-                using (var pen = new Pen(Color.FromArgb(c.A * 60 / 255, 0, 0, 0), 3.6f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var pen = new Pen(Color.FromArgb(c.A * 220 / 255, 6, 5, 8), 2.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                using (var b = new SolidBrush(c)) g.DrawString(s, f, b, r, sf);
-                g.TextRenderingHint = th;
-                g.Clip = old;
-            }
-            g.SmoothingMode = sm;
+            var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 8, 4), CombineMode.Intersect);
+            Crisp(g, s, f, c, r, sf, false);
+            g.Clip = old;
         }
         public static Bitmap Img(string n) { Bitmap b; lock (imgs) if (!imgs.TryGetValue(n, out b)) imgs[n] = b = Res(n); return b; }
         static readonly Dictionary<string, Bitmap> imgs = new Dictionary<string, Bitmap>();
@@ -2108,8 +2133,8 @@ namespace NvsHunting
         }
         static void Shadowed(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf)
         {
-            using (var b = new SolidBrush(Color.FromArgb(200, 0, 0, 0))) { var r2 = r; r2.Offset(1, 1); g.DrawString(s, f, b, r2, sf); }
-            using (var b = new SolidBrush(c)) g.DrawString(s, f, b, r, sf);
+            var sf2 = new StringFormat(sf) { FormatFlags = sf.FormatFlags | StringFormatFlags.NoClip };
+            Theme.Crisp(g, s, f, c, r, sf2, false);   // 4.17: contorno firme, alinhado ao pixel
         }
         // anel com o número no meio (vida/mana/pet/mob) — usado na régua e no cartão Luta
         public static void Ring(Graphics g, float cx, float cy, float size, float stroke, double v, Color col, bool shadow, float fontPt)
@@ -2141,31 +2166,15 @@ namespace NvsHunting
             Font f = fr;
             float em = f.SizeInPoints * 96f / 72f;
             // 4.16: texto que não cabe termina em "…" numa palavra inteira (antes era cortado no meio da letra)
+            f = Theme.CrispFont(f);
             if (maxW > 0 && g.MeasureString(s, f, 4000, StringFormat.GenericTypographic).Width > maxW)
             {
                 string t = s;
                 while (t.Length > 1 && g.MeasureString(t + "…", f, 4000, StringFormat.GenericTypographic).Width > maxW) t = t.Substring(0, t.Length - 1);
                 s = t.TrimEnd(' ', '·', '—', ',') + "…";
             }
-            using (var gp = new GraphicsPath())
-            {
-                var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
-                if (maxW > 0) gp.AddString(s, f.FontFamily, (int)f.Style, em, new RectangleF(x, y, maxW, em * 1.5f), sf);
-                else gp.AddString(s, f.FontFamily, (int)f.Style, em, new PointF(x, y), sf);
-                var old = g.Clip;
-                if (maxW > 0) g.SetClip(new RectangleF(x - 4, y - 4, maxW + 4, em * 1.6f + 8), CombineMode.Intersect);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 50 / 255, 0, 0, 0), 3.6f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 210 / 255, 0, 0, 0), 2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                // 4.14 (print de 21:03: "ainda meio borrado"): a letra em si vai com DrawString + AntiAliasGridFit (alinhada aos pixels)
-                var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                using (var b = new SolidBrush(c))
-                {
-                    if (maxW > 0) g.DrawString(s, f, b, new RectangleF(x, y, maxW, em * 1.5f), sf);
-                    else g.DrawString(s, f, b, x, y, sf);
-                }
-                g.TextRenderingHint = th;
-                g.Clip = old;
-            }
+            var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip };
+            Theme.Crisp(g, s, f, c, maxW > 0 ? new RectangleF(x, y, maxW + 4, em * 1.6f) : new RectangleF(x, y, 0, 0), sf, maxW <= 0);
         }
         // raio de verdade: zigue-zague por deslocamento do meio, galhos, aura em camadas e núcleo branco
         static List<PointF> BoltPath(PointF a, PointF b, double rough, Random r)
@@ -2345,19 +2354,9 @@ namespace NvsHunting
         static void GlowWrap(Graphics g, string s, FontRef fr, Color c, RectangleF r)
         {
             if (string.IsNullOrEmpty(s)) return;
-            Font f = fr; float em = f.SizeInPoints * 96f / 72f;
-            using (var gp = new GraphicsPath())
-            {
-                var wsf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord };
-                gp.AddString(s, f.FontFamily, (int)f.Style, em, r, wsf);
-                var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 4, 4), CombineMode.Intersect);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 50 / 255, 0, 0, 0), 3.6f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                using (var pen = new Pen(Color.FromArgb((int)c.A * 210 / 255, 0, 0, 0), 2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
-                var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                using (var b = new SolidBrush(c)) g.DrawString(s, f, b, r, wsf);
-                g.TextRenderingHint = th;
-                g.Clip = old;
-            }
+            var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 4, 4), CombineMode.Intersect);
+            Theme.Crisp(g, s, fr, c, r, new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord }, false);
+            g.Clip = old;
         }
         static void IconGlow(Graphics g, string glyph, float pt, Color c, RectangleF r, bool hot)
         {
@@ -3117,7 +3116,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.16";
+        public const string Version = "4.17";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
