@@ -30,6 +30,7 @@ namespace NvsHunting
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);   // 3.80
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);   // 4.25: quem está logo abaixo na pilha (GW_HWNDNEXT = 2)
         [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);   // 1.69: timer de 1 ms → animação a ~60 quadros/s sem tropeço
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);

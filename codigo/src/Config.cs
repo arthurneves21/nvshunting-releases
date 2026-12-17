@@ -105,6 +105,7 @@ namespace NvsHunting
         public int GroupWaitSec = 25;          // 3.00: quanto tempo espera o grupo se separar
         public bool DeathCam = true;
         public bool ObsPrints = true;          // 3.38: prints pequenos em %AppData%\NvsHunting\prints (a cada 20 s e nos momentos importantes), últimos 300
+        public int BackdropPct = 50;           // 4.25 (pedido de 17/12 12:51): fundo ametista da janela completa (0 = sem fundo; 50% = metade transparente)
         public int UiSize = 125;               // 4.20: tamanho do visual (100–200%; padrão 125%, escolhido por mim a pedido dele)
         public int DrainManaPct = 80;          // 3.99 (pedido de 15/12 19:10: "a mana sobe mais rápido que a vida"): começou a luta com mana nisso ou mais → debuffs e depois só Drenar Vida (0 = não)
         public int ChannelBelowHp = 75;        // 3.39: Canalizar (Drenar Vida) só com a vida nisso ou menos, ou com 2 mobs batendo (3.42: 70%; 3.45: 80%; 3.46: 75%, pedido de 10/12 00:48 — "80 está muito alto")
@@ -149,6 +150,7 @@ namespace NvsHunting
         public bool MailOn = false;
         public string MailTo = "";
         public string MailPass = "";          // cifrada com DPAPI (só abre neste usuário do Windows)
+        public bool MailRemote = true;        // 4.25: responde e-mail com assunto "status" (como está a caçada)
         public string UpdateRepo = "arthurneves21/nvshunting-releases";      // só ataca quem bate em você ou no pet
 
         // Action-bar positions in 1920x1080 reference pixels; NaN = not set.
@@ -236,6 +238,7 @@ namespace NvsHunting
                 sb.AppendLine("ChannelBelowHp=" + ChannelBelowHp);
                 sb.AppendLine("DrainManaPct=" + DrainManaPct);
                 sb.AppendLine("UiSize=" + UiSize);
+                sb.AppendLine("BackdropPct=" + BackdropPct);
                 sb.AppendLine("ChannelRev=346");
                 sb.AppendLine("LifeTapRev=364");
                 sb.AppendLine("LowSkipKeys=" + LowSkipKeys);
@@ -273,6 +276,7 @@ namespace NvsHunting
                 sb.AppendLine("MailOn=" + MailOn);
                 sb.AppendLine("MailTo=" + MailTo);
                 sb.AppendLine("MailPass=" + MailPass);
+                sb.AppendLine("MailRemote=" + MailRemote);
                 sb.AppendLine("UpdateRepo=" + UpdateRepo);
                 sb.AppendLine("BuffSlotX=" + D(BuffSlotX));
                 sb.AppendLine("BuffSlotY=" + D(BuffSlotY));
@@ -365,6 +369,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("ChannelBelowHp", out v) && int.TryParse(v, out n)) c.ChannelBelowHp = Math.Max(0, Math.Min(100, n));
                 if (kv.TryGetValue("DrainManaPct", out v) && int.TryParse(v, out n)) c.DrainManaPct = Math.Max(0, Math.Min(100, n));
                 if (kv.TryGetValue("UiSize", out v) && int.TryParse(v, out n)) c.UiSize = Math.Max(100, Math.Min(200, n));
+                if (kv.TryGetValue("BackdropPct", out v) && int.TryParse(v, out n)) c.BackdropPct = Math.Max(0, Math.Min(90, n));
                 // 3.42: quem estava no padrão antigo (60%) passa para 70% uma vez (pedido de 09/12 23:47); depois vale o que ele escolher
                 // 3.45: 70% → 80% (pedido de 10/12 00:44: "parado esperando vida — o Drenar Vida em 80% é o novo mínimo")
                 int crev = 0; if (kv.TryGetValue("ChannelRev", out v)) int.TryParse(v, out crev);
@@ -409,6 +414,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("MailOn", out v) && bool.TryParse(v, out b)) c.MailOn = b;
                 if (kv.TryGetValue("MailTo", out v)) c.MailTo = v.Trim();
                 if (kv.TryGetValue("MailPass", out v)) c.MailPass = v.Trim();
+                if (kv.TryGetValue("MailRemote", out v) && bool.TryParse(v, out b)) c.MailRemote = b;
                 if (kv.TryGetValue("UpdateRepo", out v) && v.Length > 0) c.UpdateRepo = v;
                 if (kv.TryGetValue("BuffSlotX", out v)) c.BuffSlotX = PD(v);
                 if (kv.TryGetValue("BuffSlotY", out v)) c.BuffSlotY = PD(v);

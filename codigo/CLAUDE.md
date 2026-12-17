@@ -27,6 +27,7 @@ As preferências de trabalho e de conversa do usuário estão em `docs/instrucoe
 - Uivo do Terror (REGRA de 17/12 11:49, 4.22): só mobs COLADOS contam (≤ 0,17 da tela; o Uivo pega 10 m). 3+ mobs em mim → Uivo na hora; com 2 → só em perigo (vida ≤ 50% ou o bot calcula que eu caio antes do principal). Não uivar com o principal < 20%, a não ser com vida ≤ 35%. "Não está pronto" sem Uivo há 41 s = GCD → tenta de novo em 1,5 s.
 - Debuffs (REGRA de 17/12, 4.22): nunca julgar "não pegou" antes da GCD do aperto acabar; antes de apertar de novo, conferir se o ícone já está no mob. O Atirar também espera a GCD (no WoW Forever cada tiro da varinha tem 0,5 s de conjuração).
 - O usuário pediu para REMOVER o pet atacar primeiro (CTRL+1): não recolocar sem ele pedir. Exceção pedida em 10/12 (3.51): depois do Medo no 2º mob, o "Atacar" do pet (SHIFT+F1, tecla dele) manda o pet de volta ao mob principal. Também (pedido de 11/12, 3.59): principal morto com um 2º mob na Sedução/Medo → seleciona o 2º, SHIFT+F1 e ataca.
+- Visual (4.25): a janela completa tem um FUNDO ametista animado a 50% numa 2ª janela por baixo (src/Backdrop.cs, sempre logo abaixo da principal); a régua (minimizada) fica sem fundo — pedido dele. E-mail: aviso de parada com as estatísticas e resposta ao e-mail com assunto "status" (iCloud, senha de app cifrada; Mailer.cs).
 - Antes de dizer que algo funciona: build com código de saída real; "não verificado no jogo" até ver vídeo/print dele (não existe mais pasta de sessão — ele não quer).
 
 ## Build

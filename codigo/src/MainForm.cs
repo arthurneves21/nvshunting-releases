@@ -769,6 +769,8 @@ namespace NvsHunting
 
             bot.OnAlarm += Alarm;
             bot.OnStopped += m => MailStop("O bot parou: " + m);   // 4.23
+            mailWatch = new MailWatch(cfg, StatusMail, (m, k) => { try { if (IsHandleCreated) BeginInvoke(new Action(() => AddLog(m, k))); } catch { } });   // 4.25
+            mailWatch.Start();
             Background("Atualização", CheckUpdate);   // procura atualização sozinho ao abrir
             // 3.05: já instala/atualiza o addon NvsBeacon ao abrir o app (com o WoW aberto) — basta um /reload no jogo
             Background("Addon", () =>
@@ -812,6 +814,10 @@ namespace NvsHunting
         }
 
         void UpdateTabs()
+        {
+            try { UpdateTabs0(); } finally { if (IsHandleCreated) BeginInvoke(new Action(() => SyncBackdrop(true))); }   // 4.25: fundo (raios só fora da Caçada)
+        }
+        void UpdateTabs0()
         {
             SetNoActivate(tab == 0);
             if (!compact && IsHandleCreated)
@@ -1044,6 +1050,10 @@ namespace NvsHunting
             Lbl("Senha de app: account.apple.com → Iniciar sessão e", 12, 274, CW - 24, Theme.Dim, 7.5f);
             Lbl("segurança → Senhas específicas de app (não é a senha", 12, 292, CW - 24, Theme.Dim, 7.5f);
             Lbl("da Apple). Fica cifrada pelo Windows neste PC.", 12, 310, CW - 24, Theme.Dim, 7.5f);
+            // 4.25 (pedido de 17/12 12:51): pedir "como está a caçada" por e-mail
+            Toggle("Responder e-mail \"status\"", cfg.MailRemote, 338, v => cfg.MailRemote = v);
+            Lbl("Mande para o seu e-mail um e-mail com o assunto status:", 12, 366, CW - 24, Theme.Dim, 7.5f);
+            Lbl("em até 1 min chega a resposta com como está a caçada.", 12, 384, CW - 24, Theme.Dim, 7.5f);
             FitCard(c5);
 
             var c6 = OpenCard(outer, "Leitura da tela");
@@ -1064,6 +1074,8 @@ namespace NvsHunting
             // 4.19 (pedido de 16/12 21:25: "o máximo de pixels"): o monitor tem um número fixo de pixels — a única forma de cada
             // letra/poção ganhar mais pixels é desenhar maior. Caçada e régua acompanham este tamanho (e a escala do Windows).
             Cycler("Tamanho do visual", 66, new[] { 100, 115, 125, 150, 175, 200 }, 2, () => cfg.UiSize, v => { cfg.UiSize = v; BeginInvoke(new Action(() => ApplySize(v))); }, v => v + "%");
+            // 4.25 (pedido de 17/12 12:51): fundo ametista da janela completa — quanto ele cobre (50% = metade transparente)
+            Cycler("Fundo da janela", 92, new[] { 0, 30, 40, 50, 60, 70, 80 }, 3, () => cfg.BackdropPct, v => { cfg.BackdropPct = v; BeginInvoke(new Action(() => SyncBackdrop(true))); }, v => v == 0 ? "sem fundo" : v + "%");
             FitCard(c7);
             host = settings;
             UpdateMarks();
@@ -1437,17 +1449,62 @@ namespace NvsHunting
             if (!Mailer.Ready(cfg)) return;
             var sb = new System.Text.StringBuilder();
             sb.AppendLine(why);
-            sb.AppendLine();
             sb.AppendLine("Quando: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss"));
-            sb.AppendLine("Nvs Hunting v" + Program.Version + " · mobs " + bot.Kills + " · EXP " + bot.Xp + " · mortes " + bot.Deaths);
             sb.AppendLine();
-            sb.AppendLine("Últimas linhas do Ao vivo:");
-            var rl = bot.RecentLog();
-            foreach (var kv in rl.Skip(Math.Max(0, rl.Length - 15))) sb.AppendLine("  " + kv.Key);
+            sb.Append(HuntStatusText());
+            AppendRecent(sb, 15);
             Mailer.Send(cfg, "Nvs Hunting parou — " + (why.Length > 70 ? why.Substring(0, 70) + "…" : why), sb.ToString(), err =>
             {
                 try { BeginInvoke(new Action(() => AddLog(err == null ? "E-mail de aviso enviado para " + cfg.MailTo : "O e-mail de aviso não saiu: " + err, err == null ? LogKind.Good : LogKind.Warn))); } catch { }
             });
+        }
+
+        // 4.25 (pedido de 17/12 12:51: "o e-mail tem que vir com EXP/h, mobs caçados, mobs/h, EXP feita, tempo para upar…
+        // todas as que aparecem para nós"): o que a tela mostra, em texto — no e-mail de parada e na resposta do "status"
+        static readonly System.Globalization.CultureInfo ptBR = new System.Globalization.CultureInfo("pt-BR");
+        string HuntStatusText()
+        {
+            var sb = new System.Text.StringBuilder();
+            var st = bot.State; var sn = bot.Snap;
+            var el = bot.Elapsed; double h = el.TotalHours; bool started = bot.HuntStart != default(DateTime);
+            sb.AppendLine("Estado: " + StateLine(st) + (st != RunState.Stopped && !string.IsNullOrEmpty(bot.Step) ? " — " + bot.Step : ""));
+            sb.AppendLine("Tempo de caçada: " + (started ? string.Format("{0}h{1:00}", (int)h, el.Minutes) : "—"));
+            sb.AppendLine("Mobs caçados: " + bot.Kills + (h > 0.01 ? string.Format(ptBR, " · {0:0} mobs/h", bot.Kills / h) : "") + (bot.Kills > 0 ? string.Format(ptBR, " · {0:0} s por mob (com descanso)", el.TotalSeconds / bot.Kills) : ""));
+            string cmp = "";
+            if (h > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / h / avgXpH - 1) * 100); cmp = " (" + (pct >= 0 ? "+" : "−") + Math.Abs(pct) + "% da sua média)"; }
+            sb.AppendLine("EXP feita: " + bot.Xp.ToString("N0", ptBR) + (h > 0.01 && bot.Xp > 0 ? " · " + (bot.Xp / h).ToString("N0", ptBR) + " EXP/h" + cmp : ""));
+            double lv = bot.LevelFill;
+            sb.AppendLine("Nível: " + (lv >= 0 ? (int)(lv * 100) + "% · sobe em " + Eta(bot.LevelEtaHours) : "—") + (bot.LevelUps > 0 ? " · subiu " + bot.LevelUps + (bot.LevelUps == 1 ? " nível" : " níveis") : ""));
+            sb.AppendLine("Mortes: " + bot.Deaths + " · Loot: " + History.Money(bot.Copper) + " · " + bot.Items + " itens" + (bot.LootMissed > 0 ? " · " + bot.LootMissed + " corpo(s) sem loot" : "") + (bot.BagFull ? " · BOLSA CHEIA" : ""));
+            Func<double, string> P = v => v >= 0 ? (int)Math.Round(v * 100) + "%" : "—";
+            if (st != RunState.Stopped) sb.AppendLine("Agora: vida " + P(sn.Hp) + " · mana " + P(sn.Mana) + " · pet " + P(sn.PetHp) + " · alvo " + (sn.TargetHp > 0 ? P(sn.TargetHp) : "nenhum"));
+            int rp = bot.RoutePoint; if (rp >= 0) sb.AppendLine("Rota \"" + (string.IsNullOrEmpty(cfg.RouteName) ? "sem nome" : cfg.RouteName) + "\": ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
+            string ex = bot.ExtraReport(); if (ex != null) sb.AppendLine("Também: " + ex);
+            sb.AppendLine("Nvs Hunting v" + Program.Version);
+            return sb.ToString();
+        }
+        void AppendRecent(System.Text.StringBuilder sb, int n)
+        {
+            var rl = bot.RecentLog();
+            if (rl.Length == 0) return;
+            sb.AppendLine();
+            sb.AppendLine("Últimas linhas do Ao vivo:");
+            foreach (var kv in rl.Skip(Math.Max(0, rl.Length - n))) sb.AppendLine("  " + kv.Key);
+        }
+        // resposta do "status" por e-mail (o assunto não pode ter a palavra status — senão ele responderia a ele mesmo)
+        string[] StatusMail()
+        {
+            var st = bot.State; double h = bot.Elapsed.TotalHours;
+            string xph = h > 0.01 && bot.Xp > 0 ? Short(bot.Xp / h) + " EXP/h" : "sem EXP ainda";
+            string subj = "Nvs Hunting — como está: " + (st == RunState.Running ? "caçando" : st == RunState.Paused ? "pausado" : "parado") + " · " + bot.Kills + " mobs · " + xph;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("Pedido recebido às " + DateTime.Now.ToString("HH:mm") + ".");
+            sb.AppendLine();
+            sb.Append(HuntStatusText());
+            AppendRecent(sb, 12);
+            sb.AppendLine();
+            sb.AppendLine("Para pedir de novo: mande um e-mail para você mesmo com o assunto status.");
+            return new[] { subj, sb.ToString() };
         }
 
         string MailStatus()
@@ -1456,7 +1513,7 @@ namespace NvsHunting
             return cfg.MailTo.Contains("@") ? cfg.MailTo + (pw ? " · senha guardada ✓" : " · falta a senha de app") : "E-mail ainda não configurado";
         }
 
-        bool stuckMailed;
+        bool stuckMailed; MailWatch mailWatch;
         void StuckWatch()
         {
             if (bot.State != RunState.Running) { stuckMailed = false; return; }
@@ -1686,6 +1743,159 @@ namespace NvsHunting
             }
         }
 
+
+        // ---------------- 4.25: fundo ametista animado (janela de baixo, ver Backdrop.cs) ----------------
+        Backdrop backdrop; Bitmap bdBase; int bdPct = -1; Bitmap[] bdClouds; bool bdErr, bdSyncing, bdBroken;
+        DateTime bdAt = DateTime.MinValue, bdCheckAt = DateTime.MinValue;
+        bool BackdropWanted { get { return !bdBroken && cfg.BackdropPct > 0 && !compact && Visible && WindowState == FormWindowState.Normal && IsHandleCreated && !IsDisposed; } }
+        void SyncBackdrop(bool render)
+        {
+            if (bdSyncing) return;
+            bdSyncing = true;
+            try
+            {
+                if (!BackdropWanted) { if (backdrop != null && !backdrop.IsDisposed && backdrop.Visible) backdrop.Hide(); return; }
+                if (backdrop == null || backdrop.IsDisposed) { backdrop = new Backdrop(this); backdrop.PaintFx = PaintBackdrop; }
+                var b = Bounds;
+                bool shown = backdrop.Visible, resized = backdrop.Size != b.Size;
+                if (!shown) { backdrop.Bounds = b; backdrop.Show(); }
+                const uint NOSIZE = 0x1, NOMOVE = 0x2, NOACT = 0x10;
+                // "sempre por cima" igual ao da janela principal, e logo abaixo dela na pilha
+                bool top = (Native.GetWindowLong(Handle, -20) & 0x8) != 0, btop = (Native.GetWindowLong(backdrop.Handle, -20) & 0x8) != 0;
+                if (top != btop) Native.SetWindowPos(backdrop.Handle, new IntPtr(top ? -1 : -2), 0, 0, 0, 0, NOSIZE | NOMOVE | NOACT);
+                Native.SetWindowPos(backdrop.Handle, Handle, b.X, b.Y, b.Width, b.Height, NOACT);
+                if (render || resized || !shown) { backdrop.Render(); bdAt = DateTime.Now; }
+            }
+            catch (Exception ex)
+            {
+                bdBroken = true;
+                try { if (backdrop != null) backdrop.Hide(); } catch { }
+                if (!bdErr) { bdErr = true; AddLog("Fundo da janela desligado (" + ex.GetType().Name + ": " + ex.Message + ") — me manda um print disso", LogKind.Warn); }
+            }
+            finally { bdSyncing = false; }
+        }
+        // a cada quadro da animação: confere se o fundo continua logo abaixo e redesenha (~12 quadros/s; 30 nos raios)
+        void BackdropTick()
+        {
+            if (bdBroken || backdrop == null || backdrop.IsDisposed || !backdrop.Visible) return;
+            try
+            {
+                var now = DateTime.Now;
+                if (now >= bdCheckAt)
+                {
+                    bdCheckAt = now.AddMilliseconds(400);
+                    if (!BackdropWanted || Native.GetWindow(Handle, 2) != backdrop.Handle || backdrop.Bounds != Bounds) { SyncBackdrop(false); if (!backdrop.Visible) return; }
+                }
+                double k = (Anim.T / 1000.0 + 2 * 11.0) % 30.0;   // mesmo relógio do LocalBolts (sal 2)
+                bool bolt = tab != 0 && k < 0.8;
+                if ((now - bdAt).TotalMilliseconds >= (bolt ? 33 : 80)) { backdrop.Render(); bdAt = now; }
+            }
+            catch (Exception ex)
+            {
+                // nunca derruba o app: desliga o fundo nesta sessão e avisa uma vez
+                bdBroken = true;
+                try { backdrop.Hide(); } catch { }
+                AddLog("Fundo da janela desligado (" + ex.GetType().Name + ": " + ex.Message + ") — me manda um print disso", LogKind.Warn);
+            }
+        }
+        static GraphicsPath RoundRect(RectangleF r, float rad)
+        {
+            var gp = new GraphicsPath(); float d = rad * 2;
+            gp.AddArc(r.X, r.Y, d, d, 180, 90); gp.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); gp.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            gp.CloseFigure(); return gp;
+        }
+        // fundo parado (cor, borda, cantos) guardado; por cima, a cada quadro, as nuvens ametista e os raios
+        void BuildBackdropBase(int w, int h, int pct, float z)
+        {
+            if (bdBase != null) bdBase.Dispose();
+            bdBase = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); bdPct = pct;
+            int a = (int)Math.Round(255 * pct / 100.0);
+            using (var g = Graphics.FromImage(bdBase))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.Transparent);
+                var r = new RectangleF(1.5f * z, 1.5f * z, w - 3f * z, h - 3f * z); float rad = 16 * z;
+                using (var gp = RoundRect(r, rad))
+                {
+                    // ametista escuro, um pouco mais claro em cima
+                    using (var lb = new LinearGradientBrush(r, Color.Black, Color.Black, 90f))
+                    {
+                        lb.InterpolationColors = new ColorBlend
+                        {
+                            Colors = new[] { Color.FromArgb(a, 58, 27, 96), Color.FromArgb(a, 37, 17, 64), Color.FromArgb(a, 26, 12, 45) },
+                            Positions = new[] { 0f, 0.45f, 1f }
+                        };
+                        g.FillPath(lb, gp);
+                    }
+                    // bordas um pouco mais escuras (o meio fica mais limpo para ler)
+                    using (var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(0, 0, 0, 0), SurroundColors = new[] { Color.FromArgb(Math.Min(255, a / 3), 6, 2, 12) }, FocusScales = new PointF(0.78f, 0.86f) })
+                        g.FillPath(pb, gp);
+                    // contorno ametista com brilho
+                    using (var pen = new Pen(Color.FromArgb(Math.Min(255, 40 + a / 6), 160, 110, 240), 5f * z)) g.DrawPath(pen, gp);
+                    using (var pen = new Pen(Color.FromArgb(Math.Min(255, 110 + a / 4), 176, 130, 250), 1.2f * z)) g.DrawPath(pen, gp);
+                }
+                // fio de luz no alto
+                using (var lb = new LinearGradientBrush(new RectangleF(r.X + rad, r.Y + 1, r.Width - 2 * rad, 2 * z), Color.Black, Color.Black, 0f))
+                {
+                    lb.InterpolationColors = new ColorBlend { Colors = new[] { Color.FromArgb(0, 210, 180, 255), Color.FromArgb(150, 210, 180, 255), Color.FromArgb(0, 210, 180, 255) }, Positions = new[] { 0f, 0.5f, 1f } };
+                    g.FillRectangle(lb, r.X + rad, r.Y + 1, r.Width - 2 * rad, 1.2f * z);
+                }
+            }
+        }
+        static Bitmap[] MakeClouds()
+        {
+            Color[] cs = { Color.FromArgb(150, 92, 230), Color.FromArgb(118, 64, 205), Color.FromArgb(185, 120, 245) };
+            int[] al = { 72, 60, 50 };
+            var arr = new Bitmap[3];
+            for (int i = 0; i < 3; i++)
+            {
+                arr[i] = new Bitmap(160, 160, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(arr[i]))
+                using (var gp = new GraphicsPath())
+                {
+                    g.Clear(Color.Transparent); g.SmoothingMode = SmoothingMode.AntiAlias;
+                    gp.AddEllipse(0, 0, 160, 160);
+                    using (var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(al[i], cs[i]), SurroundColors = new[] { Color.FromArgb(0, cs[i]) } })
+                    {
+                        pb.Blend = new Blend { Factors = new[] { 0f, 0.35f, 0.75f, 1f }, Positions = new[] { 0f, 0.35f, 0.7f, 1f } };
+                        g.FillPath(pb, gp);
+                    }
+                }
+            }
+            return arr;
+        }
+        void PaintBackdrop(Graphics g, int w, int h)
+        {
+            float z = S; int pct = cfg.BackdropPct;
+            if (bdBase == null || bdBase.Width != w || bdBase.Height != h || bdPct != pct) BuildBackdropBase(w, h, pct, z);
+            g.DrawImageUnscaled(bdBase, 0, 0);
+            if (bdClouds == null) bdClouds = MakeClouds();
+            double t = Anim.T / 1000.0;
+            var r = new RectangleF(3 * z, 3 * z, w - 6 * z, h - 6 * z);
+            using (var clip = RoundRect(r, 15 * z))
+            {
+                g.SetClip(clip);
+                g.InterpolationMode = InterpolationMode.Bilinear; g.PixelOffsetMode = PixelOffsetMode.Half;
+                // nuvens ametista bem suaves, passeando devagar (períodos de 50–80 s) — a cor muda, a leitura não
+                double[] px = { 57, 71, 83 }, py = { 66, 52, 77 };
+                for (int i = 0; i < 3; i++)
+                {
+                    float d = w * (1.05f + 0.25f * i);
+                    float cx = w * (0.5f + 0.42f * (float)Math.Sin(t * 2 * Math.PI / px[i] + i * 2.1));
+                    float cy = h * (0.5f + 0.40f * (float)Math.Sin(t * 2 * Math.PI / py[i] + i * 1.3 + 0.7));
+                    g.DrawImage(bdClouds[i], new RectangleF(cx - d / 2, cy - d / 2, d, d));
+                }
+                g.ResetClip();
+            }
+            // raios: na Caçada ela mesma desenha os dela por cima; nas outras abas, aqui no fundo — os mesmos, no mesmo ritmo
+            if (tab != 0)
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var st = g.Save(); g.ScaleTransform(z, z);
+                try { LocalBolts(g, new RectangleF(4, 4, w / z - 8, h / z - 8), 2); } catch { }
+                g.Restore(st);
+            }
+        }
 
         // 4.09: as caixas da janela (em coordenadas da janela) — o resto é transparente
         List<Rectangle> Boxes()
@@ -3116,6 +3326,7 @@ namespace NvsHunting
         void Animate()
         {
             if (WindowState == FormWindowState.Minimized) return;
+            BackdropTick();   // 4.25
             if (compact) { if (layered) RenderLayered(); else Invalidate(); return; }
             if (layered) { if ((++floatTick & 1) == 0) RenderLayered(); return; }
             // 4.11: a Caçada deveria estar flutuante e não está (print de 20:47) — tenta de novo algumas vezes e avisa o motivo
@@ -3193,6 +3404,16 @@ namespace NvsHunting
         {
             base.OnMouseWheel(e);
             if (layered && !compact) { logScroll = Math.Max(0, logScroll + (e.Delta > 0 ? 2 : -2)); RenderLayered(); }
+            else if (!compact)
+            {
+                // 4.25: rodinha em cima do fundo (vem da janela de baixo) rola a aba aberta
+                Panel p = tab == 1 ? settings : tab == 2 ? routePanel : tab == 3 ? classPanel : null;
+                if (p != null && p.AutoScroll)
+                {
+                    int ny = Math.Max(0, -p.AutoScrollPosition.Y - Math.Sign(e.Delta) * Math.Max(1, Math.Abs(e.Delta) / 120) * (int)(48 * S));
+                    p.AutoScrollPosition = new Point(0, ny); Invalidate(true);
+                }
+            }
         }
         protected override void OnHandleCreated(EventArgs e)
         {
@@ -3277,6 +3498,12 @@ namespace NvsHunting
             // Só as abas com caixas de tecla pegam o foco (para digitar teclas nas caixinhas).
             if (m.Msg == 0x21 && tab == 0) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE → MA_NOACTIVATE
             base.WndProc(ref m);
+            // 4.25: a janela andou, mudou de tamanho, de lugar na pilha, apareceu ou sumiu → o fundo vai junto
+            if (m.Msg == 0x47 && backdrop != null && m.LParam != IntPtr.Zero)
+            {
+                uint fl = (uint)System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 2 * IntPtr.Size + 16);
+                if ((fl & 0x7) != 0x7 || (fl & 0xC0) != 0) SyncBackdrop(false);   // não é só NOSIZE|NOMOVE|NOZORDER
+            }
         }
 
         // estilo "não ativa" (vale também para arrastar a janela); tirado na aba Ajustes
@@ -3298,6 +3525,8 @@ namespace NvsHunting
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            try { if (backdrop != null && !backdrop.IsDisposed) backdrop.Close(); } catch { }   // 4.25
+            if (mailWatch != null) mailWatch.Stop();
             bot.Stop();
             bot.SaveResume();   // 3.29: o próximo Iniciar (em até 20 min) continua esta caçada
             Input.ReleaseAll();
@@ -3311,7 +3540,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.24";
+        public const string Version = "4.25";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

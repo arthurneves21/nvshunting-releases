@@ -662,6 +662,7 @@ namespace NvsHunting
         // ---------------- previsão de nível (barra roxa de EXP) ----------------
         double levelStart = -1, levelLast = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue;
         public double LevelFill = -1;              // 0..1 do nível atual (-1 = sem barra)
+        public int LevelUps { get { return levelUps; } }   // 4.25: níveis subidos nesta caçada (e-mail)
         public double LevelEtaHours = double.NaN;  // horas até subir (NaN = ainda calculando)
 
         void TrackLevel(Frame f)
@@ -3826,6 +3827,17 @@ namespace NvsHunting
         }
 
         // 1.87: resumo ao parar — o que rendeu e o que custou (para o usuário comparar caçadas e lugares)
+        // 4.25: o que o e-mail mostra além dos números da tela
+        public string ExtraReport()
+        {
+            var parts = new List<string>();
+            if (lifeTaps > 0) parts.Add(lifeTaps + " Conversão de Vida(s)");
+            if (StonesUsed > 0) parts.Add(StonesUsed + " pedra(s) usada(s)");
+            if (StonesMade > 0) parts.Add(StonesMade + " pedra(s) criada(s)");
+            if (FunnelsUsed > 0) parts.Add(FunnelsUsed + " Funil de Vida");
+            if (SoulsDrained > 0) parts.Add(SoulsDrained + " fragmento(s) de alma");
+            return parts.Count == 0 ? null : string.Join(" · ", parts.ToArray());
+        }
         string HuntReport()
         {
             double h = Elapsed.TotalHours;
