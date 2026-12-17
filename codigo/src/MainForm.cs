@@ -196,25 +196,45 @@ namespace NvsHunting
             return r;
         }
         static readonly PointF[] outline = { new PointF(-1, -1), new PointF(0, -1), new PointF(1, -1), new PointF(-1, 0), new PointF(1, 0), new PointF(-1, 1), new PointF(0, 1), new PointF(1, 1) };
+        // 4.26 (pedido de 17/12 15:58: "nosso visual está borrado"): com o fundo ametista atrás (janela completa) o texto sai
+        // LIMPO — sem o contorno de 8 lados, que engrossava a letra e enchia o "a"/"e" por dentro; só uma sombra fina de 1 px.
+        // O contorno fica só onde o texto está direto em cima do jogo (régua, ou "Fundo da janela: sem fundo").
+        public static bool Clean;
         public static void Crisp(Graphics g, string s, Font f0, Color c, RectangleF r, StringFormat sf, bool point)
         {
             if (string.IsNullOrEmpty(s)) return;
             var f = DF(g, CrispFont(f0));
             var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            float x = (float)Math.Round(r.X), y = (float)Math.Round(r.Y);
-            using (var sb = new SolidBrush(Color.FromArgb(c.A * 70 / 255, 0, 0, 0)))
+            // 4.26: posição e deslocamentos em pixels inteiros DA TELA. Com a escala 1,25 o arredondamento antigo (em unidades
+            // de desenho) caía no meio do pixel em 3 de cada 4 linhas, e o contorno/sombra ficavam 1,25 px para o lado — borrado.
+            float x = (float)Math.Round(r.X), y = (float)Math.Round(r.Y), px = 1, py = 1;
+            try
             {
-                if (point) g.DrawString(s, f, sb, x + 1.5f, y + 2f, sf); else g.DrawString(s, f, sb, new RectangleF(x + 1.5f, y + 2f, r.Width, r.Height), sf);   // sombra leve
-            }
-            using (var ob = new SolidBrush(Color.FromArgb(c.A * 215 / 255, 8, 6, 12)))
-                foreach (var o in outline)
+                using (var m = g.Transform)
                 {
-                    if (point) g.DrawString(s, f, ob, x + o.X, y + o.Y, sf); else g.DrawString(s, f, ob, new RectangleF(x + o.X, y + o.Y, r.Width, r.Height), sf);
+                    var e = m.Elements;
+                    if (Math.Abs(e[1]) < 1e-4f && Math.Abs(e[2]) < 1e-4f && e[0] > 0.01f && e[3] > 0.01f)
+                    {
+                        x = ((float)Math.Round(r.X * e[0] + e[4]) - e[4]) / e[0];
+                        y = ((float)Math.Round(r.Y * e[3] + e[5]) - e[5]) / e[3];
+                        px = 1f / e[0]; py = 1f / e[3];
+                    }
                 }
-            using (var b = new SolidBrush(c))
-            {
-                if (point) g.DrawString(s, f, b, x, y, sf); else g.DrawString(s, f, b, new RectangleF(x, y, r.Width, r.Height), sf);
             }
+            catch { }
+            Action<Brush, float, float> draw = (b, ox, oy) =>
+            {
+                if (point) g.DrawString(s, f, b, x + ox, y + oy, sf); else g.DrawString(s, f, b, new RectangleF(x + ox, y + oy, r.Width, r.Height), sf);
+            };
+            if (Clean)
+                using (var sb = new SolidBrush(Color.FromArgb(c.A * 150 / 255, 6, 3, 10))) draw(sb, 0, py);   // sombra fina, 1 px embaixo
+            else
+            {
+                using (var sb = new SolidBrush(Color.FromArgb(c.A * 70 / 255, 0, 0, 0))) draw(sb, 2 * px, 2 * py);   // sombra leve
+                using (var ob = new SolidBrush(Color.FromArgb(c.A * 215 / 255, 8, 6, 12)))
+                    foreach (var o in outline) draw(ob, o.X * px, o.Y * py);   // contorno de 1 px da tela (não 1,25)
+            }
+            using (var b = new SolidBrush(c)) draw(b, 0, 0);
             g.TextRenderingHint = th;
         }
         public static void HaloText(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf)
@@ -1076,6 +1096,12 @@ namespace NvsHunting
             Cycler("Tamanho do visual", 66, new[] { 100, 115, 125, 150, 175, 200 }, 2, () => cfg.UiSize, v => { cfg.UiSize = v; BeginInvoke(new Action(() => ApplySize(v))); }, v => v + "%");
             // 4.25 (pedido de 17/12 12:51): fundo ametista da janela completa — quanto ele cobre (50% = metade transparente)
             Cycler("Fundo da janela", 92, new[] { 0, 30, 40, 50, 60, 70, 80 }, 3, () => cfg.BackdropPct, v => { cfg.BackdropPct = v; BeginInvoke(new Action(() => SyncBackdrop(true))); }, v => v == 0 ? "sem fundo" : v + "%");
+            // 4.26 (17/12 15:58: "borrado, a imagem está ruim"): o que aparece atrás vira vidro fosco (o Windows desfoca)
+            Toggle("Desfocar o que fica atrás (vidro fosco)", cfg.BackdropBlur, 118, v =>
+            {
+                cfg.BackdropBlur = v;
+                if (backdrop != null && !backdrop.IsDisposed) { backdrop.BlurWanted = v; backdrop.ApplyBlur(); if (v && !backdrop.BlurOk) AddLog("O Windows não deixou desfocar o fundo — fica só a cor", LogKind.Warn); }
+            });
             FitCard(c7);
             host = settings;
             UpdateMarks();
@@ -1745,7 +1771,20 @@ namespace NvsHunting
 
 
         // ---------------- 4.25: fundo ametista animado (janela de baixo, ver Backdrop.cs) ----------------
-        Backdrop backdrop; Bitmap bdBase; int bdPct = -1; Bitmap[] bdClouds; bool bdErr, bdSyncing, bdBroken;
+        Backdrop backdrop; Bitmap bdBase; int bdPct = -1; Bitmap[] bdClouds; bool bdErr, bdSyncing, bdBroken, bdBlurTold;
+        // 4.26: "Efeitos de transparência" desligados no Windows (ou economia de bateria) = sem desfoque
+        static bool WinTransparencyOff()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    object v = k == null ? null : k.GetValue("EnableTransparency");
+                    return v is int && (int)v == 0;
+                }
+            }
+            catch { return false; }
+        }
         DateTime bdAt = DateTime.MinValue, bdCheckAt = DateTime.MinValue;
         bool BackdropWanted { get { return !bdBroken && cfg.BackdropPct > 0 && !compact && Visible && WindowState == FormWindowState.Normal && IsHandleCreated && !IsDisposed; } }
         void SyncBackdrop(bool render)
@@ -1756,6 +1795,7 @@ namespace NvsHunting
             {
                 if (!BackdropWanted) { if (backdrop != null && !backdrop.IsDisposed && backdrop.Visible) backdrop.Hide(); return; }
                 if (backdrop == null || backdrop.IsDisposed) { backdrop = new Backdrop(this); backdrop.PaintFx = PaintBackdrop; }
+                backdrop.Corner = 17.5f * S; backdrop.BlurWanted = cfg.BackdropBlur;
                 var b = Bounds;
                 bool shown = backdrop.Visible, resized = backdrop.Size != b.Size;
                 if (!shown) { backdrop.Bounds = b; backdrop.Show(); }
@@ -1765,6 +1805,16 @@ namespace NvsHunting
                 if (top != btop) Native.SetWindowPos(backdrop.Handle, new IntPtr(top ? -1 : -2), 0, 0, 0, 0, NOSIZE | NOMOVE | NOACT);
                 Native.SetWindowPos(backdrop.Handle, Handle, b.X, b.Y, b.Width, b.Height, NOACT);
                 if (render || resized || !shown) { backdrop.Render(); bdAt = DateTime.Now; }
+                if (!shown)
+                {
+                    backdrop.ApplyBlur();
+                    if (cfg.BackdropBlur && !bdBlurTold)
+                    {
+                        bdBlurTold = true;
+                        if (WinTransparencyOff()) AddLog("O vidro fosco precisa dos \"Efeitos de transparência\" do Windows (Configurações → Personalização → Cores), que estão desligados — o fundo fica só com a cor", LogKind.Warn);
+                        else if (!backdrop.BlurOk) AddLog("O Windows não deixou desfocar o fundo — fica só a cor (dá para escurecer mais em Ajustes → App → Fundo da janela)", LogKind.Warn);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1772,7 +1822,13 @@ namespace NvsHunting
                 try { if (backdrop != null) backdrop.Hide(); } catch { }
                 if (!bdErr) { bdErr = true; AddLog("Fundo da janela desligado (" + ex.GetType().Name + ": " + ex.Message + ") — me manda um print disso", LogKind.Warn); }
             }
-            finally { bdSyncing = false; }
+            finally
+            {
+                bdSyncing = false;
+                // 4.26: com o fundo atrás, texto limpo; sem ele (régua / sem fundo), o contorno de sempre
+                bool clean = !bdBroken && backdrop != null && !backdrop.IsDisposed && backdrop.Visible && BackdropWanted;
+                if (Theme.Clean != clean) { Theme.Clean = clean; Invalidate(true); }
+            }
         }
         // a cada quadro da animação: confere se o fundo continua logo abaixo e redesenha (~12 quadros/s; 30 nos raios)
         void BackdropTick()
@@ -3234,6 +3290,7 @@ namespace NvsHunting
 
         void SetCompact(bool on)
         {
+            if (on) Theme.Clean = false;   // 4.26: a régua fica em cima do jogo — texto com contorno
             if (on == compact) return;
             compact = on;
             overWow = null;   // 3.52: régua sempre fixada — reavalia o "por cima do WoW" na próxima checagem
@@ -3540,7 +3597,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.25";
+        public const string Version = "4.26";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

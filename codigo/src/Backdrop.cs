@@ -17,6 +17,51 @@ namespace NvsHunting
         readonly Form main;
         public Action<Graphics, int, int> PaintFx;   // desenha o fundo (largura × altura em pixels da tela)
         IntPtr dc, dib, bits; int bw, bh; Bitmap view;
+        // 4.26 (17/12 15:58: "borrado, a imagem está ruim" — o jogo aparecia nítido por trás, com o chat e a grama brigando com
+        // o texto): o Windows desfoca o que fica atrás desta janela (vidro fosco, o mesmo efeito da barra de tarefas) e a
+        // região arredondada corta o desfoque nos cantos.
+        public float Corner = 17.5f;      // raio dos cantos, em pixels da tela
+        public bool BlurWanted = true;
+        public bool BlurOk { get; private set; }
+        float regionCorner = -1; int regionW, regionH;
+
+        [StructLayout(LayoutKind.Sequential)] struct AccentPolicy { public int AccentState, AccentFlags, GradientColor, AnimationId; }
+        [StructLayout(LayoutKind.Sequential)] struct WinCompAttrData { public int Attribute; public IntPtr Data; public int SizeOfData; }
+        [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WinCompAttrData data);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
+        [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); ApplyBlur(); }
+        public void ApplyBlur()
+        {
+            if (!IsHandleCreated) return;
+            bool ok = false;
+            IntPtr p = IntPtr.Zero;
+            try
+            {
+                var acc = new AccentPolicy { AccentState = BlurWanted ? 3 : 0 };   // 3 = ACCENT_ENABLE_BLURBEHIND, 0 = desligado
+                int sz = Marshal.SizeOf(typeof(AccentPolicy));
+                p = Marshal.AllocHGlobal(sz);
+                Marshal.StructureToPtr(acc, p, false);
+                var d = new WinCompAttrData { Attribute = 19, Data = p, SizeOfData = sz };   // 19 = WCA_ACCENT_POLICY
+                ok = SetWindowCompositionAttribute(Handle, ref d) != 0;
+            }
+            catch { ok = false; }
+            finally { if (p != IntPtr.Zero) Marshal.FreeHGlobal(p); }
+            BlurOk = ok && BlurWanted;
+        }
+        void ApplyRegion(int w, int h)
+        {
+            if (regionW == w && regionH == h && Math.Abs(regionCorner - Corner) < 0.01f) return;
+            try
+            {
+                int d = Math.Max(2, (int)Math.Round(2 * Corner));
+                IntPtr rg = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+                if (rg != IntPtr.Zero && SetWindowRgn(Handle, rg, true) == 0) Native.DeleteObject(rg);   // deu certo: o Windows fica com ela
+                regionW = w; regionH = h; regionCorner = Corner;
+            }
+            catch { }
+        }
 
         public Backdrop(Form main)
         {
@@ -64,6 +109,7 @@ namespace NvsHunting
                     view.SetResolution(96, 96);
                     bw = w; bh = h;
                 }
+                ApplyRegion(w, h);
                 using (var g = Graphics.FromImage(view))
                 {
                     g.Clear(Color.Transparent);
