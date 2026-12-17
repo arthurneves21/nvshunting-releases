@@ -90,15 +90,15 @@ namespace NvsHunting
         public static Bitmap Paper(int w, int h) { return Paper(w, h, null); }
         public static Bitmap Paper(int w, int h, List<Rectangle> boxes)
         {
-            string sig = w + "x" + h + (boxes == null ? "" : string.Join(";", boxes.Select(b => b.X + "," + b.Y + "," + b.Width + "," + b.Height).ToArray()));
+            string sig = (Glass ? "G" : "") + w + "x" + h + (boxes == null ? "" : string.Join(";", boxes.Select(b => b.X + "," + b.Y + "," + b.Width + "," + b.Height).ToArray()));
             if (paper != null && sig == paperSig) return paper;
             if (boxes == null && paper != null && paper.Width == w && paper.Height == h) return paper;
             if (paperSrc == null) paperSrc = Res("frame_win.png");
             var bm = new Bitmap(Math.Max(1, w), Math.Max(1, h), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using (var g = Graphics.FromImage(bm))
             {
-                g.Clear(H(0x0e0d12));   // 4.12: sem moldura — fundo quase preto com a fumaça bem fraca, como a Caçada
-                if (paperSrc != null)
+                g.Clear(Glass ? Key : H(0x0e0d12));   // 4.13: vidro = cor-chave (transparente); senão quase preto com fumaça
+                if (!Glass && paperSrc != null)
                     using (var ia = new System.Drawing.Imaging.ImageAttributes())
                     {
                         var cm = new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.55f };
@@ -158,6 +158,26 @@ namespace NvsHunting
                 float dx = (float)(rnd.NextDouble() - 0.5) * 8, dy = (float)(rnd.NextDouble() - 0.5) * 8;
                 using (var pen = new Pen(c1, 1f)) g.DrawLine(pen, arr[q], new PointF(arr[q].X + dx, arr[q].Y + dy));
             }
+        }
+        // 4.13 (pedido de 16/12 20:58: "Rota, Classe e Ajustes transparentes como a Caçada"): nessas abas a janela usa a
+        // cor-chave (Key) — tudo que não é desenhado some. O texto vai sempre com halo escuro (HaloText), assim a borda da letra
+        // se mistura com o halo e não com a cor-chave (sem serrilhado colorido).
+        public static bool Glass;
+        public static void HaloText(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf)
+        {
+            if (string.IsNullOrEmpty(s)) return;
+            var sm = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+            float em = f.SizeInPoints * 96f / 72f;
+            using (var gp = new GraphicsPath())
+            {
+                gp.AddString(s, f.FontFamily, (int)f.Style, em, r, sf);
+                var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 3, 3), CombineMode.Intersect);
+                using (var pen = new Pen(Color.FromArgb(c.A * 60 / 255, 0, 0, 0), 4.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
+                using (var pen = new Pen(Color.FromArgb(c.A * 220 / 255, 6, 5, 8), 2.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
+                using (var b = new SolidBrush(c)) g.FillPath(b, gp);
+                g.Clip = old;
+            }
+            g.SmoothingMode = sm;
         }
         public static Bitmap Img(string n) { Bitmap b; lock (imgs) if (!imgs.TryGetValue(n, out b)) imgs[n] = b = Res(n); return b; }
         static readonly Dictionary<string, Bitmap> imgs = new Dictionary<string, Bitmap>();
@@ -324,14 +344,15 @@ namespace NvsHunting
         protected override void OnClick(EventArgs e) { Checked = !on; var h = CheckedChanged; if (h != null) h(this, e); base.OnClick(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            Theme.PaintPaper(g, this);
             var track = SwitchRight ? new RectangleF(Width - 34, 4, 32, 16) : new RectangleF(1, 4, 30, 16);
             using (var p = Theme.Round(track, 8)) using (var b = new SolidBrush(on ? Theme.Fel : Theme.Line)) g.FillPath(b, p);
             float kx = on ? track.Right - 14 : track.X + 2;
             using (var b = new SolidBrush(on ? Theme.OnPill : Theme.Panel2)) g.FillEllipse(b, kx, track.Y + 2, 12, 12);
             var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
             var tr = SwitchRight ? new RectangleF(0, 0, Width - 42, Height) : new RectangleF(38, 0, Width - 38, Height);
-            using (var b = new SolidBrush(SwitchRight ? Theme.Sub : Theme.Text)) g.DrawString(Text, Font, b, tr, sf);
+            Theme.HaloText(g, Text, Font, SwitchRight ? Theme.Sub : Theme.Text, tr, new StringFormat(sf) { FormatFlags = StringFormatFlags.NoWrap });   // 4.13: com halo
         }
     }
 
@@ -366,6 +387,27 @@ namespace NvsHunting
         }
     }
 
+    // 4.13: rótulo com halo (fica nítido por cima do jogo nas abas transparentes)
+    class HaloLabel : Label
+    {
+        public HaloLabel() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); }
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            if (BackColor.A == 0) Theme.PaintPaper(g, this);
+            else using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, ClientRectangle);
+            var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter };
+            if (!AutoSize && Height < 24) sf.FormatFlags = StringFormatFlags.NoWrap;
+            var ta = TextAlign;
+            sf.Alignment = (ta == ContentAlignment.TopRight || ta == ContentAlignment.MiddleRight || ta == ContentAlignment.BottomRight) ? StringAlignment.Far
+                : (ta == ContentAlignment.TopCenter || ta == ContentAlignment.MiddleCenter || ta == ContentAlignment.BottomCenter) ? StringAlignment.Center : StringAlignment.Near;
+            sf.LineAlignment = (ta == ContentAlignment.MiddleLeft || ta == ContentAlignment.MiddleCenter || ta == ContentAlignment.MiddleRight) ? StringAlignment.Center : StringAlignment.Near;
+            var r = new RectangleF(Padding.Left + 1, Padding.Top + 1, Width - Padding.Horizontal - 2, Height - Padding.Vertical - 1);
+            Theme.HaloText(g, Text, Font, Enabled ? ForeColor : Theme.Dim, r, sf);
+        }
+    }
+
     // 3.00: cartão (fundo arredondado com borda) — cada seção das abas é um cartão
     sealed class CardPanel : Panel
     {
@@ -381,13 +423,9 @@ namespace NvsHunting
             Theme.PaintPaper(g, this);
             using (var pen = new Pen(Color.FromArgb(40, 196, 160, 255), 1f)) g.DrawLine(pen, 10, 2.5f, Width - 10, 2.5f);   // 4.12: traço roxo bem leve
             if (Title.Length > 0)
-                using (var f = Theme.Serif(7.75f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(Title.ToUpperInvariant(), f, b, 11, 9);
+                using (var f = Theme.Serif(7.75f)) Theme.HaloText(g, Title.ToUpperInvariant(), f, Theme.Muted, new RectangleF(11, 9, Width - 22, 16), new StringFormat(StringFormat.GenericTypographic));
             if (Right.Length > 0)
-                using (var f = Theme.F(7.25f)) using (var b = new SolidBrush(Theme.Dim))
-                {
-                    var sz = g.MeasureString(Right, f);
-                    g.DrawString(Right, f, b, Width - 11 - sz.Width, 9);
-                }
+                using (var f = Theme.F(7.25f)) Theme.HaloText(g, Right, f, Theme.Dim, new RectangleF(11, 9, Width - 22, 16), new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Far });
         }
         protected override void OnPaint(PaintEventArgs e) { }
     }
@@ -705,7 +743,15 @@ namespace NvsHunting
         void UpdateTabs()
         {
             SetNoActivate(tab == 0);
-            if (!compact && IsHandleCreated) SetLayered(FloatLive);
+            if (!compact && IsHandleCreated)
+            {
+                // 4.13: Caçada = layered (por pixel); Rota/Classe/Ajustes = cor-chave (vidro)
+                bool glass = tab != 0;
+                if (FloatLive) { if (!TransparencyKey.IsEmpty) TransparencyKey = Color.Empty; SetLayered(true); }
+                else if (glass) { SetLayered(false); BackColor = Theme.Key; if (TransparencyKey != Theme.Key) TransparencyKey = Theme.Key; }
+                else { SetLayered(false); if (!TransparencyKey.IsEmpty) TransparencyKey = Color.Empty; BackColor = Theme.Bg; }   // Caçada de reserva
+                if (Theme.Glass != glass) { Theme.Glass = glass; Invalidate(true); }
+            }
             // 4.09b: a Caçada é desenhada à mão (flutuante); se a janela não conseguir ficar "layered", volta a de antes com os botões
             bool live = tab == 0 && !compact && !layered;
             log.Visible = live;
@@ -749,7 +795,7 @@ namespace NvsHunting
 
         Label Lbl(string t, int x, int y, int w, Color c, float size = 8.25f)
         {
-            var l = new Label { Text = t, Left = x, Top = y, Width = w, Height = 18, ForeColor = c, BackColor = Color.Transparent, Font = Theme.F(size) };
+            var l = new HaloLabel { Text = t, Left = x, Top = y, Width = w, Height = 18, ForeColor = c, BackColor = Color.Transparent, Font = Theme.F(size) };
             host.Controls.Add(l); return l;
         }
 
@@ -790,7 +836,7 @@ namespace NvsHunting
         Label Cycler<T>(string label, int y, T[] opts, int defIdx, Func<T> get, Action<T> set, Func<T, string> fmt)
         {
             var name = RowLbl(label, y);
-            var v = new Label { AutoSize = true, Top = y + 4, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold), Cursor = Cursors.Hand };
+            var v = new HaloLabel { AutoSize = true, Top = y + 4, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold), Cursor = Cursors.Hand };
             int right = host.Width - 12;
             // 3.04: o nome da linha não pode passar por cima do valor (o rótulo transparente cobria o começo do valor)
             Action fitName = () => { v.Left = right - v.Width; name.Width = Math.Max(40, v.Left - 12 - 6); };
@@ -910,7 +956,7 @@ namespace NvsHunting
 
             var c6 = OpenCard(outer, "Leitura da tela");
             y = 28;
-            Func<string, int, Label> rd = (name, yy) => { Lbl(name, 12, yy + 2, 160, Theme.Sub); var l = new Label { Left = CW - 12 - 150, Width = 150, Height = 18, Top = yy + 2, TextAlign = ContentAlignment.TopRight, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) }; host.Controls.Add(l); return l; };
+            Func<string, int, Label> rd = (name, yy) => { Lbl(name, 12, yy + 2, 160, Theme.Sub); var l = new HaloLabel { Left = CW - 12 - 150, Width = 150, Height = 18, Top = yy + 2, TextAlign = ContentAlignment.TopRight, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) }; host.Controls.Add(l); return l; };
             lblRdPos = rd("Posição (minimapa)", y); y += 22;
             lblRdBeacon = rd("Addon NvsBeacon", y); y += 22;
             lblRdBuff = rd("Buff (F7 marca)", y); y += 22;
@@ -1041,7 +1087,7 @@ namespace NvsHunting
             var sp = new FlatButton { Text = "Escolher e organizar magias", Accent = Theme.Purple, Left = 0, Top = ContentBottom(outer) + 10, Width = CW, Height = 34, Font = Theme.F(9f, FontStyle.Bold) };
             sp.Click += (s, e) => OpenSpells();
             outer.Controls.Add(sp);
-            var cap = new Label { Text = "Abre a caixa com todas as magias, os graus e as teclas", Left = 0, Top = sp.Bottom + 4, Width = CW, Height = 16, ForeColor = Theme.Dim, BackColor = Color.Transparent, Font = Theme.F(7.5f), TextAlign = ContentAlignment.MiddleCenter };
+            var cap = new HaloLabel { Text = "Abre a caixa com todas as magias, os graus e as teclas", Left = 0, Top = sp.Bottom + 4, Width = CW, Height = 16, ForeColor = Theme.Dim, BackColor = Color.Transparent, Font = Theme.F(7.5f), TextAlign = ContentAlignment.MiddleCenter };
             outer.Controls.Add(cap);
             host = settings;
             if (lblRdPos != null) UpdateMarks();
@@ -1068,7 +1114,7 @@ namespace NvsHunting
 
         void KeyChip(string key, int y)
         {
-            var l = new Label { Text = key, AutoSize = true, Top = y + 2, ForeColor = Theme.Text, BackColor = Theme.Panel2, Font = Theme.F(8f, FontStyle.Bold), Padding = new Padding(4, 1, 4, 1) };
+            var l = new HaloLabel { Text = key, AutoSize = true, Top = y + 2, ForeColor = Theme.Text, BackColor = Theme.Panel2, Font = Theme.F(8f, FontStyle.Bold), Padding = new Padding(4, 1, 4, 1) };
             host.Controls.Add(l);
             l.Left = CW - 12 - l.Width;
             l.SizeChanged += (s, e) => l.Left = CW - 12 - l.Width;
@@ -1110,7 +1156,7 @@ namespace NvsHunting
             // 1.99: rotas com nome (ficam no config.ini; escolhe com ◀ ▶, salva com nome, exclui)
             var c0 = OpenCard(outer, "");
             Lbl("Rota", 12, 13, 40, Theme.Muted);
-            var rsel = new Label { AutoSize = true, Left = 52, Top = 13, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.5f, FontStyle.Bold), Cursor = Cursors.Hand };
+            var rsel = new HaloLabel { AutoSize = true, Left = 52, Top = 13, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.5f, FontStyle.Bold), Cursor = Cursors.Hand };
             host.Controls.Add(rsel);
             var rDel = new FlatButton { Text = "Excluir", Accent = Theme.Red, Bounds = new Rectangle(CW - 12 - 64, 9, 64, 24), Font = Theme.F(7.5f, FontStyle.Bold) };
             host.Controls.Add(rDel);
@@ -1205,7 +1251,7 @@ namespace NvsHunting
             int y = 0;
             if (n == 0)
             {
-                routeList.Controls.Add(new Label { Text = "Nenhum ponto ainda. No WoW, aperte F12 onde quer passar.", Left = 11, Top = 2, Width = CW - 24, Height = 18, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8f) });
+                routeList.Controls.Add(new HaloLabel { Text = "Nenhum ponto ainda. No WoW, aperte F12 onde quer passar.", Left = 11, Top = 2, Width = CW - 24, Height = 18, ForeColor = Theme.Muted, BackColor = Color.Transparent, Font = Theme.F(8f) });
                 y = 24;
             }
             for (int i = 0; i < n; i++)
@@ -1213,8 +1259,8 @@ namespace NvsHunting
                 int idx = i;
                 bool here = idx == cur;
                 if (here) routeList.Controls.Add(new Panel { Left = 4, Top = y, Width = CW - 10, Height = 26, BackColor = Theme.HereBg });
-                var num = new Label { Text = (idx + 1).ToString(), Left = 11, Top = y + 4, Width = 22, Height = 18, ForeColor = here ? Theme.Fel : Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) };
-                var pos = new Label { Text = pts[idx] + (here ? "  — você está indo aqui" : ""), Left = 34, Top = y + 4, Width = 210, Height = 18, ForeColor = here ? Theme.Fel : Theme.Text, BackColor = Color.Transparent, Font = Theme.F(8.25f) };
+                var num = new HaloLabel { Text = (idx + 1).ToString(), Left = 11, Top = y + 4, Width = 22, Height = 18, ForeColor = here ? Theme.Fel : Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold) };
+                var pos = new HaloLabel { Text = pts[idx] + (here ? "  — você está indo aqui" : ""), Left = 34, Top = y + 4, Width = 210, Height = 18, ForeColor = here ? Theme.Fel : Theme.Text, BackColor = Color.Transparent, Font = Theme.F(8.25f) };
                 var up = new FlatButton { Text = "▲", Accent = Theme.Muted, Bounds = new Rectangle(CW - 12 - 3 * 26 - 4, y + 2, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx > 0 };
                 var dn = new FlatButton { Text = "▼", Accent = Theme.Muted, Bounds = new Rectangle(CW - 12 - 2 * 26 - 2, y + 2, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold), Enabled = idx < n - 1 };
                 var del = new FlatButton { Text = "✕", Accent = Theme.Red, Bounds = new Rectangle(CW - 12 - 26, y + 2, 24, 22), Font = Theme.F(7.5f, FontStyle.Bold) };
@@ -1566,8 +1612,7 @@ namespace NvsHunting
             if (tab == 0) PaintHunt(g);
 
             string foot = tab == 2 ? "F12 dentro do WoW marca onde você está como próximo ponto" : "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
-            using (var f = Theme.F(7f)) using (var b = new SolidBrush(Theme.Dim))
-                g.DrawString(foot, f, b, new RectangleF(0, Height - RB - 20, W, 16), new StringFormat { Alignment = StringAlignment.Center });
+            using (var f = Theme.F(7f)) Theme.HaloText(g, foot, f, Theme.Dim, new RectangleF(0, Height - RB - 20, W, 16), new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center });
 
         }
 
@@ -2771,6 +2816,7 @@ namespace NvsHunting
                 Bounds = normalBounds;
                 UpdateTabs();
             }
+            if (on) { if (!TransparencyKey.IsEmpty) TransparencyKey = Color.Empty; Theme.Glass = false; }
             SetLayered(on || FloatLive);   // 4.09b: régua e Caçada = transparência por pixel
             if (!on) UpdateTabs();
             // 1.88: na régua o Windows 11 desenhava o PRÓPRIO canto arredondado + borda em volta do retângulo da janela,
@@ -3038,7 +3084,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.12";
+        public const string Version = "4.13";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
