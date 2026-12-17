@@ -171,7 +171,7 @@ namespace NvsHunting
             using (var gp = new GraphicsPath())
             {
                 gp.AddString(s, f.FontFamily, (int)f.Style, em, r, sf);
-                var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 3, 3), CombineMode.Intersect);
+                var old = g.Clip; g.SetClip(RectangleF.Inflate(r, 8, 4), CombineMode.Intersect);
                 using (var pen = new Pen(Color.FromArgb(c.A * 60 / 255, 0, 0, 0), 3.6f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
                 using (var pen = new Pen(Color.FromArgb(c.A * 220 / 255, 6, 5, 8), 2.2f) { LineJoin = LineJoin.Round }) g.DrawPath(pen, gp);
                 var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -185,6 +185,7 @@ namespace NvsHunting
         static readonly Dictionary<string, Bitmap> imgs = new Dictionary<string, Bitmap>();
         public static void PaintPaper(Graphics g, Control c)
         {
+            if (Glass && !CompactNow) { using (var b = new SolidBrush(Key)) g.FillRectangle(b, c.ClientRectangle); return; }   // 4.15: vidro = cor-chave direto (sem sobra escura)
             try
             {
                 var f = c.FindForm();
@@ -399,13 +400,15 @@ namespace NvsHunting
             var g = e.Graphics;
             if (BackColor.A == 0) Theme.PaintPaper(g, this);
             else using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, ClientRectangle);
-            var sf = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisCharacter };
-            if (!AutoSize && Height < 24) sf.FormatFlags = StringFormatFlags.NoWrap;
+            // 4.15 (prints de 21:04: valores "◀ Média ▶" e teclas sumidos): a caixa do texto não pode ser mais estreita que o texto
+            // (o GDI+ não desenha nada se a 1ª letra não cabe) — uma linha, sem cortar
+            var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoClip };
+            if (AutoSize || Height < 30) sf.FormatFlags |= StringFormatFlags.NoWrap;
             var ta = TextAlign;
             sf.Alignment = (ta == ContentAlignment.TopRight || ta == ContentAlignment.MiddleRight || ta == ContentAlignment.BottomRight) ? StringAlignment.Far
                 : (ta == ContentAlignment.TopCenter || ta == ContentAlignment.MiddleCenter || ta == ContentAlignment.BottomCenter) ? StringAlignment.Center : StringAlignment.Near;
             sf.LineAlignment = (ta == ContentAlignment.MiddleLeft || ta == ContentAlignment.MiddleCenter || ta == ContentAlignment.MiddleRight) ? StringAlignment.Center : StringAlignment.Near;
-            var r = new RectangleF(Padding.Left + 1, Padding.Top + 1, Width - Padding.Horizontal - 2, Height - Padding.Vertical - 1);
+            var r = new RectangleF(Padding.Left, Padding.Top + 1, Math.Max(4, Width - Padding.Horizontal), Math.Max(4, Height - Padding.Vertical - 1));
             Theme.HaloText(g, Text, Font, Enabled ? ForeColor : Theme.Dim, r, sf);
         }
     }
@@ -3107,7 +3110,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.14";
+        public const string Version = "4.15";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
