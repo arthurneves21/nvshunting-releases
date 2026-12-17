@@ -2753,6 +2753,10 @@ namespace NvsHunting
             {
                 if (LoopOn == true) return;
                 if (!WaitCc(cfg.KeyLoop)) return;
+                // 4.22 (regra 2, vídeo de 17/12: Atirar apertado 0,3 s depois de outra magia → "O feitiço ainda não está pronto"
+                // e a varinha não ligava): o Atirar também tem GCD no WoW Forever — espera ela acabar antes de apertar
+                int gcdLeft = (int)(GcdMs - (DateTime.Now - lastSpellAt).TotalMilliseconds);
+                if (gcdLeft > 0) { Wait(gcdLeft); if (!HostileAlive(Cap()) || LoopOn == true) return; }
                 Key(cfg.KeyLoop);
                 lastSpellAt = DateTime.Now;
                 Log(attempt == 1 ? "Ataque: " + SN(cfg.KeyLoop) + " (em loop)" : SN(cfg.KeyLoop) + " não ligou — apertando de novo", LogKind.Action);
@@ -2771,9 +2775,10 @@ namespace NvsHunting
         }
 
         // Waits the global cooldown left by the last spell we pressed (buff, pet, attack).
+        const int GcdMs = 1700;   // GCD do WoW (1,5 s) + folga do ping
         void WaitGcd()
         {
-            int left = (int)(1700 - (DateTime.Now - lastSpellAt).TotalMilliseconds);
+            int left = (int)(GcdMs - (DateTime.Now - lastSpellAt).TotalMilliseconds);
             if (left > 0) Wait(left);
         }
 
@@ -2932,16 +2937,29 @@ namespace NvsHunting
                 var f0 = Cap();
                 if (!HostileAlive(f0)) return false;
                 var before = Vision.TargetDebuffSigs(f0);
+                // 4.22 (regra 2, vídeo de 17/12: o ícone aparecia 0,1–0,4 s depois do 2º aperto = o 1º já tinha pegado): antes de
+                // apertar DE NOVO, confere se o ícone já está no mob — se está, não gasta GCD e mana repetindo
+                if (attempt > 1 && KeyOnTarget(key, before) == true)
+                {
+                    sigMiss[key] = 0;
+                    Log(SN(key) + " está em cima do mob (pegou do aperto anterior — não aperto de novo)", LogKind.Good);
+                    Wait(150); return true;
+                }
+                bool errBefore = Vision.ErrorText(f0);   // 4.22: mensagem de erro já na tela antes do aperto = pode ser velha
                 Key(key);
-                lastSpellAt = DateTime.Now;
+                var pressAt = DateTime.Now;
+                lastSpellAt = pressAt;
                 Log(attempt == 1 ? "Ataque: " + SN(key) : "Ataque: " + SN(key) + " de novo (não pegou)", LogKind.Action);
                 // 3.29 (09/12: "está tacando Corrupção duas vezes, a tecla 4"): a Corrupção tem 2 s de conjuração e a espera
                 // pelo ícone era 1,6 s — ele achava que não pegou e apertava de novo no meio do cast. Agora espera pelo
                 // menos o tempo de conjurar (lido do jogo) + 0,9 s.
                 int castMs = CastMs(key);
                 var end = DateTime.Now.AddMilliseconds(Math.Max(castMs > 0 ? castMs + 900 : 0, first ? Math.Max(700, cfg.OpenerDelayMs) : Math.Max(700, cfg.SecondDelayMs)));
+                // 4.22 (regra 2): nunca julga "não pegou" antes da espera entre magias (GCD) deste aperto acabar
+                var gcdEnd = pressAt.AddMilliseconds(GcdMs);
+                end = Max(end, gcdEnd);
                 var hardEnd = DateTime.Now.AddMilliseconds((castMs > 0 ? castMs : 1500) + 3500);
-                bool retry = false;
+                bool retry = false, sawNotReady = false;
                 while (DateTime.Now < end)
                 {
                     Wait(120);
@@ -2962,16 +2980,25 @@ namespace NvsHunting
                     string ek = ErrorKind(f);
                     if (ek == "alcance") { if (DropIfOutOfRange(f, ek, null)) return false; retry = true; break; }
                     if (ek == "frente") { Point? p = null; FixFacing(ref p, key); retry = true; break; }
-                    if (ek == "outro" && (lastErrorLogged ?? "").ToLowerInvariant().Contains("pronto"))
+                    if (ek == "outro")
                     {
-                        // 3.65 (vídeo 18:15:34: "O feitiço ainda não está pronto" e ele insistiu 4× no 3 e 3× no 2): espera 1 s e
-                        // tenta mais uma vez só; se o WoW disser de novo, pula essa tecla agora.
-                        if (++notReady >= 2) { Log("O WoW diz que " + SN(key) + " não está pronto — pulo agora", LogKind.Warn); notReady = 0; return true; }
-                        Wait(1000); retry = true; break;
+                        // 4.22 (regra 2, vídeo de 17/12: ~27 vezes "O feitiço ainda não está pronto" → largava a conferência,
+                        // apertava de novo ~1,8 s depois e o ícone já estava no mob): a mensagem pode ser velha (de um aperto
+                        // anterior), da GCD ou do tiro da varinha (0,5 s de conjuração no WoW Forever). Não larga a conferência
+                        // nem aperta de novo agora — segue olhando o ícone até a GCD deste aperto acabar (+0,2 s); se até lá
+                        // o ícone não veio, aí aperta de novo (já fora da GCD, o WoW não recusa).
+                        if ((lastErrorLogged ?? "").ToLowerInvariant().Contains("pronto")) sawNotReady = true;
+                        end = Max(end, gcdEnd.AddMilliseconds(200));
                     }
-                    if (ek == "outro" && (DateTime.Now - lastSpellAt).TotalMilliseconds < 900) { Wait(600); retry = true; break; }   // "ainda não está pronto"
                 }
-                if (!retry && attempt < tries) Log(SN(key) + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
+                if (!retry && sawNotReady)
+                {
+                    // 3.65: duas vezes seguidas "não está pronto" (mensagem nova — a tela estava sem erro antes do aperto) e o
+                    // ícone não veio → pula essa tecla agora; a luta reaplica depois se precisar
+                    if (!errBefore && ++notReady >= 2) { Log("O WoW diz que " + SN(key) + " não está pronto — pulo agora", LogKind.Warn); return true; }
+                    if (attempt < tries) Log(SN(key) + " não entrou (o WoW disse que não estava pronto) — aperto de novo já fora da espera entre magias", LogKind.Warn);
+                }
+                else if (!retry && attempt < tries) Log(SN(key) + " não apareceu em cima do mob — tentando de novo", LogKind.Warn);
                 WaitGcd();
             }
             Log(SN(key) + " não apareceu no mob depois de " + tries + " tentativas — seguindo", LogKind.Warn);
@@ -4273,10 +4300,19 @@ namespace NvsHunting
             Key(cfg.KeyPetAttack);
             Log("Pet: atacar o principal de novo (" + cfg.KeyPetAttack + ", " + petRecallIdx + "ª vez) — para não ir atrás do que está no Medo", LogKind.Action);
         }
+        // 4.22 (regra 1, pedido de 17/12 11:49): o Uivo do Terror pega 10 m — só vale com os mobs COLADOS em mim. Medido no vídeo
+        // de 17/12: mob batendo em mim fica a 0,09–0,13 da tela; o que ainda vinha chegando, a 0,23–0,27 (09:08 e 09:37: Uivo
+        // com o 2º urso longe, ele chegou depois do Uivo). Antes valia até 0,28.
+        const double HowlDist = 0.17;
+        const double HowlCritHp = 0.35;   // vida crítica: aí uiva mesmo com o principal quase morto
+        DateTime twoAddsSince = DateTime.MaxValue;
         bool ControlAdd(Frame f, double mobHp)
         {
             PetRecallTick(f);
-            if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || mobHp < 0.12) return false;
+            bool howlMode = !string.IsNullOrEmpty(cfg.KeyHowl);
+            double meHp = Vision.PlayerHp(f);
+            bool meCrit = meHp >= 0 && meHp <= HowlCritHp;
+            if (!cfg.ControlAdds || DateTime.Now < ctlNext || HardCc || (mobHp < 0.12 && !(howlMode && meCrit))) return false;
             // 3.23: antes bastava o pet apanhando — e o pet apanha em TODA luta (ele segura o mob). Aí qualquer mob machucado
             // de outro jogador por perto levava Sedução/Medo: troca de alvo "sem lógica" e um mob a mais na briga.
             // 2º mob de verdade = eu apanhando E o pet apanhando (cada um com um mob), ou eu apanhando sem pet.
@@ -4287,21 +4323,28 @@ namespace NvsHunting
             // ele nos ataca"): o 2º mob só vale se (1) estou apanhando, (2) a plaquinha dele está COLADA em mim (< 0,28, a
             // distância de briga) e (3) ficou colada 1,5 s seguidos — quem só passa perto não fica. Saiu a regra antiga de
             // "plaquinha machucada perto (< 0,45) com o pet apanhando", que pegava mob que o pet bateu ou de outro jogador.
-            if (!MeAttacked) { addSeenAt = DateTime.MaxValue; return false; }
-            var add = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && PlateDist(f, n) < 0.28)
-                .OrderBy(n => PlateDist(f, n)).FirstOrDefault();
-            if (add == null) { addSeenAt = DateTime.MaxValue; return false; }
+            if (!MeAttacked) { addSeenAt = DateTime.MaxValue; twoAddsSince = DateTime.MaxValue; return false; }
+            // 4.22: com o Uivo, só os colados (HowlDist); sem Uivo (Sedução/Medo num mob só), a distância de sempre
+            var adds = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && PlateDist(f, n) < (howlMode ? HowlDist : 0.28))
+                .OrderBy(n => PlateDist(f, n)).ToList();
+            if (adds.Count == 0) { addSeenAt = DateTime.MaxValue; twoAddsSince = DateTime.MaxValue; return false; }
+            if (adds.Count >= 2) { if (twoAddsSince == DateTime.MaxValue) twoAddsSince = DateTime.Now; }
+            else twoAddsSince = DateTime.MaxValue;
+            // 4.22: com 2 colados, segue a MESMA plaquinha (a mais perto da que estava sendo seguida) — senão os dois trocam de
+            // "mais perto" e a confirmação de 1,5 s recomeça sem parar
+            var add = addSeenAt == DateTime.MaxValue ? adds[0]
+                : adds.OrderBy(n => Math.Abs(n.FullCx - addSeenPos.X) + Math.Abs(n.Cy - addSeenPos.Y)).First();
             var ap = new Point(add.FullCx, add.Cy);
             if (addSeenAt == DateTime.MaxValue || Math.Abs(ap.X - addSeenPos.X) > f.L(90) || Math.Abs(ap.Y - addSeenPos.Y) > f.L(60))
             { addSeenAt = DateTime.Now; addSeenPos = ap; return false; }
             addSeenPos = ap;
             if ((DateTime.Now - addSeenAt).TotalSeconds < 1.5) return false;
+            if (howlMode) return HowlRule(mobHp, add, adds.Count, meHp, meCrit);
             addSeenAt = DateTime.MaxValue;
             // 4.00 (morte de 15/12 20:28: Uivo usado às 20:28:01, o 2º voltou em 10 s e o Uivo só ficava pronto às 20:28:42 —
             // sem nada para segurar o 2º, ele bateu até a morte): Uivo em recarga → Medo (6) no 2º, como reserva. Sedução não volta.
             // 4.05 (pedido de 15/12 21:21: "o Medo não usamos mais, só o Uivo"): com tecla de Uivo, só o Uivo — em recarga, nada
             bool howlCd = false;
-            if (!string.IsNullOrEmpty(cfg.KeyHowl)) return Howl(mobHp, add);
             double pet = Vision.PetHp(f);
             bool usePet = !howlCd && !string.IsNullOrEmpty(cfg.KeyPetControl) && pet > 0.10 && DateTime.Now >= seduceUntil;
             string key = usePet ? cfg.KeyPetControl : (Silenced || IsAttackKey(cfg.KeyControl) || (howlCd && string.Equals(cfg.KeyControl, cfg.KeyHowl, StringComparison.OrdinalIgnoreCase)) ? "" : cfg.KeyControl);
@@ -4363,32 +4406,79 @@ namespace NvsHunting
         // volta logo (o dano quebra o medo dele) e o 2º fica fugindo. Pet: "Atacar" (SHIFT+F1) no principal, repetido.
         // Uivo em recarga → não faço nada no 2º (sem Sedução/Medo, a pedido).
         DateTime howlReady = DateTime.MinValue;
-        bool Howl(double mobHp, Nameplate add)
+        int howlNotReady; DateTime howlFailAt = DateTime.MinValue;   // 4.22: "não está pronto" seguidos no Uivo (2 = recarga de verdade, não a GCD)
+
+        // 4.22 (regra 1, pedido de 17/12 11:49 — vídeo de 17/12: 7 Uivos, todos com 2 mobs e a vida em 90–98%, e o bot mata 2
+        // sem problema): 3 ou mais mobs em mim → Uivo na hora. Com 2 → só em perigo: vida ≤ 50% ou a conta do bot diz que eu
+        // caio antes do principal. Nunca com o principal quase morto (< 20%) — 09:27: principal a 14% → 2% durante o Uivo, o
+        // 2º fugiu e o bot ficou esperando —, a não ser com a vida crítica (≤ 35%).
+        bool HowlRule(double mobHp, Nameplate add, int adds, double me, bool meCrit)
+        {
+            int mobs = adds + 1;   // o principal + os colados
+            bool three = adds >= 2 && (DateTime.Now - twoAddsSince).TotalSeconds >= 1.0;
+            bool lowHp = me >= 0 && me <= 0.50;
+            // "eu caio antes": a mesma conta do Perigo (ritmo da minha vida × ritmo da vida do principal nos últimos 6 s),
+            // só com a vida abaixo de 85% (como o Perigo) — no começo da luta 1 pancada forte não decide
+            float ttd = TtdSec, ttk = TtkSec;
+            bool losing = RiskLive && me >= 0 && me < 0.85 && !float.IsNaN(ttd) && (float.IsNaN(ttk) || ttd < ttk);
+            if (!three && !lowHp && !losing)
+            {
+                if (adds >= 2) { ctlNext = DateTime.Now.AddMilliseconds(300); return false; }   // o 3º ainda confirmando
+                WarnOnce("howl2", string.Format("2 mobs em mim, vida {0:0}% e sem perigo — sem Uivo (só com 3 mobs ou em perigo)", me * 100), 30);
+                ctlNext = DateTime.Now.AddSeconds(1); return false;
+            }
+            if (mobHp < 0.20 && !meCrit)
+            {
+                WarnOnce("howlmain", string.Format("{0} mobs em mim, mas o principal está com {1:0}% — mato ele antes de pensar no Uivo", mobs, mobHp * 100), 15);
+                ctlNext = DateTime.Now.AddSeconds(1); return false;
+            }
+            string why = mobs + " mobs em mim" + (three ? "" : lowHp ? string.Format(" e vida em {0:0}%", me * 100)
+                : string.Format(" e eu caio antes (~{0:0} s contra ~{1} s do principal)", ttd, float.IsNaN(ttk) ? "?" : ((int)ttk).ToString()));
+            return Howl(mobHp, add, why);
+        }
+
+        bool Howl(double mobHp, Nameplate add, string why)
         {
             if (DateTime.Now < howlReady)
             {
-                WarnOnce("howlcd", string.Format("2º mob na luta, mas o Uivo do Terror está em recarga (~{0:0} s) — sigo no principal", (howlReady - DateTime.Now).TotalSeconds), 20);
-                ctlNext = DateTime.Now.AddSeconds(3); return false;
+                double left = (howlReady - DateTime.Now).TotalSeconds;
+                if (left > 2) WarnOnce("howlcd", string.Format("{0}, mas o Uivo do Terror está em recarga (~{1:0} s) — sigo no principal", why, left), 20);
+                ctlNext = DateTime.Now.AddSeconds(Math.Min(3, Math.Max(0.3, left))); return false;
             }
             if (Silenced || IsAttackKey(cfg.KeyHowl)) { ctlNext = DateTime.Now.AddSeconds(5); return false; }
             var f = Cap();
             if (!FearMana(f)) { ctlNext = DateTime.Now.AddSeconds(5); return false; }
-            Log("Mais de 1 mob em mim — Uivo do Terror (" + cfg.KeyHowl + ")", LogKind.Warn);
+            Log(why + " — Uivo do Terror (" + cfg.KeyHowl + ")", LogKind.Warn);
             Step = "Uivo do Terror";
             WaitGcd();
             Key(cfg.KeyHowl); lastSpellAt = DateTime.Now;
             int cast = CastMs(cfg.KeyHowl);
             Wait(350);
             var e = Cap();
-            string em = Vision.ErrorText(e) && WinOcr.Available ? GameText.ReadErrorText(e).ToLowerInvariant() : "";
-            if (em.Length > 0 && (em.Contains("pronto") || em.Contains("mana") || em.Contains("inválido") || em.Contains("invalido") || em.Contains("alcance")))
+            // 4.22: a barra de conjuração na tela = o Uivo está saindo, mesmo com uma mensagem velha de erro na tela
+            bool casting = Vision.Casting(e);
+            string em = !casting && Vision.ErrorText(e) && WinOcr.Available ? GameText.ReadErrorText(e).ToLowerInvariant() : "";
+            bool failed = em.Length > 0 && (em.Contains("pronto") || em.Contains("mana") || em.Contains("inválido") || em.Contains("invalido") || em.Contains("alcance"));
+            if (failed) { Wait(250); if (Vision.Casting(Cap())) failed = false; }   // barra atrasada pelo ping
+            if (failed)
             {
-                Log("O Uivo não saiu (" + em.Trim() + ")", LogKind.Warn);
-                howlReady = DateTime.Now.AddSeconds(em.Contains("pronto") ? 8 : 4); ctlNext = DateTime.Now.AddSeconds(3);
+                // 4.22 (regra 1; 17/12 08:44:24: "O feitiço ainda não está pronto" com a varinha atirando — o último Uivo tinha
+                // sido às 08:41 — e o bot achou que era a recarga: 8 s sem Uivo, vida 94% → 54%): sem Uivo há mais de 41 s,
+                // "não está pronto" é a espera entre magias (GCD) ou o tiro da varinha → tenta de novo em 1,5 s. Duas recusas
+                // seguidas assim = recarga de verdade (8 s).
+                bool pronto = em.Contains("pronto");
+                if ((DateTime.Now - howlFailAt).TotalSeconds > 10) howlNotReady = 0;
+                bool shortWait = pronto && (DateTime.Now - howlAt).TotalSeconds > 41 && howlNotReady < 2;
+                if (pronto) { howlNotReady++; howlFailAt = DateTime.Now; }
+                Log("O Uivo não saiu (" + em.Trim() + ")" + (shortWait ? " — é só a espera entre magias: tento de novo em 1,5 s" : ""), LogKind.Warn);
+                howlReady = DateTime.Now.AddSeconds(shortWait ? 1.5 : pronto ? 8 : 4);
+                ctlNext = DateTime.Now.AddSeconds(shortWait ? 1.5 : 3);
                 return true;
             }
+            howlNotReady = 0;
             Wait(Math.Max(300, (cast > 0 ? cast : 2000) + 250 - 350));
             howlReady = DateTime.Now.AddSeconds(41);
+            addSeenAt = DateTime.MaxValue; twoAddsSince = DateTime.MaxValue;
             addControlledAt = DateTime.Now; addSeduced = false;
             // 4.01 (15/12 20:48: "o pet saiu correndo atrás do mob e voltou com 3 mobs"; histórico 20:27:12–20:27:32): o Uivo
             // assusta TAMBÉM o principal — mandar o pet "Atacar" o principal (que está fugindo) era mandar o pet correr atrás
