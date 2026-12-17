@@ -105,7 +105,7 @@ namespace NvsHunting
         public int GroupWaitSec = 25;          // 3.00: quanto tempo espera o grupo se separar
         public bool DeathCam = true;
         public bool ObsPrints = true;          // 3.38: prints pequenos em %AppData%\NvsHunting\prints (a cada 20 s e nos momentos importantes), últimos 300
-        public int UiZoom = 100;               // 4.19: tamanho da Caçada flutuante e da régua (100–200%)
+        public int UiSize = 125;               // 4.20: tamanho do visual (100–200%; padrão 125%, escolhido por mim a pedido dele)
         public int DrainManaPct = 80;          // 3.99 (pedido de 15/12 19:10: "a mana sobe mais rápido que a vida"): começou a luta com mana nisso ou mais → debuffs e depois só Drenar Vida (0 = não)
         public int ChannelBelowHp = 75;        // 3.39: Canalizar (Drenar Vida) só com a vida nisso ou menos, ou com 2 mobs batendo (3.42: 70%; 3.45: 80%; 3.46: 75%, pedido de 10/12 00:48 — "80 está muito alto")
         public int MaxShards = 16;             // 3.54 (pedido de 10/12 23:03: "agora 16 almas com a bolsa nova"): limite do Drenar Alma
@@ -231,7 +231,7 @@ namespace NvsHunting
                 sb.AppendLine("ObsPrints=" + ObsPrints);
                 sb.AppendLine("ChannelBelowHp=" + ChannelBelowHp);
                 sb.AppendLine("DrainManaPct=" + DrainManaPct);
-                sb.AppendLine("UiZoom=" + UiZoom);
+                sb.AppendLine("UiSize=" + UiSize);
                 sb.AppendLine("ChannelRev=346");
                 sb.AppendLine("LifeTapRev=364");
                 sb.AppendLine("LowSkipKeys=" + LowSkipKeys);
@@ -357,7 +357,7 @@ namespace NvsHunting
                 if (kv.TryGetValue("ObsPrints", out v) && bool.TryParse(v, out b)) c.ObsPrints = b;
                 if (kv.TryGetValue("ChannelBelowHp", out v) && int.TryParse(v, out n)) c.ChannelBelowHp = Math.Max(0, Math.Min(100, n));
                 if (kv.TryGetValue("DrainManaPct", out v) && int.TryParse(v, out n)) c.DrainManaPct = Math.Max(0, Math.Min(100, n));
-                if (kv.TryGetValue("UiZoom", out v) && int.TryParse(v, out n)) c.UiZoom = Math.Max(100, Math.Min(200, n));
+                if (kv.TryGetValue("UiSize", out v) && int.TryParse(v, out n)) c.UiSize = Math.Max(100, Math.Min(200, n));
                 // 3.42: quem estava no padrão antigo (60%) passa para 70% uma vez (pedido de 09/12 23:47); depois vale o que ele escolher
                 // 3.45: 70% → 80% (pedido de 10/12 00:44: "parado esperando vida — o Drenar Vida em 80% é o novo mínimo")
                 int crev = 0; if (kv.TryGetValue("ChannelRev", out v)) int.TryParse(v, out crev);

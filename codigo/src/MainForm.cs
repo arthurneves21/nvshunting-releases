@@ -165,6 +165,24 @@ namespace NvsHunting
         // cor-chave (Key) — tudo que não é desenhado some. O texto vai sempre com halo escuro (HaloText), assim a borda da letra
         // se mistura com o halo e não com a cor-chave (sem serrilhado colorido).
         public static bool Glass;
+        // 4.20 (pedido de 16/12 21:29: "verifique tudo, extraia o melhor e aplique — no bot todo"): todas as abas crescem juntas.
+        // Os controles são montados em "pixels de desenho" e depois multiplicados por UiZ (Scaled = os que já foram);
+        // cada controle desenhado à mão aplica a mesma escala no seu OnPaint (ZOf).
+        public static float UiZ = 1f;
+        public static readonly HashSet<Control> Scaled = new HashSet<Control>();
+        public static float ZOf(Control c) { return Scaled.Contains(c) ? UiZ : 1f; }
+        static float dpiK = -1;
+        public static float DpiK { get { if (dpiK < 0) { dpiK = 1; try { using (var gg = Graphics.FromHwnd(IntPtr.Zero)) dpiK = gg.DpiX / 96f; } catch { } } return dpiK; } }
+        // texto numa tela com DPI ≠ 96: a fonte (em pontos) já cresce sozinha — divide de volta, porque a escala já conta o DPI
+        static readonly Dictionary<string, Font> dpiFonts = new Dictionary<string, Font>();
+        public static Font DF(Graphics g, Font f)
+        {
+            float d = g.DpiX / 96f;
+            if (Math.Abs(d - 1) < 0.01f) return f;
+            string k = f.Name + "|" + f.SizeInPoints + "|" + (int)f.Style + "|" + d; Font r;
+            lock (dpiFonts) if (!dpiFonts.TryGetValue(k, out r)) dpiFonts[k] = r = new Font(f.FontFamily, f.SizeInPoints / d, f.Style, GraphicsUnit.Point);
+            return r;
+        }
         // 4.17 (pedido de 16/12 21:18: "texto extremamente nítido, como 4K"): a letra é desenhada alinhada ao pixel (posição
         // inteira + AntiAliasGridFit) e o contorno é a MESMA letra desenhada 1 px para cada lado em quase-preto (contorno firme,
         // como o texto do WoW) — sem o halo largo e borrado e sem o contorno de caminho, que não casava com a letra.
@@ -181,7 +199,7 @@ namespace NvsHunting
         public static void Crisp(Graphics g, string s, Font f0, Color c, RectangleF r, StringFormat sf, bool point)
         {
             if (string.IsNullOrEmpty(s)) return;
-            var f = CrispFont(f0);
+            var f = DF(g, CrispFont(f0));
             var th = g.TextRenderingHint; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             float x = (float)Math.Round(r.X), y = (float)Math.Round(r.Y);
             using (var sb = new SolidBrush(Color.FromArgb(c.A * 70 / 255, 0, 0, 0)))
@@ -339,6 +357,9 @@ namespace NvsHunting
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             Theme.PaintPaper(g, this);
+            float zz = Theme.ZOf(this); if (zz != 1f) g.ScaleTransform(zz, zz);
+            float Width = this.Width / zz, Height = this.Height / zz;   // 4.20: desenha em pixels de desenho
+            var Font = Theme.DF(g, this.Font);
             var r = new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f);
             Theme.Bevel(g, r, Accent, !Enabled ? 0f : down ? 0.32f : hover ? 0.24f : 0.12f, Enabled && hover);
             Color fg = !Enabled ? Theme.Dim : Theme.MixC(Theme.Text, Accent, hover ? 0.25f : 0.55f);
@@ -350,7 +371,7 @@ namespace NvsHunting
                     var ts = g.MeasureString(Text, Font);
                     float total = 16 + ts.Width;
                     float x0 = (Width - total) / 2;
-                    using (var gf = Theme.Icons(9f)) g.DrawString(Glyph, gf, ib, new RectangleF(x0 - 2, 0, 18, Height), sf);
+                    using (var gf = Theme.Icons(9f)) g.DrawString(Glyph, Theme.DF(g, gf), ib, new RectangleF(x0 - 2, 0, 18, Height), sf);
                     g.DrawString(Text, Font, ib, new RectangleF(x0 + 16, 0, ts.Width + 2, Height), sf);
                 }
                 else g.DrawString(Text, Font, ib, new RectangleF(0, 0, Width, Height), sf);
@@ -374,6 +395,8 @@ namespace NvsHunting
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAlias;
             Theme.PaintPaper(g, this);
+            float zz = Theme.ZOf(this); if (zz != 1f) g.ScaleTransform(zz, zz);
+            float Width = this.Width / zz, Height = this.Height / zz;   // 4.20: desenha em pixels de desenho
             var track = SwitchRight ? new RectangleF(Width - 34, 4, 32, 16) : new RectangleF(1, 4, 30, 16);
             using (var p = Theme.Round(track, 8)) using (var b = new SolidBrush(on ? Theme.Fel : Theme.Line)) g.FillPath(b, p);
             float kx = on ? track.Right - 14 : track.X + 2;
@@ -400,6 +423,9 @@ namespace NvsHunting
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             Theme.PaintPaper(g, this);
+            float zz = Theme.ZOf(this); if (zz != 1f) g.ScaleTransform(zz, zz);
+            float Width = this.Width / zz, Height = this.Height / zz;   // 4.20: desenha em pixels de desenho
+            var Font = Theme.DF(g, this.Font);
             var r = new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f);
             Theme.Bevel(g, r, Theme.Purple, Selected ? 0.34f : hover ? 0.14f : 0.02f, Selected);   // 4.08: abas de metal; a escolhida brilha roxo
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
@@ -409,7 +435,7 @@ namespace NvsHunting
                 else
                 {
                     g.DrawString(Text, Font, b, new RectangleF(2, Height / 2f - 16, Width - 4, 18), sf);
-                    using (var f = Theme.F(7.5f)) using (var b2 = new SolidBrush(Theme.Muted)) g.DrawString(Sub, f, b2, new RectangleF(2, Height / 2f + 1, Width - 4, 16), sf);
+                    using (var f = Theme.F(7.5f)) using (var b2 = new SolidBrush(Theme.Muted)) g.DrawString(Sub, Theme.DF(g, f), b2, new RectangleF(2, Height / 2f + 1, Width - 4, 16), sf);
                 }
             }
         }
@@ -418,6 +444,14 @@ namespace NvsHunting
     // 4.13: rótulo com halo (fica nítido por cima do jogo nas abas transparentes)
     class HaloLabel : Label
     {
+        // 4.20: tamanho automático na escala da tela (o Windows mede com a fonte em pontos, que já conta o DPI)
+        public override Size GetPreferredSize(Size proposed)
+        {
+            var sz = base.GetPreferredSize(proposed);
+            float z = Theme.ZOf(this); if (z == 1f) return sz;
+            float d = Theme.DpiK;
+            return new Size((int)Math.Ceiling(sz.Width * z / d) + 2, (int)Math.Ceiling(sz.Height * z / d));
+        }
         public HaloLabel() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true); }
         protected override void OnPaintBackground(PaintEventArgs e) { }
         protected override void OnPaint(PaintEventArgs e)
@@ -425,6 +459,8 @@ namespace NvsHunting
             var g = e.Graphics;
             if (BackColor.A == 0) Theme.PaintPaper(g, this);
             else using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, ClientRectangle);
+            float zz = Theme.ZOf(this); if (zz != 1f) g.ScaleTransform(zz, zz);
+            float Width = this.Width / zz, Height = this.Height / zz;   // 4.20: desenha em pixels de desenho
             // 4.15 (prints de 21:04: valores "◀ Média ▶" e teclas sumidos): a caixa do texto não pode ser mais estreita que o texto
             // (o GDI+ não desenha nada se a 1ª letra não cabe) — uma linha, sem cortar
             var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoClip };
@@ -451,6 +487,8 @@ namespace NvsHunting
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             Theme.PaintPaper(g, this);
+            float zz = Theme.ZOf(this); if (zz != 1f) g.ScaleTransform(zz, zz);
+            float Width = this.Width / zz, Height = this.Height / zz;   // 4.20: desenha em pixels de desenho
             using (var pen = new Pen(Color.FromArgb(40, 196, 160, 255), 1f)) g.DrawLine(pen, 10, 2.5f, Width - 10, 2.5f);   // 4.12: traço roxo bem leve
             if (Title.Length > 0)
                 using (var f = Theme.Serif(7.75f)) Theme.HaloText(g, Title.ToUpperInvariant(), f, Theme.Muted, new RectangleF(11, 9, Width - 22, 16), new StringFormat(StringFormat.GenericTypographic));
@@ -527,7 +565,9 @@ namespace NvsHunting
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            if (Theme.Glass) Theme.PaintPaper(g, this); else g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            float zz = Theme.ZOf(this); if (zz != 1f) g.ScaleTransform(zz, zz);
+            float Width = this.Width / zz, Height = this.Height / zz;   // 4.20: desenha em pixels de desenho
             var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var p = Theme.Round(box, 10)) using (var b = new SolidBrush(Theme.MapBg)) using (var pen = new Pen(Theme.Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
             using (var pen = new Pen(Color.FromArgb(22, 255, 255, 255)))
@@ -633,7 +673,7 @@ namespace NvsHunting
 
         public MainForm(Config c)
         {
-            cfg = c; zoomPct = c.UiZoom;   // 4.19
+            cfg = c; zoomPct = c.UiSize;   // 4.19/4.20
             bot = new Bot(cfg);
             bot.OnLog += (m, k) => { lock (pending) pending.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + m, k)); };
 
@@ -792,33 +832,36 @@ namespace NvsHunting
             settings.Visible = tab == 1 && !compact; routePanel.Visible = tab == 2 && !compact; classPanel.Visible = tab == 3 && !compact;
             var panel = tab == 1 ? settings : tab == 2 ? routePanel : tab == 3 ? classPanel : null;
             var wa = Screen.FromControl(this).WorkingArea;
+            Theme.Scaled.RemoveWhere(c => c.IsDisposed);
+            foreach (var pp in new[] { settings, routePanel, classPanel }) ScaleTree(pp);   // 4.20: tudo na escala da tela
             if (panel != null)
             {
                 // 3.00: cabe na tela; se não couber (Ajustes em tela baixa), o painel rola
-                int contentH = Math.Max(40, ContentBottom(panel) - panel.AutoScrollPosition.Y), maxH = wa.Height - Top0 - 34 - RB - 2;
+                int contentH = Math.Max(Zi(40), ContentBottom(panel) - panel.AutoScrollPosition.Y), maxH = wa.Height - Zi(Top0 + 34 + RB) - 2;
                 if (contentH > maxH)
                 {
                     // 3.03: só a barra de cima para baixo — o painel fica 17 px mais largo (cabe a barra) e a lateral é desligada
                     int sbw = SystemInformation.VerticalScrollBarWidth;
-                    panel.Bounds = new Rectangle(W - 1 - CW - sbw, Top0, CW + sbw, maxH);
+                    panel.Bounds = new Rectangle(Zi(W - 1 - CW) - sbw, Zi(Top0), Zi(CW) + sbw, maxH);
                     panel.AutoScroll = false;
                     panel.HorizontalScroll.Maximum = 0; panel.HorizontalScroll.Enabled = false; panel.HorizontalScroll.Visible = false;
                     panel.VerticalScroll.Visible = true;
                     panel.AutoScroll = true;
                 }
-                else { panel.AutoScroll = false; panel.Bounds = new Rectangle(14, Top0, CW, contentH); }
+                else { panel.AutoScroll = false; panel.Bounds = new Rectangle(Zi(14), Zi(Top0), Zi(CW), contentH); }
             }
             tabLive.Selected = tab == 0; tabSet.Selected = tab == 1; tabRoute.Selected = tab == 2; tabClass.Selected = tab == 3;
             foreach (var tb in new[] { tabLive, tabSet, tabRoute, tabClass }) tb.Invalidate();
             if (compact) return;
-            int newH = panel == null ? LiveH : Math.Max(420 + RT + RB, Top0 + panel.Height + 34 + RB);
+            int newH = panel == null ? LiveH : Math.Max(Zi(420 + RT + RB), Zi(Top0) + panel.Height + Zi(34 + RB));
             newH = Math.Min(newH, wa.Height);
-            int newW = W;
-            if (layered && FloatLive) { newW = (int)(W * S); newH = Math.Min((int)(LiveH * S), wa.Height); }   // 4.18
+            int newW = panel == null ? W : Zi(W);   // 4.20: abas de configuração na escala da tela
+            if (layered && FloatLive) { newW = Zi(W); newH = Math.Min(Zi(FullFloatH), wa.Height); }   // 4.18/4.20
             if (ClientSize.Height != newH || ClientSize.Width != newW)
             {
                 ClientSize = new Size(newW, newH);
                 if (Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
+                if (Right > wa.Right) Left = Math.Max(wa.Left, wa.Right - Width);   // 4.20: ficou maior — não sai da tela
             }
             Invalidate();
         }
@@ -849,7 +892,7 @@ namespace NvsHunting
             var t = new KeyBox { Top = y, Font = Theme.F(8.5f, FontStyle.Bold), Text = val ?? "", MaxW = 70, MinW = 34 };
             t.Fit();
             t.Left = r - t.Width;
-            t.SizeChanged += (s, e) => t.Left = r - t.Width;
+            t.SizeChanged += (s, e) => t.Left = (int)Math.Round(r * Theme.ZOf(t)) - t.Width;   // 4.20
             t.TextChanged += (s, e) => { set(t.Text.Trim()); cfg.Save(); };
             host.Controls.Add(t); t.BringToFront(); return t;
         }
@@ -871,7 +914,7 @@ namespace NvsHunting
             var v = new HaloLabel { AutoSize = true, Top = y + 4, ForeColor = Theme.Purple, BackColor = Color.Transparent, Font = Theme.F(8.25f, FontStyle.Bold), Cursor = Cursors.Hand };
             int right = host.Width - 12;
             // 3.04: o nome da linha não pode passar por cima do valor (o rótulo transparente cobria o começo do valor)
-            Action fitName = () => { v.Left = right - v.Width; name.Width = Math.Max(40, v.Left - 12 - 6); };
+            Action fitName = () => { float z = Theme.ZOf(v); v.Left = (int)Math.Round(right * z) - v.Width; name.Width = Math.Max((int)(40 * z), v.Left - name.Left - (int)(6 * z)); };   // 4.20
             v.SizeChanged += (s, e) => fitName();
             Action show = () => { v.Text = "◀ " + fmt(get()) + " ▶"; fitName(); };
             host.Controls.Add(v); v.BringToFront();
@@ -892,11 +935,11 @@ namespace NvsHunting
             outer.Controls.Add(c);
             host = c; return c;
         }
-        static void FitCard(CardPanel c) { c.Height = Math.Max(36, ContentBottom(c) + 10); }
+        static void FitCard(CardPanel c) { float z = Theme.ZOf(c); c.Height = Math.Max((int)(36 * z), ContentBottom(c) + (int)Math.Round(10 * z)); }   // 4.20: escala
         static void Restack(Panel outer)
         {
             int y = 0;
-            foreach (Control c in outer.Controls) { if (!c.Visible && outer.Visible) continue; c.Top = y; y = c.Bottom + 10; }
+            foreach (Control c in outer.Controls) { if (!c.Visible && outer.Visible) continue; c.Top = y; y = c.Bottom + (int)Math.Round(10 * Theme.ZOf(c)); }
         }
 
         // ---------------- aba Ajustes ----------------
@@ -1003,10 +1046,30 @@ namespace NvsHunting
             Lbl("v" + Program.Version + " instalada", 172, 35, 160, Theme.Muted);
             // 4.19 (pedido de 16/12 21:25: "o máximo de pixels"): o monitor tem um número fixo de pixels — a única forma de cada
             // letra/poção ganhar mais pixels é desenhar maior. Caçada e régua acompanham este tamanho (e a escala do Windows).
-            Cycler("Tamanho da Caçada e da régua", 66, new[] { 100, 115, 125, 150, 175, 200 }, 0, () => cfg.UiZoom, v => { cfg.UiZoom = v; zoomPct = v; uiScale = -1; if (FloatLive) { var t0 = tab; tab = 1; UpdateTabs(); tab = t0; } }, v => v + "%");
+            Cycler("Tamanho do visual", 66, new[] { 100, 115, 125, 150, 175, 200 }, 2, () => cfg.UiSize, v => { cfg.UiSize = v; BeginInvoke(new Action(() => ApplySize(v))); }, v => v + "%");
             FitCard(c7);
             host = settings;
             UpdateMarks();
+        }
+
+        // 4.20: troca o tamanho na hora — remonta as três abas na escala nova
+        void ApplySize(int pct)
+        {
+            try
+            {
+                zoomPct = pct; uiScale = -1; float s0 = S;
+                Theme.Scaled.Clear();
+                foreach (var pp in new[] { settings, routePanel, classPanel })
+                    foreach (Control old in pp.Controls.Cast<Control>().ToList()) { pp.Controls.Remove(old); old.Dispose(); }
+                routeList = null; routeCard = null; routeMap = null;
+                var h0 = host;
+                BuildSettings(); BuildRoute(); BuildClass();
+                host = h0 ?? settings;
+                UpdateTabs();
+                if (layered) RenderLayered(); else Invalidate(true);
+                AddLog("Tamanho do visual: " + pct + "%", LogKind.Info);
+            }
+            catch (Exception ex) { AddLog("Não consegui mudar o tamanho agora (" + ex.Message + ") — vale quando abrir o app de novo", LogKind.Warn); }
         }
 
         // ---------------- aba Classe ----------------
@@ -1152,7 +1215,7 @@ namespace NvsHunting
             var l = new HaloLabel { Text = key, AutoSize = true, Top = y + 2, ForeColor = Theme.Text, BackColor = Theme.Panel2, Font = Theme.F(8f, FontStyle.Bold), Padding = new Padding(4, 1, 4, 1) };
             host.Controls.Add(l);
             l.Left = CW - 12 - l.Width;
-            l.SizeChanged += (s, e) => l.Left = CW - 12 - l.Width;
+            l.SizeChanged += (s, e) => l.Left = (int)Math.Round((CW - 12) * Theme.ZOf(l)) - l.Width;   // 4.20
         }
 
         bool rebuildClassPending;
@@ -1311,7 +1374,8 @@ namespace NvsHunting
                 if (here) { num.BackColor = Theme.HereBg; pos.BackColor = Theme.HereBg; num.BringToFront(); pos.BringToFront(); up.BringToFront(); dn.BringToFront(); del.BringToFront(); }
                 y += 28;
             }
-            routeList.Height = y + 2;
+            if (Theme.Scaled.Contains(routeList)) ScaleTree(routeList);   // 4.20: linhas novas na escala da tela
+            routeList.Height = (int)Math.Round((y + 2) * Theme.ZOf(routeList));
             routeList.ResumeLayout();
             FitCard(routeCard);
             if (routeMap != null) routeMap.Invalidate();
@@ -1542,7 +1606,8 @@ namespace NvsHunting
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.CompositingQuality = CompositingQuality.HighQuality;
-                g.ScaleTransform(S, S);   // 4.18: desenha na escala da tela
+                { float zr = CurZ; g.ScaleTransform(zr, zr); }   // 4.18/4.20: desenha na escala da tela (régua: Sb)
+                layerBmp.SetResolution(96, 96);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;   // poções vêm em 3x e descem para o tamanho certo
                 try { if (compact) PaintCompact(g, true); else PaintFloatFull(g); }
                 catch (Exception ex) { if (floatErr == null) { floatErr = "desenho: " + ex.GetType().Name + ": " + ex.Message; AddLog("Visual flutuante: erro no desenho — " + floatErr, LogKind.Warn); } }
@@ -1644,12 +1709,14 @@ namespace NvsHunting
             if (compact) { PaintCompact(g); return; }
             floatHits.Clear();
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            var gsz = g.Save(); float zh = CurZ; g.ScaleTransform(zh, zh);   // 4.20
             PaintFloatHeader(g, W, Color.FromArgb(244, 236, 220), Color.FromArgb(214, 206, 192), Color.FromArgb(178, 170, 190), Color.FromArgb(242, 104, 92), Color.FromArgb(196, 160, 255));
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             if (tab == 0) PaintHunt(g);
 
             string foot = tab == 2 ? "F12 dentro do WoW marca onde você está como próximo ponto" : "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
-            using (var f = Theme.F(7f)) Theme.HaloText(g, foot, f, Theme.Dim, new RectangleF(0, Height - RB - 20, W, 16), new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center });
+            using (var f = Theme.F(7f)) Theme.HaloText(g, foot, f, Theme.Dim, new RectangleF(0, Height / zh - RB - 20, W, 16), new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center });
+            g.Restore(gsz);
 
         }
 
@@ -2349,7 +2416,7 @@ namespace NvsHunting
         // áreas clicáveis (floatHits). As abas de configuração continuam janelas normais (fundo escuro).
         // 4.18 (pedido de 16/12 21:22: "faça o melhor, independente do monitor"): a Caçada e a régua são desenhadas na
         // escala da tela (125%, 150%, 4K 200%…) — mais pixels por letra em vez de desenho pequeno; em 100% fica igual.
-        static float uiScale = -1; static int zoomPct = 100;
+        static float uiScale = -1; static int zoomPct = 125;
         public static float S
         {
             get
@@ -2359,11 +2426,60 @@ namespace NvsHunting
                     uiScale = 1;
                     try { var ev = Environment.GetEnvironmentVariable("NVS_SCALE"); if (!string.IsNullOrEmpty(ev)) uiScale = float.Parse(ev, System.Globalization.CultureInfo.InvariantCulture); else using (var gg = Graphics.FromHwnd(IntPtr.Zero)) uiScale = Math.Max(1f, Math.Min(3f, gg.DpiX / 96f)); } catch { }
                     uiScale = Math.Min(4f, uiScale * Math.Max(100, Math.Min(200, zoomPct)) / 100f);
+                    Theme.UiZ = uiScale;
                 }
                 return uiScale;
             }
         }
-        static Point L(Point p) { return new Point((int)(p.X / S), (int)(p.Y / S)); }   // pixel da tela → coordenada do desenho
+        // 4.20: a régua não pode passar de x≈1450 (em 1920) — ali começam os buffs que o bot lê (Ref.BuffX0..); ela fica centralizada
+        float Sb
+        {
+            get
+            {
+                var sb = Screen.PrimaryScreen.Bounds; double k = sb.Width / 1920.0;
+                float half = (float)(sb.Left + 1450 * k - (sb.Left + sb.Width / 2));
+                return Math.Max(1f, Math.Min(S, 2 * half / FloatW));
+            }
+        }
+        float CurZ { get { return compact ? Sb : (layered || tab != 0) ? S : 1f; } }
+        Point L(Point p) { float z = CurZ; return new Point((int)(p.X / z), (int)(p.Y / z)); }   // pixel da tela → coordenada do desenho
+        static int Zi(float v) { return (int)Math.Round(v * S); }
+        const int FullFloatH = 720;   // 4.20: altura da Caçada flutuante (em pixels de desenho) — 900 px em 125%
+
+        // monta em pixels de desenho e multiplica pela escala uma vez (os já escalados ficam em Theme.Scaled)
+        void ScaleTree(Control root)
+        {
+            // 1º o que tem tamanho fixo, depois os de tamanho automático (o "◀ valor ▶" se ajusta olhando o nome já na escala)
+            var all = root.Controls.Cast<Control>().ToList();
+            foreach (var c in all) if (!(c is Label && ((Label)c).AutoSize) && !(c is KeyBox)) ScaleOne(c);
+            foreach (var c in all) if (c is KeyBox) ScaleOne(c);
+            foreach (var c in all) if (c is Label && ((Label)c).AutoSize) ScaleOne(c);
+        }
+        void ScaleOne(Control c)
+        {
+            if (!Theme.Scaled.Contains(c))
+            {
+                float z = S;
+                var b = c.Bounds;
+                var lbl = c as Label; bool auto = lbl != null && lbl.AutoSize;
+                var kb = c as KeyBox;
+                if (c is TextBox)
+                {
+                    float d = Theme.DpiK;
+                    var f = c.Font; c.Font = new Font(f.FontFamily, f.SizeInPoints * z / d, f.Style, GraphicsUnit.Point);
+                }
+                if (kb != null) { kb.MinW = (int)Math.Round(kb.MinW * z); kb.MaxW = (int)Math.Round(kb.MaxW * z); }
+                Theme.Scaled.Add(c);
+                if (z != 1f)
+                {
+                    if (auto) c.Location = new Point((int)Math.Round(b.X * z), (int)Math.Round(b.Y * z));
+                    else c.Bounds = new Rectangle((int)Math.Round(b.X * z), (int)Math.Round(b.Y * z), (int)Math.Round(b.Width * z), (int)Math.Round(b.Height * z));
+                    if (auto) { lbl.AutoSize = false; lbl.AutoSize = true; }
+                    if (kb != null) kb.Fit();
+                }
+            }
+            ScaleTree(c);
+        }
         bool FloatLive { get { return tab == 0 && !compact && !floatFailed; } }   // 4.11 (20:50): a Caçada flutuante é a escolhida
         bool floatFailed; int floatTries; string floatErr; DateTime hoverAt;
         readonly List<KeyValuePair<Rectangle, Action>> floatHits = new List<KeyValuePair<Rectangle, Action>>();
@@ -2448,7 +2564,7 @@ namespace NvsHunting
         {
             floatHits.Clear();
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
-            float Wd = Width / S, Hh = Height / S;
+            float Wd = Width / CurZ, Hh = Height / CurZ;
             var st = bot.State; var sn = bot.Snap;
             Color cream = Color.FromArgb(244, 236, 220), soft = Color.FromArgb(214, 206, 192), dim = Color.FromArgb(178, 170, 190);
             Color green = Color.FromArgb(120, 230, 130), amber = Color.FromArgb(244, 192, 92), red = Color.FromArgb(242, 104, 92), violet = Color.FromArgb(196, 160, 255);
@@ -2650,7 +2766,7 @@ namespace NvsHunting
         {
             var st = bot.State; var sn = bot.Snap;
             Color sc = st == RunState.Running ? Color.FromArgb(120, 230, 130) : st == RunState.Paused ? Color.FromArgb(240, 190, 90) : Color.FromArgb(240, 100, 90);
-            float H = Height / S;
+            float H = Height / CurZ;
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
             Color cream = Color.FromArgb(244, 236, 220), soft = Color.FromArgb(214, 206, 192), dim = Color.FromArgb(176, 168, 186);
             float x = 10;
@@ -2865,7 +2981,7 @@ namespace NvsHunting
                 double k = sb.Width / 1920.0;
                 // 3.88: régua flutuante, centralizada, de tamanho fixo (840×56) — na tela 1920 vai de 540 a 1380, antes dos buffs
                 int mid = sb.Left + sb.Width / 2;
-                Bounds = new Rectangle(mid - (int)(FloatW * S) / 2, sb.Top + (int)(Ref.CompactY0 * k) + 4, (int)(FloatW * S), (int)(FloatH * S));
+                float zb = Sb; Bounds = new Rectangle(mid - (int)(FloatW * zb) / 2, sb.Top + (int)(Ref.CompactY0 * k) + 4, (int)(FloatW * zb), (int)(FloatH * zb));
             }
             else
             {
@@ -2954,7 +3070,7 @@ namespace NvsHunting
                 else { floatFailed = true; AddLog("Não consegui deixar a janela flutuante (" + (floatErr ?? "sem motivo") + ") — usando a janela com moldura. Me manda um print disso.", LogKind.Warn); UpdateTabs(); }
             }
             ++floatTick;
-            if (!layered && (DateTime.Now - hoverAt).TotalMilliseconds < 400) Invalidate(new Rectangle(0, 0, W, HeaderH), false);   // 4.12: brilho do mouse no cabeçalho
+            if (!layered && (DateTime.Now - hoverAt).TotalMilliseconds < 400) Invalidate(new Rectangle(0, 0, Width, (int)(HeaderH * CurZ) + 2), false);   // 4.12: brilho do mouse no cabeçalho
             if (tab != 0) return;
             bool run = bot.State == RunState.Running, moving = Anim.Moving;
             Anim.Moving = false;
@@ -2998,7 +3114,7 @@ namespace NvsHunting
                 foreach (var h in floatHits) if (h.Key.Contains(L(e.Location))) { h.Value(); RenderLayered(); return; }
                 Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); return;
             }
-            foreach (var h in floatHits.ToArray()) if (h.Key.Contains(e.Location)) { h.Value(); Invalidate(); return; }   // 4.12: cabeçalho novo
+            { var lp0 = L(e.Location); foreach (var h in floatHits.ToArray()) if (h.Key.Contains(lp0)) { h.Value(); Invalidate(); return; } }   // 4.12/4.20: cabeçalho novo (na escala)
             if (compactRect.Contains(e.Location)) { SetCompact(true); return; }
             if (pinRect.Contains(e.Location)) { cfg.TopMost = !cfg.TopMost; cfg.Save(); overWow = null; KeepOverWow(); Invalidate(); return; }
             if (minRect.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
@@ -3008,14 +3124,14 @@ namespace NvsHunting
                 int[] fv = { 0, 1, 2, 4 };
                 for (int i = 0; i < 4; i++) if (filterRects[i].Contains(e.Location)) { SetFilter(fv[i]); return; }
             }
-            if (e.Y < HeaderH) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
+            if (L(e.Location).Y < HeaderH) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            mouseAt = layered ? L(e.Location) : e.Location;
-            if (!compact) { var lp = mouseAt; Cursor = floatHits.Any(h => h.Key.Contains(lp)) ? Cursors.Hand : Cursors.Default; if (e.Y < HeaderH) hoverAt = DateTime.Now; }
+            mouseAt = L(e.Location);
+            if (!compact) { var lp = mouseAt; Cursor = floatHits.Any(h => h.Key.Contains(lp)) ? Cursors.Hand : Cursors.Default; if (lp.Y < HeaderH) hoverAt = DateTime.Now; }
         }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); mouseAt = new Point(-1, -1); }
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -3140,7 +3256,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.19";
+        public const string Version = "4.20";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
