@@ -633,7 +633,7 @@ namespace NvsHunting
 
         public MainForm(Config c)
         {
-            cfg = c;
+            cfg = c; zoomPct = c.UiZoom;   // 4.19
             bot = new Bot(cfg);
             bot.OnLog += (m, k) => { lock (pending) pending.Add(new KeyValuePair<string, LogKind>(DateTime.Now.ToString("HH:mm:ss") + "  " + m, k)); };
 
@@ -1001,6 +1001,9 @@ namespace NvsHunting
             up.Click += (s2, e2) => { AddLog("Procurando atualização…", LogKind.Info); Background("Atualização", CheckUpdate); };
             host.Controls.Add(up);
             Lbl("v" + Program.Version + " instalada", 172, 35, 160, Theme.Muted);
+            // 4.19 (pedido de 16/12 21:25: "o máximo de pixels"): o monitor tem um número fixo de pixels — a única forma de cada
+            // letra/poção ganhar mais pixels é desenhar maior. Caçada e régua acompanham este tamanho (e a escala do Windows).
+            Cycler("Tamanho da Caçada e da régua", 66, new[] { 100, 115, 125, 150, 175, 200 }, 0, () => cfg.UiZoom, v => { cfg.UiZoom = v; zoomPct = v; uiScale = -1; if (FloatLive) { var t0 = tab; tab = 1; UpdateTabs(); tab = t0; } }, v => v + "%");
             FitCard(c7);
             host = settings;
             UpdateMarks();
@@ -2346,7 +2349,7 @@ namespace NvsHunting
         // áreas clicáveis (floatHits). As abas de configuração continuam janelas normais (fundo escuro).
         // 4.18 (pedido de 16/12 21:22: "faça o melhor, independente do monitor"): a Caçada e a régua são desenhadas na
         // escala da tela (125%, 150%, 4K 200%…) — mais pixels por letra em vez de desenho pequeno; em 100% fica igual.
-        static float uiScale = -1;
+        static float uiScale = -1; static int zoomPct = 100;
         public static float S
         {
             get
@@ -2355,6 +2358,7 @@ namespace NvsHunting
                 {
                     uiScale = 1;
                     try { var ev = Environment.GetEnvironmentVariable("NVS_SCALE"); if (!string.IsNullOrEmpty(ev)) uiScale = float.Parse(ev, System.Globalization.CultureInfo.InvariantCulture); else using (var gg = Graphics.FromHwnd(IntPtr.Zero)) uiScale = Math.Max(1f, Math.Min(3f, gg.DpiX / 96f)); } catch { }
+                    uiScale = Math.Min(4f, uiScale * Math.Max(100, Math.Min(200, zoomPct)) / 100f);
                 }
                 return uiScale;
             }
@@ -3136,7 +3140,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.18";
+        public const string Version = "4.19";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
