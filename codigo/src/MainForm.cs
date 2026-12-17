@@ -960,7 +960,7 @@ namespace NvsHunting
 
             var c1 = OpenCard(outer, "Caça");
             int y = 28;
-            Cycler("Distância para puxar", y, new[] { 1, 2, 3 }, 1, () => cfg.HuntRange, v => cfg.HuntRange = v, v => new[] { "", "Perto", "Média", "Longe" }[Math.Max(1, Math.Min(3, v))]); y += 26;
+            // 4.21 (pedido de 16/12 23:18): "Distância para puxar" saiu — mob com a barra de vida à vista sempre vale
             Cycler("Mobs aceitos", y, new[] { 1, 2, 3 }, 0, () => cfg.MobLevels, v => cfg.MobLevels = v, v => new[] { "", "Verde · amarelo", "Até laranja", "Todos" }[Math.Max(1, Math.Min(3, v))]); y += 26;
             Toggle("Não puxar mob em grupo", cfg.GroupAvoid, y, v => cfg.GroupAvoid = v); y += 26;
             Cycler("Espera o grupo separar", y, new[] { 10, 25, 45, 60 }, 1, () => cfg.GroupWaitSec, v => cfg.GroupWaitSec = v, v => "até " + v + " s"); y += 26;
@@ -3256,7 +3256,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.20";
+        public const string Version = "4.21";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

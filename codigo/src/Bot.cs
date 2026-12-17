@@ -958,6 +958,13 @@ namespace NvsHunting
                     }
                     // 2.14: tempo máximo em cada ponto (pedido de 08/12: "está no mesmo waypoint faz 5 minutos") — com mob
                     // nascendo sem parar ele não saía; passou do limite, segue a rota (descansado, sem briga por perto)
+                    // 4.21: chegou no ponto por outro caminho (a volta depois da luta no meio do trecho) — marca a chegada aqui
+                    if (RouteActive && wpArrivedAt == DateTime.MinValue && home.HasValue && DateTime.Now >= nextArriveCheck)
+                    {
+                        nextArriveCheck = DateTime.Now.AddSeconds(2);
+                        var pa = PosNow();
+                        if (pa.HasValue && pa.Value.Dist(home.Value) <= RouteReach) { wpArrivedAt = DateTime.Now; Log("Cheguei no ponto " + (wpIdx + 1), LogKind.Good); Wait(300); continue; }
+                    }
                     if (RouteActive && routePts.Count >= 2 && cfg.RouteStayMin > 0 && wpArrivedAt != DateTime.MinValue
                         && (DateTime.Now - wpArrivedAt).TotalMinutes >= cfg.RouteStayMin)
                     {
@@ -970,8 +977,9 @@ namespace NvsHunting
                     {
                         if (!ReadyToPull(f)) { Wait(500); continue; }
                         var np = PickNameplate(f);
-                        bool far = false;
-                        if (np == null && (np = PickNameplate(f, true)) != null) far = true;
+                        if (np == null) np = PickNameplate(f, true);   // a 2ª chamada só diz no Ao vivo por que não puxou
+                        // 4.21: qualquer mob com a barra à vista vale; "longe" (mais de 0,40 da tela) só dá mais tempo de caminhada
+                        bool far = np != null && PlateDist(f, np) > HuntRadius[2];
                         if (np != null) { noMobSince = DateTime.MinValue; Engage(f, np, far); continue; }
                         // 2.01: na rota, sem mob à vista no ponto → vai direto para o próximo (sem esperar nem olhar em volta)
                         if (RouteActive && routePts.Count >= 2)
@@ -1220,14 +1228,17 @@ namespace NvsHunting
             // chega no waypoint; se lá tiver nascido mob, vai ter mais uma luta sem vida"); e não desfaz o caminho até onde
             // puxou o mob — segue direto para o ponto pela coleira.
             bool restFirst = false;
+            // 4.21 (pedido de 16/12 23:18): mob com a barra de vida à vista e vida/mana para caçar = vai nele primeiro; a volta ao
+            // ponto/caminho fica para quando não tiver mais nenhum à vista (antes a volta saía na frente e ele passava do lado do mob)
+            bool mobInSight = !cfg.OnlyDefend && FitToPullQuiet(f) && !MustFightNow && PickNameplate(f) != null;
             if (RouteActive)
             {
                 journal.Clear();
                 restFirst = !FitToTravel(f);   // 2.15: o resto do Idle (pet, buff…) continua; só não anda
             }
-            else if (cfg.ReturnHome && GoHome()) return true;
+            else if (cfg.ReturnHome && !mobInSight && GoHome()) return true;
             // coleira: se as lutas/perseguições me levaram longe do ponto inicial, volta pelo mapa antes de puxar outro
-            if (!restFirst && (cfg.ReturnHome || RouteActive) && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
+            if (!restFirst && !mobInSight && (cfg.ReturnHome || RouteActive) && home.HasValue && HasPos && DateTime.Now >= nextLeashCheck)
             {
                 nextLeashCheck = DateTime.Now.AddSeconds(RouteActive ? 3 : 10);
                 var p = GameText.ReadCoords(f);
@@ -1872,6 +1883,7 @@ namespace NvsHunting
             return false;
         }
         DateTime leashCheckAt = DateTime.MinValue, leashLogAt = DateTime.MinValue, whyNotLogAt = DateTime.MinValue;
+        const double DriftCap = 2.5;   // 4.21: longe assim do caminho/ponto = volta antes de ir atrás de mob (≈ 4× o alcance da barra do WoW)
         Nameplate PickNameplate(Frame f, bool far = false)
         {
             bool farCall = far;   // 3.50: o "por que não puxo" sai na 2ª chamada (a de longe), que é a decisão final
@@ -1882,12 +1894,12 @@ namespace NvsHunting
             {
                 if (DateTime.Now >= leashCheckAt) { leashCheckAt = DateTime.Now.AddSeconds(3); ReadPos(1); }
                 double hd = LeashDist();   // 2.09: na rota, distância até o caminho entre os pontos
-                double lim = LeashLimit;
-                // 3.82 (pedido de 12/12 17:42: "às vezes ele pula o mob que tá passando dentro dele pra ir para o waypoint"): fora da
-                // coleira ele não puxava NADA — nem mob colado nele. Agora fora da coleira (ou perto de onde morreu) só puxa mob
-                // colado (que viria de qualquer jeito e não faz andar); os de longe continuam proibidos até voltar.
-                if (hd > lim) { closeOnly = true; pullNoWalk = true; if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.00} do ponto/caminho (limite {1:0.00}) — só puxo mob no alcance da magia, sem andar, até voltar", hd, lim), LogKind.Warn); } }
-                if (far && (closeOnly || hd > lim * 0.6)) far = false;   // perto do limite: nada de ir buscar mob longe
+                // 4.21 (pedido de 16/12 23:18, regra FINAL: "se o mob já aparece com a barra de vida, ele está perto o bastante —
+                // vamos lá matá-lo, no waypoint ou no caminho; os critérios são os mesmos de vida e mana"): a coleira ("Longe do
+                // ponto, no máximo", 0,1) NÃO segura mais a caça — ela só leva de volta ao caminho/ponto quando não tem mob à vista.
+                // Única trava de distância que sobra: DriftCap (2,5 do mapa ≈ 4× o alcance da barra do WoW) — se uma corrente de
+                // mobs me levar tão longe do caminho, só puxo no alcance da magia até voltar (não sumir para longe da rota).
+                if (hd > DriftCap) { closeOnly = true; pullNoWalk = true; if ((DateTime.Now - leashLogAt).TotalSeconds > 20) { leashLogAt = DateTime.Now; Log(string.Format("Estou a {0:0.0} do caminho (muito longe) — só ataco mob no alcance da magia, sem andar, e volto para a rota", hd), LogKind.Warn); } }
                 // perto de onde já morreu (guardas/elites): não puxa nem anda para lá
                 if (lastPos.HasValue && learn.Danger.Any(d => d.Dist(lastPos.Value) < 1.2 && d.Dist(home.Value) > 0.8))
                 {
@@ -1912,13 +1924,7 @@ namespace NvsHunting
                 // coleira (0,1 — passagens estreitas) só valia mob COLADO; agora vale todo mob no ALCANCE da magia (o aprendido
                 // na tela) e ele ataca DAQUI, sem andar (pullNoWalk). A coleira continua 0,1.
                 if (closeOnly && dist > CloseOnlyReach) { nFar++; continue; }
-                if (!far && dist > HuntLimit()) { nFar++; continue; }
-                if (far)
-                {
-                    if (dist > 0.95) { nFar++; continue; }
-                    int need = learn.WalkMsFor(dist);
-                    if (need > FarWalkMaxMs) { nFar++; continue; }
-                }
+                // 4.21: sem limite de distância na tela — se a barra aparece, ele está perto o bastante (o WoW só mostra a barra perto)
                 // não puxa mob que está junto de outro (grupo): outra plaquinha perto dele na tela.
                 // 2.10 (bug de 08/12: "acabei de juntar 3 mobs"): a distância na tela depende da profundidade — mob perto
                 // (plaquinha mais baixa) fica mais espalhado na tela; o raio agora cresce com a altura da plaquinha (0,6×–1,8×)
@@ -1970,7 +1976,7 @@ namespace NvsHunting
             if (best == null && plates.Count > 0 && farCall && (DateTime.Now - whyNotLogAt).TotalSeconds > 20)
             {
                 var why = new List<string>();
-                if (nFar > 0) why.Add(nFar + " longe demais (Distância para puxar)");
+                if (nFar > 0) why.Add(nFar + " fora do alcance (estou longe da rota ou perto de onde morri — volto antes)");
                 if (nGroup > 0) why.Add(nGroup + " em grupo");
                 if (nPath > 0) why.Add(nPath + " com outro mob no caminho");
                 if (nBad > 0) why.Add(nBad + " que já larguei");
@@ -2063,8 +2069,8 @@ namespace NvsHunting
                 var f = Cap();
                 if (MeAttacked || PetAttacked || DamagedPlate(f) != null) { nextLook = DateTime.Now.AddSeconds(25); return true; }
                 var np = PickNameplate(f);
-                bool far = false;
-                if (np == null && (np = PickNameplate(f, true)) != null) far = true;
+                if (np == null) np = PickNameplate(f, true);
+                bool far = np != null && PlateDist(f, np) > HuntRadius[2];   // 4.21
                 if (np != null)
                 {
                     Log(far ? "Achei mob longe olhando em volta — vou até ele" : "Achei mob olhando em volta", LogKind.Good);
@@ -2091,6 +2097,7 @@ namespace NvsHunting
         int wpIdx, wpDir = 1;
         bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 1 && !cfg.OnlyDefend && HasPos; } }
         DateTime wpArrivedAt = DateTime.MinValue;
+        DateTime nextArriveCheck = DateTime.MinValue;   // 4.21
         bool routeWalking;   // andando de um ponto da rota para outro
         // 2.15: pedido de 08/12 "se ele só tiver passado próximo do waypoint já está bom": raio de chegada da rota
         // (cfg.RouteReach, padrão 0,6 no mapa; nunca menor que a tolerância do ponto inicial)
@@ -2131,7 +2138,18 @@ namespace NvsHunting
             if (!cfg.RouteHuntOnWay) return false;
             var np = PickNameplate(f);
             if (np == null) return false;
-            Log("Mob no caminho para " + WpName(wpIdx) + " — paro e caço ele", LogKind.Good);
+            // 4.21: critérios de sempre (vida e mana para caçar) — sem eles continua andando para o ponto
+            if (!FitToPullQuiet(f)) return false;
+            Log("Mob com barra de vida no caminho para " + WpName(wpIdx) + " — paro e vou matar ele (depois continuo até o ponto)", LogKind.Good);
+            return true;
+        }
+        // 4.21: vida ≥ "Só caça com vida acima de" (ou o que o tipo de mob pede) e mana ≥ "Só caça com mana acima de", sem
+        // efeito colateral (não começa descanso nem aperta tecla) — para decidir parar a caminhada
+        bool FitToPullQuiet(Frame f)
+        {
+            double hp = Vision.PlayerHp(f), mana = Vision.PlayerMana(f);
+            if (hp >= 0 && hp < LifeGoal) return false;
+            if (ManaFloor > 0 && mana >= 0 && mana < ManaFloor) return false;
             return true;
         }
 
@@ -2276,6 +2294,10 @@ namespace NvsHunting
             if (!a.HasValue || !b.HasValue) { Log("Rota: não consegui ler minha posição (farol/minimapa) — não sei andar até " + WpName(wpIdx), LogKind.Warn); return; }
             double moved = a.Value.Dist(b.Value), left = b.Value.Dist(home.Value);
             if (left <= RouteReach) { routeStuck = 0; Log("Cheguei no ponto " + (wpIdx + 1), LogKind.Good); return; }
+            // 4.21 (pedido de 16/12 23:18: "parou durante a ida para matar? vai de novo para o waypoint que estava indo e conclui
+            // a etapa"): parou no meio do trecho = ainda não chegou. O "tempo máximo no ponto" só começa quando chegar — antes,
+            // luta longa no meio do caminho fazia pular para o PRÓXIMO ponto sem concluir este.
+            wpArrivedAt = DateTime.MinValue;
             if (moved < 0.1 && !r)
             {
                 routeStuck++;
@@ -2355,7 +2377,7 @@ namespace NvsHunting
             Step = "Indo para o ponto " + (near + 1);
             Log(string.Format("Ponto mais perto de mim: {0} de {1} — começo por ele ({2})", near + 1, routePts.Count, home.Value), LogKind.Action);
             // 3.23: com vida/mana/pet baixos (ex.: Iniciar logo depois de morrer) descansa antes; a coleira leva ao ponto depois
-            if (!FitToTravel(Cap())) { wpArrivedAt = DateTime.Now; return; }
+            if (!FitToTravel(Cap())) { wpArrivedAt = DateTime.MinValue; return; }   // 4.21: ainda não chegou (descansa e depois vai)
             CameraLeg();
             WalkToWaypoint();
         }
@@ -3553,11 +3575,7 @@ namespace NvsHunting
             if (!HostileAlive(Cap())) return false;
             Log("Não consegui chegar no mob — largando esse", LogKind.Info);
             if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(60)));
-            if (!aggro && !farPull && !cfg.OnlyDefend && pullDist > 0 && walked >= maxWalk)
-            {
-                tooFar.Add(pullDist); if (tooFar.Count > 5) tooFar.RemoveAt(0);
-                Log(string.Format("Aprendi: mob a {0:0.00} da tela é longe demais — limite agora {1:0.00}", pullDist, HuntLimit()), LogKind.Info);
-            }
+            // 4.21: não aprende mais "longe demais" (mob com barra à vista sempre vale) — só larga esse por 60 s
             ClearTarget();
             return false;
         }
