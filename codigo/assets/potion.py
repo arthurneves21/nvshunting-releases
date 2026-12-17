@@ -11,7 +11,7 @@ def save(s, name):
     # despremultiplica para PNG normal
     arr = np.asarray(im).astype(np.float32); al = arr[..., 3:4] / 255
     arr[..., :3] = np.where(al > 0, arr[..., :3] / np.maximum(al, 1e-3), 0)
-    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGBA').resize((W, H), Image.LANCZOS).save(name)
+    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGBA').resize((W*3, H*3), Image.LANCZOS).save(name)
 def body(c, inset=0):
     r = R - inset; hw = NW/2 - inset
     a = math.asin(hw / r)

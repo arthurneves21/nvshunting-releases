@@ -813,9 +813,11 @@ namespace NvsHunting
             if (compact) return;
             int newH = panel == null ? LiveH : Math.Max(420 + RT + RB, Top0 + panel.Height + 34 + RB);
             newH = Math.Min(newH, wa.Height);
-            if (ClientSize.Height != newH)
+            int newW = W;
+            if (layered && FloatLive) { newW = (int)(W * S); newH = Math.Min((int)(LiveH * S), wa.Height); }   // 4.18
+            if (ClientSize.Height != newH || ClientSize.Width != newW)
             {
-                ClientSize = new Size(W, newH);
+                ClientSize = new Size(newW, newH);
                 if (Bottom > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
             }
             Invalidate();
@@ -1537,6 +1539,8 @@ namespace NvsHunting
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.CompositingQuality = CompositingQuality.HighQuality;
+                g.ScaleTransform(S, S);   // 4.18: desenha na escala da tela
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;   // poções vêm em 3x e descem para o tamanho certo
                 try { if (compact) PaintCompact(g, true); else PaintFloatFull(g); }
                 catch (Exception ex) { if (floatErr == null) { floatErr = "desenho: " + ex.GetType().Name + ": " + ex.Message; AddLog("Visual flutuante: erro no desenho — " + floatErr, LogKind.Warn); } }
             }
@@ -2340,6 +2344,22 @@ namespace NvsHunting
         // Pedido de 16/12 20:05–20:09: sem fundo, sem bordas, letras nítidas, raios com vida, nada quadradão — "e a versão
         // completa?". A Caçada vira uma janela com transparência por pixel (como a régua): tudo desenhado aqui, os botões são
         // áreas clicáveis (floatHits). As abas de configuração continuam janelas normais (fundo escuro).
+        // 4.18 (pedido de 16/12 21:22: "faça o melhor, independente do monitor"): a Caçada e a régua são desenhadas na
+        // escala da tela (125%, 150%, 4K 200%…) — mais pixels por letra em vez de desenho pequeno; em 100% fica igual.
+        static float uiScale = -1;
+        public static float S
+        {
+            get
+            {
+                if (uiScale < 0)
+                {
+                    uiScale = 1;
+                    try { var ev = Environment.GetEnvironmentVariable("NVS_SCALE"); if (!string.IsNullOrEmpty(ev)) uiScale = float.Parse(ev, System.Globalization.CultureInfo.InvariantCulture); else using (var gg = Graphics.FromHwnd(IntPtr.Zero)) uiScale = Math.Max(1f, Math.Min(3f, gg.DpiX / 96f)); } catch { }
+                }
+                return uiScale;
+            }
+        }
+        static Point L(Point p) { return new Point((int)(p.X / S), (int)(p.Y / S)); }   // pixel da tela → coordenada do desenho
         bool FloatLive { get { return tab == 0 && !compact && !floatFailed; } }   // 4.11 (20:50): a Caçada flutuante é a escolhida
         bool floatFailed; int floatTries; string floatErr; DateTime hoverAt;
         readonly List<KeyValuePair<Rectangle, Action>> floatHits = new List<KeyValuePair<Rectangle, Action>>();
@@ -2424,7 +2444,7 @@ namespace NvsHunting
         {
             floatHits.Clear();
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
-            float Wd = Width, Hh = Height;
+            float Wd = Width / S, Hh = Height / S;
             var st = bot.State; var sn = bot.Snap;
             Color cream = Color.FromArgb(244, 236, 220), soft = Color.FromArgb(214, 206, 192), dim = Color.FromArgb(178, 170, 190);
             Color green = Color.FromArgb(120, 230, 130), amber = Color.FromArgb(244, 192, 92), red = Color.FromArgb(242, 104, 92), violet = Color.FromArgb(196, 160, 255);
@@ -2626,7 +2646,7 @@ namespace NvsHunting
         {
             var st = bot.State; var sn = bot.Snap;
             Color sc = st == RunState.Running ? Color.FromArgb(120, 230, 130) : st == RunState.Paused ? Color.FromArgb(240, 190, 90) : Color.FromArgb(240, 100, 90);
-            float H = Height;
+            float H = Height / S;
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
             Color cream = Color.FromArgb(244, 236, 220), soft = Color.FromArgb(214, 206, 192), dim = Color.FromArgb(176, 168, 186);
             float x = 10;
@@ -2841,7 +2861,7 @@ namespace NvsHunting
                 double k = sb.Width / 1920.0;
                 // 3.88: régua flutuante, centralizada, de tamanho fixo (840×56) — na tela 1920 vai de 540 a 1380, antes dos buffs
                 int mid = sb.Left + sb.Width / 2;
-                Bounds = new Rectangle(mid - FloatW / 2, sb.Top + (int)(Ref.CompactY0 * k) + 4, FloatW, FloatH);
+                Bounds = new Rectangle(mid - (int)(FloatW * S) / 2, sb.Top + (int)(Ref.CompactY0 * k) + 4, (int)(FloatW * S), (int)(FloatH * S));
             }
             else
             {
@@ -2961,8 +2981,8 @@ namespace NvsHunting
             if (e.Button != MouseButtons.Left) return;
             if (compact)
             {
-                if (cOpenRect.Contains(e.Location)) { SetCompact(false); return; }
-                if (cPauseRect.Contains(e.Location))
+                if (cOpenRect.Contains(L(e.Location))) { SetCompact(false); return; }
+                if (cPauseRect.Contains(L(e.Location)))
                 {
                     if (bot.State == RunState.Running) bot.Pause(); else if (bot.State == RunState.Paused) bot.Resume(); else { bot.Avoid = Bounds; bot.Start(); }
                     Invalidate(); return;
@@ -2971,7 +2991,7 @@ namespace NvsHunting
             }
             if (layered)   // 4.09b: Caçada flutuante — os "botões" são áreas desenhadas
             {
-                foreach (var h in floatHits) if (h.Key.Contains(e.Location)) { h.Value(); RenderLayered(); return; }
+                foreach (var h in floatHits) if (h.Key.Contains(L(e.Location))) { h.Value(); RenderLayered(); return; }
                 Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); return;
             }
             foreach (var h in floatHits.ToArray()) if (h.Key.Contains(e.Location)) { h.Value(); Invalidate(); return; }   // 4.12: cabeçalho novo
@@ -2990,8 +3010,8 @@ namespace NvsHunting
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            mouseAt = e.Location;
-            if (!compact) { Cursor = floatHits.Any(h => h.Key.Contains(e.Location)) ? Cursors.Hand : Cursors.Default; if (e.Y < HeaderH) hoverAt = DateTime.Now; }
+            mouseAt = layered ? L(e.Location) : e.Location;
+            if (!compact) { var lp = mouseAt; Cursor = floatHits.Any(h => h.Key.Contains(lp)) ? Cursors.Hand : Cursors.Default; if (e.Y < HeaderH) hoverAt = DateTime.Now; }
         }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); mouseAt = new Point(-1, -1); }
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -3116,7 +3136,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.17";
+        public const string Version = "4.18";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
