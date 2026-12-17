@@ -110,3 +110,87 @@ namespace NvsHunting
         }
     }
 }
+
+namespace NvsHunting
+{
+    using System.Drawing;
+    using System.Windows.Forms;
+
+    // 4.24: janela comum do Windows (ativa, com foco de teclado) para o e-mail e a senha de app — digitar na janela
+    // "vidro" do app não funcionou no PC dele (17/12 12:44)
+    sealed class MailDialog : Form
+    {
+        readonly Config cfg; readonly Action<string, LogKind> log;
+        readonly TextBox to, pw; readonly Label status;
+
+        public MailDialog(Config cfg, Action<string, LogKind> log)
+        {
+            this.cfg = cfg; this.log = log;
+            Text = "Nvs Hunting — e-mail de aviso";
+            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen; TopMost = true; ShowInTaskbar = true;
+            AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96f, 96f);
+            Font = new Font("Segoe UI", 10f); BackColor = Color.FromArgb(24, 22, 30); ForeColor = Color.Gainsboro;
+            ClientSize = new Size(440, 250);
+
+            Controls.Add(new Label { Text = "E-mail do iCloud:", Left = 16, Top = 18, Width = 130, AutoSize = false });
+            to = new TextBox { Left = 150, Top = 15, Width = 272, Text = cfg.MailTo ?? "" };
+            Controls.Add(to);
+            Controls.Add(new Label { Text = "Senha de app:", Left = 16, Top = 56, Width = 130, AutoSize = false });
+            pw = new TextBox { Left = 150, Top = 53, Width = 272, UseSystemPasswordChar = true };
+            Controls.Add(pw);
+            bool has = Mailer.Unprotect(cfg.MailPass).Length > 0;
+            Controls.Add(new Label { Text = has ? "Já tem senha guardada — deixe em branco para manter." : "Ex.: abcd-efgh-ijkl-mnop (gerada em account.apple.com).", Left = 150, Top = 80, Width = 280, Height = 36, ForeColor = Color.DarkGray, Font = new Font("Segoe UI", 8.5f) });
+
+            var save = new Button { Text = "Salvar", Left = 16, Top = 124, Width = 120, Height = 32, FlatStyle = FlatStyle.System };
+            var test = new Button { Text = "Salvar e testar", Left = 146, Top = 124, Width = 150, Height = 32, FlatStyle = FlatStyle.System };
+            var close = new Button { Text = "Fechar", Left = 306, Top = 124, Width = 116, Height = 32, FlatStyle = FlatStyle.System, DialogResult = DialogResult.Cancel };
+            Controls.Add(save); Controls.Add(test); Controls.Add(close);
+            CancelButton = close; AcceptButton = save;
+            status = new Label { Left = 16, Top = 170, Width = 408, Height = 70, ForeColor = Color.Silver, Font = new Font("Segoe UI", 9f) };
+            Controls.Add(status);
+
+            save.Click += (s, e) => { if (Store()) { log("E-mail de aviso salvo (" + cfg.MailTo + ")", LogKind.Good); Close(); } };
+            test.Click += (s, e) =>
+            {
+                if (!Store()) return;
+                string addr = cfg.MailTo, pass = Mailer.Unprotect(cfg.MailPass);
+                status.Text = "Enviando e-mail de teste para " + addr + "…"; test.Enabled = false;
+                var th = new System.Threading.Thread(() =>
+                {
+                    string err = Mailer.SendNow(addr, pass, "Nvs Hunting — teste", "Teste do aviso por e-mail do Nvs Hunting v" + Program.Version + " (" + DateTime.Now.ToString("dd/MM HH:mm") + ").\nQuando o bot parar sozinho (morte, WoW fechou/desconectou, erro, 15 min travado ou o app cair), chega um e-mail assim.");
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            test.Enabled = true;
+                            status.Text = err == null ? "Enviado! Confira a caixa de entrada (e o lixo eletrônico)." : "Não saiu: " + err;
+                            status.ForeColor = err == null ? Color.LightGreen : Color.Orange;
+                            log(err == null ? "E-mail de teste enviado para " + addr : "O e-mail de teste não saiu: " + err, err == null ? LogKind.Good : LogKind.Warn);
+                        }));
+                    }
+                    catch { }
+                }) { IsBackground = true };
+                th.Start();
+            };
+            Shown += (s, e) => { Activate(); to.Focus(); };
+        }
+
+        bool Store()
+        {
+            string a = to.Text.Trim();
+            if (!a.Contains("@") || a.IndexOf('@') == a.Length - 1) { status.Text = "Escreva o e-mail completo (ex.: nome@icloud.com)."; status.ForeColor = Color.Orange; return false; }
+            string p = pw.Text.Trim().Replace(" ", "");
+            if (p.Length == 0 && Mailer.Unprotect(cfg.MailPass).Length == 0) { status.Text = "Falta a senha de app."; status.ForeColor = Color.Orange; return false; }
+            cfg.MailTo = a;
+            if (p.Length > 0)
+            {
+                string enc = Mailer.Protect(p);
+                if (enc.Length == 0) { status.Text = "O Windows não cifrou a senha — não guardei."; status.ForeColor = Color.Orange; return false; }
+                cfg.MailPass = enc; pw.Text = "";
+            }
+            cfg.MailOn = true; cfg.Save();
+            return true;
+        }
+    }
+}
