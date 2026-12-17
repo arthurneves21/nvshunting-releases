@@ -2140,6 +2140,13 @@ namespace NvsHunting
             if (string.IsNullOrEmpty(s)) return;
             Font f = fr;
             float em = f.SizeInPoints * 96f / 72f;
+            // 4.16: texto que não cabe termina em "…" numa palavra inteira (antes era cortado no meio da letra)
+            if (maxW > 0 && g.MeasureString(s, f, 4000, StringFormat.GenericTypographic).Width > maxW)
+            {
+                string t = s;
+                while (t.Length > 1 && g.MeasureString(t + "…", f, 4000, StringFormat.GenericTypographic).Width > maxW) t = t.Substring(0, t.Length - 1);
+                s = t.TrimEnd(' ', '·', '—', ',') + "…";
+            }
             using (var gp = new GraphicsPath())
             {
                 var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
@@ -2385,9 +2392,9 @@ namespace NvsHunting
             Hit(g, new RectangleF(8, 4, Wd - 150, 34), () => { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); });
             floatHits.RemoveAt(floatHits.Count - 1);   // o título só arrasta (cai no "arrastar" do clique)
             DrawLogo(g, 12, 10, 22);
-            Glow(g, "Nvs Hunting", Theme.Serif(15f), cream, 40, 6);
+            Glow(g, "Nvs Hunting", Theme.Serif(15f), cream, 40, 8);
             float vx; using (var f = Theme.Serif(15f)) vx = 40 + g.MeasureString("Nvs Hunting", f, 400, StringFormat.GenericTypographic).Width + 6;
-            Glow(g, "v" + Program.Version + (Program.Teste ? " TESTE" : ""), Theme.Serif(8f, FontStyle.Regular), dim, vx, 15);
+            Glow(g, "v" + Program.Version + (Program.Teste ? " TESTE" : ""), Theme.Serif(8f, FontStyle.Regular), dim, vx, 17);
             var close = new RectangleF(Wd - 32, 8, 24, 24); var min = new RectangleF(close.X - 28, 8, 24, 24); var pin = new RectangleF(min.X - 28, 8, 24, 24); var bar = new RectangleF(pin.X - 28, 8, 24, 24);
             IconGlow(g, "\uE8BB", 10f, Over(close) ? red : soft, close, Over(close)); Hit(g, close, () => Close());
             IconGlow(g, "\uE921", 10f, soft, min, Over(min)); Hit(g, min, () => { WindowState = FormWindowState.Minimized; });
@@ -2594,8 +2601,8 @@ namespace NvsHunting
                 }
             if (logScroll > 0) Glow(g, "▼ " + logScroll + " mais novas (role para baixo)", Theme.F(7f, FontStyle.Bold), violet, 16, ly1 + 2);
             string foot = "F6 print · F7/F8 buff/pet · F9 inicia · F10 para · F11 barra · F12 ponto";
-            float fw; using (var f = Theme.F(7f)) fw = g.MeasureString(foot, f, 600, StringFormat.GenericTypographic).Width;
-            Glow(g, foot, Theme.F(7f), Color.FromArgb(150, 170, 160, 180), (Wd - fw) / 2, Hh - 16);
+            float fw; using (var f = Theme.F(6.75f)) fw = g.MeasureString(foot, f, 600, StringFormat.GenericTypographic).Width;
+            Glow(g, foot, Theme.F(6.75f), Color.FromArgb(190, 170, 160, 180), Math.Max(6, (Wd - fw) / 2), Hh - 16, Wd - 12);   // 4.16: cabia cortado
         }
         // anel flutuante: trilho escuro translúcido, arco com brilho, número com halo
         static void FloatRing(Graphics g, float cx, float cy, float size, double v, Color col)
@@ -2667,7 +2674,7 @@ namespace NvsHunting
             for (int i = 0; i < 3 && i < allLog.Count; i++)
             {
                 var it = allLog[allLog.Count - 1 - i];
-                Glow(g, it.Msg, Theme.F(7.5f), i == 0 ? soft : Color.FromArgb(200 - 50 * i, dim), x, 25 + i * 12.5f, 236);
+                Glow(g, it.Msg, Theme.F(7.5f), i == 0 ? soft : i == 1 ? Color.FromArgb(235, dim) : Color.FromArgb(200, dim), x, 25 + i * 12.5f, 236);   // 4.16: a 3ª linha sumia
             }
             x += 244;
 
@@ -3110,7 +3117,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.15";
+        public const string Version = "4.16";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
