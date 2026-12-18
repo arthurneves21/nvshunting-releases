@@ -4322,6 +4322,20 @@ namespace NvsHunting
         // de 17/12: mob batendo em mim fica a 0,09–0,13 da tela; o que ainda vinha chegando, a 0,23–0,27 (09:08 e 09:37: Uivo
         // com o 2º urso longe, ele chegou depois do Uivo). Antes valia até 0,28.
         const double HowlDist = 0.17;
+        // 4.28 (morte de 18/12 13:40, Esfipluma nível 45, vídeo "Morte 18-12 13h40m40"): mob GRANDE tem a plaquinha mais alta.
+        // O principal, batendo em mim (círculo em cima do personagem), estava a 0,170 e o 2º a 0,212 (medido com o FindNameplates nos
+        // quadros) — o 2º ficava fora do limite, e com vida 48% → 15% e "eu caio em ~2 s" não saiu Uivo nenhum. Agora "colado" se mede pelo principal: com
+        // ele perto (≤ 0,20 = batendo em mim), vale até a distância dele + 0,05, no máximo 0,23. Ursos (principal a 0,09–0,13)
+        // continuam em 0,17 — o que vinha chegando a 0,23–0,27 segue de fora.
+        const double HowlMainNear = 0.20, HowlMargin = 0.05, HowlDistMax = 0.23;
+        static double HowlReach(Frame f, List<Nameplate> plates)
+        {
+            var main = plates.FirstOrDefault(n => n.IsTarget);
+            if (main == null) return HowlDist;
+            double d = PlateDist(f, main);
+            if (d > HowlMainNear) return HowlDist;
+            return Math.Max(HowlDist, Math.Min(HowlDistMax, d + HowlMargin));
+        }
         const double HowlCritHp = 0.35;   // vida crítica: aí uiva mesmo com o principal quase morto
         DateTime twoAddsSince = DateTime.MaxValue;
         bool ControlAdd(Frame f, double mobHp)
@@ -4343,8 +4357,12 @@ namespace NvsHunting
             // "plaquinha machucada perto (< 0,45) com o pet apanhando", que pegava mob que o pet bateu ou de outro jogador.
             if (!MeAttacked) { addSeenAt = DateTime.MaxValue; twoAddsSince = DateTime.MaxValue; return false; }
             // 4.22: com o Uivo, só os colados (HowlDist); sem Uivo (Sedução/Medo num mob só), a distância de sempre
-            var adds = Vision.FindNameplates(f).Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && PlateDist(f, n) < (howlMode ? HowlDist : 0.28))
+            var plates = Vision.FindNameplates(f);
+            double reach = howlMode ? HowlReach(f, plates) : 0.28;   // 4.28: com o Uivo, "colado" medido pelo principal
+            var adds = plates.Where(n => !n.IsTarget && n.Cy > f.H * 0.30 && PlateDist(f, n) < reach)
                 .OrderBy(n => PlateDist(f, n)).ToList();
+            if (howlMode && reach > HowlDist + 0.001 && adds.Count > 0)
+                WarnOnce("howlreach", string.Format("Plaquinha do principal alta (mob grande) — para o Uivo, conto como colado até {0:0.00} da tela", reach), 120);
             if (adds.Count == 0) { addSeenAt = DateTime.MaxValue; twoAddsSince = DateTime.MaxValue; return false; }
             if (adds.Count >= 2) { if (twoAddsSince == DateTime.MaxValue) twoAddsSince = DateTime.Now; }
             else twoAddsSince = DateTime.MaxValue;
