@@ -18,5 +18,8 @@ if not exist out mkdir out
   /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll ^
   src\*.cs
 set ERR=%ERRORLEVEL%
-if %ERR%==0 (echo OK: out\NvsHunting.exe) else (echo FALHOU com codigo %ERR%)
-exit /b %ERR%
+if not %ERR%==0 (echo FALHOU com codigo %ERR% & exit /b %ERR%)
+rem 4.28: a versao gravada no .exe vem do Program.Version (src\AssemblyInfo.cs) - o atualizador confere este numero
+for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Item 'out\NvsHunting.exe').VersionInfo.FileVersion"`) do set FV=%%v
+echo OK: out\NvsHunting.exe (versao gravada: %FV%)
+exit /b 0
