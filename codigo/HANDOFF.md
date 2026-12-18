@@ -18,6 +18,11 @@
   Forever cada tiro da varinha tem 0,5 s de conjuração (por isso "não está pronto" com a varinha ligada).
 
 ## Pendências (em ordem)
+0. **No código, NÃO publicado** (18/12, Regra 12; Program.Version ainda 4.27): Uivo não saiu na morte de 18/12 13:40 (2 Esfiplumas
+   nível 45, vida 48% → 15%). Medido com o FindNameplates no clipe: principal a 0,170 da tela, 2º a 0,212 — fora do HowlDist
+   (0,17, medido com ursos). Agora `HowlReach` (Bot.cs): com o principal a ≤ 0,20, vale a distância dele + 0,05 (mín. 0,17,
+   máx. 0,23). Quando uivar (3 mobs, ou 2 em perigo) NÃO mudou. Conferido nos 7 Uivos de 17/12: urso ainda chegando (0,23+)
+   segue de fora. Não verificado no jogo, nem se o Uivo pega um mob a 0,21. Regras 8–11 (puxada de 2 mobs): ele não escolheu.
 1. **Esperando ele escolher** (propostas de 17/12 12:19, com os dados acima):
    - Regra 5 — fila de magias: apertar a próxima ~0,3 s antes da GCD acabar (o WoW Forever tem fila de até 0,4 s);
      abertura 5,4 s → ~4,5 s (~0,9 s por mob).
