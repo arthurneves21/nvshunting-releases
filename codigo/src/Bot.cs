@@ -264,6 +264,7 @@ namespace NvsHunting
             bool run = clock.IsRunning; clock.Reset(); if (run) clock.Start(); clockBase = TimeSpan.Zero;
             huntStart = state == RunState.Stopped ? default(DateTime) : DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; levelUps = 0;
+            levelStart = -1; LevelEtaHours = double.NaN;   // 4.29: o "sobe em" recomeça junto (dividia o progresso velho pelo tempo novo)
             StonesUsed = 0; StonesMade = 0; FunnelsUsed = 0; SoulsDrained = 0; lifeTaps = 0;
             lock (killTimes) killTimes.Clear();
             Log("Caçada zerada — tempo, mobs, EXP e loot recomeçam do zero (a anterior ficou no Histórico)", LogKind.Good);
@@ -364,10 +365,39 @@ namespace NvsHunting
                 var lp = LogFilePath;
                 if (!System.IO.File.Exists(lp) || new System.IO.FileInfo(lp).Length < 300) return;
                 System.IO.Directory.CreateDirectory(HistoryDir);
-                if (logStamp == null) logStamp = System.IO.File.GetLastWriteTime(lp).ToString("yyyy-MM-dd_HHmmss");
+                // 4.29: o app abriu de novo (logStamp vazio) — se esta caçada já foi arquivada ao parar, usa o mesmo nome
+                // (antes virava outra cópia idêntica: 36 dos 135 logs em 19/12)
+                if (logStamp == null) logStamp = ArchivedAs(lp, HistoryDir) ?? System.IO.File.GetLastWriteTime(lp).ToString("yyyy-MM-dd_HHmmss");
                 System.IO.File.Copy(lp, ArchiveName(".txt"), true);
             }
             catch { }
+        }
+        // nome (sem .txt) do arquivo do histórico que é este mesmo log, inteiro ou o começo dele; null = ainda não foi arquivado
+        internal static string ArchivedAs(string log, string dir)
+        {
+            try
+            {
+                byte[] a = System.IO.File.ReadAllBytes(log);
+                foreach (var fi in new System.IO.DirectoryInfo(dir).GetFiles("*.txt").OrderByDescending(x => x.LastWriteTime))
+                {
+                    if (fi.Length < 300 || fi.Length > a.Length || fi.Name.EndsWith("_resumo.txt")) continue;
+                    byte[] b = new byte[fi.Length];
+                    bool same = true;
+                    using (var s = fi.OpenRead())
+                    {
+                        int at = 0, n;
+                        while (same && at < b.Length && (n = s.Read(b, at, Math.Min(8192, b.Length - at))) > 0)
+                        {
+                            for (int i = at; i < at + n; i++) if (b[i] != a[i]) { same = false; break; }
+                            at += n;
+                        }
+                        if (at < b.Length) same = false;
+                    }
+                    if (same) return System.IO.Path.GetFileNameWithoutExtension(fi.Name);
+                }
+            }
+            catch { }
+            return null;
         }
         static void PruneHistory()
         {
@@ -1687,7 +1717,9 @@ namespace NvsHunting
                     {
                         Log("Me perdi voltando ao ponto inicial duas vezes — parei o bot para não ir parar nos guardas", LogKind.Error);
                         RaiseAlarm("O bot se perdeu voltando ao ponto inicial e parou.");
-                        Stop(); Gate();
+                        Stop();
+                        RaiseStopped("Ele se perdeu voltando ao ponto inicial.");   // 4.29: faltava o e-mail
+                        Gate();
                     }
                     break;
                 }
@@ -2673,10 +2705,16 @@ namespace NvsHunting
             if (!Opener()) { fightName = null; return; }
             loopActiveAt = DateTime.MinValue;
             if (!ChannelReady(Cap(), 1)) EnsureLoopOn();   // 3.30: com "Canalizar", a luta começa canalizando (3.39: só se a regra deixar)
-            Fight(plate);
-            JoinXp(2500);   // 3.14b: o EXP deste mob (lido em paralelo com o loot) entra antes de guardar o aprendizado
-            if (ms != null)
+            // 4.29: com um 2º mob a luta dele começa DENTRO desta (NextControlledAdd) — o aprendizado do 1º é fechado antes,
+            // senão o EXP, o tempo e a vida dos dois mobs entravam na conta do 1º (e o nome ficava vazio)
+            bool learned = false;
+            Action<int> learnFight = xpWait =>
             {
+              if (learned) return;
+              learned = true;
+              JoinXp(xpWait);   // 3.14b: o EXP deste mob (lido em paralelo com o loot) entra antes de guardar o aprendizado
+              if (ms != null)
+              {
                 var fe = Cap();
                 double hpNow = Vision.PlayerHp(fe), mnNow = Vision.PlayerMana(fe);
                 bool won = Kills > k0;
@@ -2685,10 +2723,16 @@ namespace NvsHunting
                 if (hp0 >= 0 && hpNow >= 0) { double c = Math.Max(0, hp0 - hpNow); ms.Hp += c; ms.MaxHp = Math.Max(ms.MaxHp, c); }
                 if (mana0 >= 0 && mnNow >= 0) ms.Mana += Math.Max(0, mana0 - mnNow);
                 learn.Save();
-                if (won) Log(string.Format("{0}: {1}ª luta · ~{2:0} s · ~{3:0}% de vida · {4:0} EXP em média", fightName, ms.Fights, ms.AvgSecs, ms.AvgHp * 100, ms.AvgXp), LogKind.Info);
-            }
-            lastFightName = fightName; lastFightAt = DateTime.Now; fightName = null;
+                if (won) Log(string.Format("{0}: {1}ª luta · ~{2:0} s · ~{3:0}% de vida · {4:0} EXP em média", nameNow, ms.Fights, ms.AvgSecs, ms.AvgHp * 100, ms.AvgXp), LogKind.Info);
+              }
+              lastFightName = nameNow; lastFightAt = DateTime.Now; fightName = null;
+            };
+            closeFight = learnFight;
+            Fight(plate);
+            closeFight = null;
+            learnFight(2500);
         }
+        Action<int> closeFight;   // 4.29: fecha o aprendizado da luta atual (chamado antes de ir no 2º mob)
         // 3.42: larga o mob que o aprendizado diz ser ruim; marca a plaquinha dele por 2 min e avisa no máximo 1× por minuto por tipo
         void SkipBadMob(string name, string bad, Point? plate, Frame f)
         {
@@ -3632,7 +3676,7 @@ namespace NvsHunting
             // luta com menos de 10% de mana = já começa só no 1 (mesma regra da 3.53: volta às magias quando passar de 10%)
             { double m0 = Vision.PlayerMana(Cap()); manaOut = m0 >= 0 && m0 < 0.10; if (manaOut) Log(string.Format("Luta começando com {0:0}% de mana — só o {1} até passar de 10%", m0 * 100, cfg.KeyLoop), LogKind.Warn); }
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
-            lastResortDone = false;
+            lastResortDone = false; resortRetry = false; resortTries = 0;
             int iter = 0;
             while (true)
             {
@@ -3808,9 +3852,12 @@ namespace NvsHunting
             var f = Cap();
             var av = Avoid; av.Inflate(f.L(70), f.L(20));
             int full = f.L(Ref.NpWidth);
-            var np = Vision.FindNameplates(f).Where(n => n.Cy > f.H * 0.30 && PlateDist(f, n) < 0.40 && !av.Contains(Scr(f, n.FullCx, n.Cy)))
+            // 4.29: com a vida cheia e longe pode ser um mob que não estava na luta — só vale machucado ou perto de mim
+            // (≤ 0,23, o limite do "colado"); na Sedução ele fica parado onde dormiu. Se o assustado voltar, a defesa normal pega.
+            var np = Vision.FindNameplates(f).Where(n => n.Cy > f.H * 0.30 && PlateDist(f, n) < 0.40 && !av.Contains(Scr(f, n.FullCx, n.Cy))
+                    && (addSeduced || (n.X1 - n.X0 + 1) < full * 0.85 || PlateDist(f, n) <= HowlDistMax))
                 .OrderBy(n => (n.X1 - n.X0 + 1) < full * 0.85 ? 0 : 1).ThenBy(n => PlateDist(f, n)).FirstOrDefault();
-            if (np == null) { Log("O 2º mob (Sedução/Medo) não está na tela — sigo normal", LogKind.Info); return false; }
+            if (np == null) { Log("O 2º mob não está machucado nem perto de mim — sigo normal", LogKind.Info); return false; }
             ClickAt(Scr(f, np.FullCx, np.Cy), false);
             ParkMouse(f);
             Wait(220);
@@ -3822,6 +3869,8 @@ namespace NvsHunting
                 Key(cfg.KeyPetAttack);
                 Log("Pet: atacar o 2º mob (" + cfg.KeyPetAttack + ")", LogKind.Action);
             }
+            var close = closeFight; closeFight = null;
+            if (close != null) close(1500);   // 4.29: o aprendizado do 1º acaba aqui (a espera do EXP é a mesma que o Attack já fazia)
             Attack(null, true);
             return true;
         }
@@ -3895,7 +3944,7 @@ namespace NvsHunting
             try
             {
                 string before = cfg.KeyChannel + "|" + cfg.KeyLifeTap + "|" + cfg.KeyMakeStone + "|" + cfg.KeyPet + "|" + cfg.KeyHowl + "|" + cfg.KeyControl;
-                SpellBook.Apply(cfg, cfg.ClassSel, cd);
+                SpellBook.Apply(cfg, cfg.ClassSel, cd, true);
                 string after = cfg.KeyChannel + "|" + cfg.KeyLifeTap + "|" + cfg.KeyMakeStone + "|" + cfg.KeyPet + "|" + cfg.KeyHowl + "|" + cfg.KeyControl;
                 if (after != before) { cfg.Save(); Log("Teclas das magias conferidas com a lista da aba Classe (algumas estavam vazias e voltaram)", LogKind.Info); }
             }
@@ -4263,7 +4312,7 @@ namespace NvsHunting
 
         // ---- 3.16: 2º mob na luta e última saída ----
         DateTime ctlNext = DateTime.MinValue, seduceUntil = DateTime.MinValue;
-        bool lastResortDone;
+        bool lastResortDone, resortRetry; int resortTries;   // 4.29: Uivo de emergência recusado → tenta de novo
 
         // Plaquinha machucada (está brigando) que não é o alvo, perto de mim, com eu ou o pet apanhando = um 2º mob na luta.
         // Seleciona ele, Sedução do pet (seta para cima) ou Medo (6), e volta ao alvo com Último alvo (G).
@@ -4521,7 +4570,7 @@ namespace NvsHunting
             // dele pelo mapa, e o bot ainda andou 9 s atrás do principal ("Fora de alcance — andando até o mob"). Agora: pet
             // "Seguir" (SHIFT+F2) logo depois do Uivo; o "Atacar" (SHIFT+F1) só quando o principal voltar para perto de mim
             // (ou em 11 s, quando o medo acaba); e o bot não anda atrás de mob fugindo do Uivo.
-            ReturnToMain(mobHp, add);
+            if (add != null || HostileAlive(Cap())) ReturnToMain(mobHp, add);   // 4.29: no Uivo de emergência, mob já morto = não sai dando TAB
             howlAt = DateTime.Now;
             PetFollowAfterHowl();
             ctlNext = DateTime.Now.AddSeconds(10);
@@ -4587,10 +4636,11 @@ namespace NvsHunting
         // e alarme no PC para você assumir. Uma vez por luta.
         bool LastResort(Frame f)
         {
-            if (lastResortDone) return false;
+            if (lastResortDone && !(resortRetry && DateTime.Now >= howlReady)) return false;
             double me = Vision.PlayerHp(f);
             if (me < 0 || me >= 0.25 || !RiskLive || Risk < 2) return false;
             if (StoneReady || (!string.IsNullOrEmpty(cfg.KeyEmerg) && DateTime.Now >= emergNext)) return false;   // ainda tem cura: ela vem antes
+            if (resortRetry) { ResortHowl(f, me); return true; }
             lastResortDone = true;
             Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo no mob para ganhar tempo e alarme" : DateTime.Now >= howlReady ? "Uivo do Terror para ganhar tempo e alarme" : "Uivo em recarga, só o alarme"), me * 100), LogKind.Error);
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
@@ -4602,14 +4652,25 @@ namespace NvsHunting
             string fk = howl ? cfg.KeyHowl : (string.IsNullOrEmpty(cfg.KeyHowl) ? cfg.KeyControl : "");
             if (!string.IsNullOrEmpty(fk) && !IsAttackKey(fk) && !Silenced && !HardCc)
             {
+                if (howl) { ResortHowl(f, me); return true; }
                 if (!FearMana(f)) return true;
-                Log(howl ? "Uivo do Terror (" + fk + ") para todos fugirem" : "Medo (" + fk + ") no mob — o Uivo está em recarga", LogKind.Warn);
+                Log("Medo (" + fk + ") no mob", LogKind.Warn);
                 WaitGcd();
                 Key(fk); lastSpellAt = DateTime.Now;
-                int cast = CastMs(fk); Wait(Math.Max(600, cast > 0 ? cast + 250 : (howl ? 2250 : 1700)));
-                if (howl) { howlReady = DateTime.Now.AddSeconds(41); howlAt = DateTime.Now; PetFollowAfterHowl(); }
+                int cast = CastMs(fk); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700));
             }
             return true;
+        }
+        // 4.29: o Uivo da vida crítica é o mesmo Uivo() de sempre, que confere se saiu. Antes a recusa do WoW ("não está
+        // pronto") contava como Uivo feito: 41 s sem tentar e o pet mandado seguir à toa. Recusado → até 3 tentativas na luta.
+        void ResortHowl(Frame f, double me)
+        {
+            var before = howlAt; var add0 = addControlledAt; bool sed0 = addSeduced;
+            resortTries++;
+            Howl(Vision.TargetHp(f), null, string.Format("Vida em {0:0}%", me * 100));
+            bool went = howlAt != before;
+            if (went) { addControlledAt = add0; addSeduced = sed0; }   // aqui não há um "2º mob" escolhido
+            resortRetry = !went && howlReady > DateTime.Now && resortTries < 3;
         }
 
         bool WarlockFight(Frame f, double targetHp)

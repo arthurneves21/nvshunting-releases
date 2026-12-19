@@ -320,9 +320,27 @@ namespace NvsHunting
             cfg.SpellBinds = string.Join("¦", all.ToArray());
         }
 
+        // 4.29: tecla trocada na aba Classe (loop, buff, Uivo) → troca também na magia da lista que tinha a tecla antiga.
+        // Só as ligações daquele papel; nada com a tecla antiga na lista = nada muda nela.
+        public static void KeyTyped(Config cfg, SpellRole role, string oldKey, string newKey)
+        {
+            oldKey = (oldKey ?? "").Trim(); newKey = (newKey ?? "").Trim().ToUpperInvariant().Replace("¦", "");
+            if (oldKey.Length == 0 || string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase)) return;
+            string pre = (string.IsNullOrEmpty(cfg.ClassSel) ? "WARLOCK" : cfg.ClassSel) + "|", tail = "=" + role.ToString().ToLowerInvariant() + ":";
+            var all = (cfg.SpellBinds ?? "").Split('¦');
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (!all[i].StartsWith(pre, StringComparison.Ordinal)) continue;
+                int at = all[i].IndexOf(tail, pre.Length, StringComparison.OrdinalIgnoreCase);
+                if (at > 0 && string.Equals(all[i].Substring(at + tail.Length), oldKey, StringComparison.OrdinalIgnoreCase)) all[i] = all[i].Substring(0, at + tail.Length) + newKey;
+            }
+            cfg.SpellBinds = string.Join("¦", all);
+        }
+
         // Passa as teclas da lista para os campos que o bot usa. Só mexe num campo se a lista tiver ao menos uma magia
         // daquele papel com tecla (quem não usa a lista continua com Ataques/Loop/Buff digitados à mão).
-        public static string Apply(Config cfg, string token, ClassData data)
+        // 4.29: keepOrder = ao abrir o app e ao Iniciar: a ordem digitada na aba Classe fica como está (antes voltava à da lista)
+        public static string Apply(Config cfg, string token, ClassData data, bool keepOrder = false)
         {
             var b = Binds(cfg, token).Where(kv => kv.Value.Value.Length > 0).ToList();
             Func<SpellRole, List<string>> keys = r =>
@@ -335,7 +353,7 @@ namespace NvsHunting
             // estiver) e ataques (uma vez). Mantém a ordem que já existia e põe as magias novas no fim.
             var deb = keys(SpellRole.Debuff); var at = keys(SpellRole.Attack);
             var seqKeys = deb.Concat(at).Distinct().ToList();
-            if (seqKeys.Count > 0)
+            if (seqKeys.Count > 0 && !(keepOrder && SplitKeys(cfg.KeyOpener).Count > 0))
             {
                 var cur = SplitKeys(cfg.KeyOpener).Where(seqKeys.Contains).Distinct().ToList();
                 foreach (var k in seqKeys) if (!cur.Contains(k)) cur.Add(k);

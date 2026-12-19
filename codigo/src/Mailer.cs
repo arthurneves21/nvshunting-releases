@@ -242,7 +242,7 @@ namespace NvsHunting
 
         void Loop()
         {
-            Imap im = null; long nextUid = -1, validity = -1; string badPass = null; int fails = 0, today = 0; bool told = false;
+            Imap im = null; long nextUid = -1, validity = -1; string badPass = null; int refused = 0; DateTime badUntil = DateTime.MinValue; int fails = 0, today = 0; bool told = false;
             DateTime lastReply = DateTime.MinValue, day = DateTime.Today;
             while (!stop)
             {
@@ -250,7 +250,7 @@ namespace NvsHunting
                 try
                 {
                     string pass = Secret(cfg.MailPass), to = (cfg.MailTo ?? "").Trim();
-                    if (!cfg.MailOn || !cfg.MailRemote || !to.Contains("@") || pass.Length == 0 || pass == badPass) { Close(ref im); waitS = 15; told = false; }
+                    if (!cfg.MailOn || !cfg.MailRemote || !to.Contains("@") || pass.Length == 0 || (pass == badPass && DateTime.Now < badUntil)) { Close(ref im); waitS = 15; told = false; }
                     else
                     {
                         if (im == null)
@@ -259,10 +259,14 @@ namespace NvsHunting
                             try { im.Login(to, pass); }
                             catch (ImapNo e)
                             {
-                                badPass = pass; Close(ref im);
-                                log("Status por e-mail: o iCloud recusou o login para ler os e-mails (" + e.Message + ") — confira a senha de app em Ajustes → Avisos", LogKind.Warn);
+                                // 4.29: a recusa pode ser passageira — tenta de novo em 2 min, 10 min e depois a cada 30 min
+                                // (antes parava de responder até reabrir o app ou trocar a senha)
+                                refused = pass == badPass ? refused + 1 : 1;
+                                badPass = pass; badUntil = DateTime.Now.AddMinutes(refused == 1 ? 2 : refused == 2 ? 10 : 30); Close(ref im);
+                                if (refused == 1 || refused == 3) log("Status por e-mail: o servidor recusou o login para ler os e-mails (" + e.Message + ") — tento de novo sozinho" + (refused >= 3 ? "; confira a senha de app em Ajustes → Avisos" : ""), LogKind.Warn);
                                 continue;
                             }
+                            badPass = null; refused = 0;
                             long uidv, uidn; im.Select("INBOX", out uidv, out uidn);
                             if (uidv != validity || nextUid < 0) { validity = uidv; nextUid = uidn > 0 ? uidn : 1; }   // só o que chegar daqui para frente
                             if (!told) { told = true; log("Status por e-mail ligado: mande para " + to + " um e-mail com o assunto \"status\" e eu respondo como está a caçada (olho a cada 1 min)", LogKind.Info); }

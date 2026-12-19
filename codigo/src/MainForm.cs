@@ -776,7 +776,7 @@ namespace NvsHunting
                 if (!string.IsNullOrEmpty(cfg.ClassSel))
                 {
                     var allc = Catalog.Merge(SpellBook.Load(SpellBook.WowDirs(cfg))); ClassData cdc;
-                    if (allc.TryGetValue(cfg.ClassSel, out cdc) && cdc != null) { SpellBook.Apply(cfg, cfg.ClassSel, cdc); cfg.Save(); }
+                    if (allc.TryGetValue(cfg.ClassSel, out cdc) && cdc != null) { SpellBook.Apply(cfg, cfg.ClassSel, cdc, true); cfg.Save(); }
                 }
             }
             catch { }
@@ -806,6 +806,7 @@ namespace NvsHunting
             anim.Start();
             avgXpH = AverageXpHour();
             AddLog("Abra o WoW, posicione o personagem e clique Iniciar (F9).", LogKind.Info);
+            if (cfg.LoadNote != null) AddLog(cfg.LoadNote, LogKind.Warn);   // 4.29
             if (!cfg.HasPetSlot && string.IsNullOrEmpty(cfg.KeyPet)) AddLog("Marque o pet: no WoW, ponha o mouse em cima do ícone de invocar o pet e aperte F8.", LogKind.Warn);
         }
 
@@ -1199,7 +1200,7 @@ namespace NvsHunting
             boxOpener = Box(cfg.KeyOpener, 104, y, 70, v => cfg.KeyOpener = v);
             boxOpener.Leave += (s, e) => RebuildClassSoon();
             Lbl("Loop", 216, y + 4, 40, Theme.Muted, 7.75f);
-            boxLoop = KBox(cfg.KeyLoop, y, v => { cfg.KeyLoop = v; RebuildClassSoon(); });
+            boxLoop = KBox(cfg.KeyLoop, y, v => { SpellBook.KeyTyped(cfg, SpellRole.Loop, cfg.KeyLoop, v); cfg.KeyLoop = v; RebuildClassSoon(); });   // 4.29: a lista de magias muda junto (senão voltava ao abrir)
             y += 28;
             Cycler("Fim do mob (Drenar)", y, new[] { 10, 15, 20, 25, 30 }, 1, () => cfg.FinisherHp, v => cfg.FinisherHp = v, v => "mob < " + v + "%");
             y += 28; Cycler("Só Drenar Vida (até matar)", y, new[] { 0, 30, 35, 40, 50, 60 }, 3, () => cfg.DrainOnlyHp, v => cfg.DrainOnlyHp = v, v => v == 0 ? "desligado" : "vida < " + v + "%");
@@ -1215,7 +1216,7 @@ namespace NvsHunting
             Toggle("Manter buff" + (buffName != null ? " · " + buffName : ""), cfg.AutoBuff, y, v => cfg.AutoBuff = v); y += 26;
             Lbl("Tecla do buff", 30, y + 4, 90, Theme.Muted, 7.75f);
             lblBuffMark = Lbl("", 120, y + 4, 150, Theme.Muted, 7.75f);
-            boxBuff = KBox(cfg.BuffKey, y, v => { cfg.BuffKey = v.Trim(); UpdateMarks(); });
+            boxBuff = KBox(cfg.BuffKey, y, v => { SpellBook.KeyTyped(cfg, SpellRole.Buff, cfg.BuffKey, v); cfg.BuffKey = v.Trim(); UpdateMarks(); });
             y += 28;
             Toggle("Reviver / chamar o pet" + (petName != null ? " · " + petName : ""), cfg.AutoPet, y, v => cfg.AutoPet = v); y += 26;
             Lbl("Botão do pet (mouse em cima + F8)", 30, y + 4, 210, Theme.Muted, 7.75f);
@@ -1225,7 +1226,7 @@ namespace NvsHunting
             // 3.97 (pedido de 15/12 18:34: "substitui aqui"): Sedução e Medo saíram — o controle agora é o Uivo do Terror
             Toggle("Controlar quando vier mais de 1 mob", cfg.ControlAdds, y, v => cfg.ControlAdds = v); y += 26;
             Lbl("Uivo do Terror (3+ mobs / 2 em perigo)", 30, y + 4, 230, Theme.Muted, 7.75f);   // 4.22: regra 1 de 17/12
-            KBox(cfg.KeyHowl, y, v => cfg.KeyHowl = v.Trim());
+            KBox(cfg.KeyHowl, y, v => { SpellBook.KeyTyped(cfg, SpellRole.Control, cfg.KeyHowl, v); cfg.KeyHowl = v.Trim(); });
             y += 28;   // 4.05: Medo saiu (só o Uivo)
             foreach (var kv in binds.Where(kv => kv.Value.Value.Length > 0 && (kv.Value.Key == SpellRole.Finisher || kv.Value.Key == SpellRole.PetHeal || kv.Value.Key == SpellRole.Mana || kv.Value.Key == SpellRole.Emergency || kv.Value.Key == SpellRole.MakeStone)))
             {
@@ -1422,8 +1423,8 @@ namespace NvsHunting
                 del.Click += (s2, e2) =>
                 {
                     var l = Bot.ParseRoute(cfg.Route); if (idx >= l.Count) return;
-                    l.RemoveAt(idx); cfg.Route = Bot.RouteText(l); cfg.SyncNamedRoute(); ShowRoute();
-                    AddLog("Rota: ponto " + (idx + 1) + " apagado (" + l.Count + " restantes)" + (bot.State != RunState.Stopped ? " — vale no próximo Iniciar" : ""), LogKind.Info);
+                    l.RemoveAt(idx); cfg.Route = Bot.RouteText(l); cfg.SyncNamedRoute(); bot.ReloadRoute(); ShowRoute();   // 4.29: vale na hora, como os outros botões
+                    AddLog("Rota: ponto " + (idx + 1) + " apagado (" + l.Count + " restantes)", LogKind.Info);
                 };
                 routeList.Controls.Add(num); routeList.Controls.Add(pos); routeList.Controls.Add(up); routeList.Controls.Add(dn); routeList.Controls.Add(del);
                 if (here) { num.BackColor = Theme.HereBg; pos.BackColor = Theme.HereBg; num.BringToFront(); pos.BringToFront(); up.BringToFront(); dn.BringToFront(); del.BringToFront(); }
@@ -3597,7 +3598,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.28";
+        public const string Version = "4.29";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

@@ -177,8 +177,12 @@ namespace NvsHunting
         static readonly object saveLock = new object();
         // 1.88: o bot (thread dele) e a tela salvam ao mesmo tempo às vezes — trava e grava num .tmp antes de trocar,
         // para nunca sobrar um config.ini pela metade (perdia as teclas).
+        bool noSave;             // 4.29: não consegui ler o config.ini nem a cópia — não grava o padrão por cima dele
+        public string LoadNote;  // aviso para o Ao vivo
+        static string BackupPath { get { return FilePath + ".bak"; } }
         public void Save()
         {
+            if (noSave) return;
             lock (saveLock)
             try
             {
@@ -301,19 +305,49 @@ namespace NvsHunting
             catch { }
         }
 
+        // null = não leu (arquivo preso por outro programa) ou não é um config.ini (vazio/estragado)
+        static Dictionary<string, string> ReadKeys(string path, int tries)
+        {
+            for (int t = 0; t < tries; t++)
+            {
+                if (t > 0) System.Threading.Thread.Sleep(200);
+                try
+                {
+                    var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var raw in File.ReadAllLines(path))
+                    {
+                        var line = raw.Trim();
+                        if (line.Length == 0 || line[0] == ';') continue;
+                        int i = line.IndexOf('='); if (i <= 0) continue;
+                        kv[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                    }
+                    return kv.ContainsKey("KeyOpener") || kv.ContainsKey("KeyLoop") ? kv : null;
+                }
+                catch { }
+            }
+            return null;
+        }
+
         public static Config Load()
         {
             var c = new Config();
             try
             {
-                if (!File.Exists(FilePath)) { c.Save(); return c; }
-                var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var raw in File.ReadAllLines(FilePath))
+                if (!File.Exists(FilePath) && !File.Exists(BackupPath)) { c.Save(); return c; }
+                // 4.29: leitura com erro virava o padrão e o próximo Save apagava teclas, rotas e e-mail. Agora tenta 5 vezes,
+                // depois a cópia (feita a cada abertura que deu certo); sem nenhuma das duas, não grava nada por cima.
+                var kv = ReadKeys(FilePath, 5);
+                if (kv != null) { try { File.Copy(FilePath, BackupPath, true); } catch { } }
+                else
                 {
-                    var line = raw.Trim();
-                    if (line.Length == 0 || line[0] == ';') continue;
-                    int i = line.IndexOf('='); if (i <= 0) continue;
-                    kv[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                    kv = ReadKeys(BackupPath, 2);
+                    if (kv == null)
+                    {
+                        c.noSave = true;
+                        c.LoadNote = "Não consegui ler o config.ini (nem a cópia) — estou com os ajustes padrão e NÃO gravo nada por cima. Feche e abra o app de novo.";
+                        return c;
+                    }
+                    c.LoadNote = "Não consegui ler o config.ini — usei a cópia da última vez que o app abriu. Confira as teclas e a rota.";
                 }
                 string v; int n; bool b; double d;
                 if (kv.TryGetValue("KeyOpener", out v) && v.Length > 0) c.KeyOpener = v;
