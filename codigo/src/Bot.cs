@@ -572,6 +572,7 @@ namespace NvsHunting
                 if (f != null)
                 {
                     Sense(f); FeedRadar(f); lastFrame = f;
+                    Beacon.PeekWallet(f);   // 4.34: ouro e valor da bolsa (farol do addon), no máx. 1 vez a cada 2 s
                     if (cfg.ObsPrints && DateTime.Now >= obsNext) ObsPrint("tela");
                     if (cfg.DeathCam) DeathCam.Feed(f, Snap, Step, RiskLive ? Risk : -1);   // 3.11: câmera de morte (últimos ~35 s)
                     if (!mainCap && deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 2.5) throw new DeadSignal();

@@ -1,7 +1,7 @@
 -- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = "3.36", errs = {}, step = "inicio" }
+NvsDiag = { v = "4.34", errs = {}, step = "inicio" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. ": " .. tostring(e) end end
 NvsErr = nvsErr
 do
@@ -25,14 +25,17 @@ B:SetFrameStrata("TOOLTIP")
 B:SetFrameLevel(9999)
 B:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
 local sq = {}
-for i = 1, 5 do sq[i] = B:CreateTexture(nil, "OVERLAY") end
+-- 4.34: 12 quadradinhos — 1–5 como antes; 6 = marca ciano; 7–8 ouro que tenho; 9–10 quanto a bolsa vende no NPC; 11–12 só o lixo
+-- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..72 px, antes da régua do app (110+).
+local NSQ = 12
+for i = 1, NSQ do sq[i] = B:CreateTexture(nil, "OVERLAY") end
 local function setc(t, r, g, b) if t.SetColorTexture then t:SetColorTexture(r / 255, g / 255, b / 255, 1) else t:SetTexture(r / 255, g / 255, b / 255, 1) end end
 local function layout()
   local u = 1
   if GetPhysicalScreenSize then local _, ph = GetPhysicalScreenSize(); if ph and ph > 0 then u = (768 / ph) / UIParent:GetEffectiveScale() end end
   local s = 6 * u
-  B:SetSize(5 * s, s)
-  for i = 1, 5 do sq[i]:ClearAllPoints(); sq[i]:SetSize(s, s); sq[i]:SetPoint("TOPLEFT", B, "TOPLEFT", (i - 1) * s, 0) end
+  B:SetSize(NSQ * s, s)
+  for i = 1, NSQ do sq[i]:ClearAllPoints(); sq[i]:SetSize(s, s); sq[i]:SetPoint("TOPLEFT", B, "TOPLEFT", (i - 1) * s, 0) end
 end
 local function enc(t, v)
   if not v then setc(t, 0, 0, 0) return end
@@ -41,8 +44,20 @@ local function enc(t, v)
   local hi, lo = math.floor(n / 256), n % 256
   setc(t, hi, lo, (hi * 7 + lo * 13 + 101) % 256)
 end
+local function raw16(t, n)
+  n = math.floor(n) % 65536
+  local hi, lo = math.floor(n / 256), n % 256
+  setc(t, hi, lo, (hi * 7 + lo * 13 + 101) % 256)
+end
+local function put32(a, b, v)
+  if not v or v < 0 then setc(a, 0, 0, 0); setc(b, 0, 0, 0) return end
+  v = math.floor(v) % 4294967296
+  raw16(a, math.floor(v / 65536)); raw16(b, v % 65536)
+end
+NvsWallet = { sell = nil, junk = nil }   -- valor da bolsa: calculado lá embaixo (bagValue), quando a bolsa muda
 layout()
 setc(sq[1], 255, 0, 255)
+setc(sq[6], 0, 255, 255)
 NvsDiag.step = "farol"
 local acc, lay = 0, 0
 B:SetScript("OnUpdate", function(self, el)
@@ -63,6 +78,8 @@ B:SetScript("OnUpdate", function(self, el)
   enc(sq[4], f and (f / (2 * math.pi)) or nil)
   -- 1.94: 5º quadradinho = itens que abrem na bolsa (+128 se a tecla de abrir está ligada) e espaços livres
   if NvsBag then enc(sq[5], (NvsBag.hi * 256 + NvsBag.lo) / 65535) else enc(sq[5], nil) end
+  put32(sq[7], sq[8], GetMoney and GetMoney() or nil)
+  put32(sq[9], sq[10], NvsWallet.sell); put32(sq[11], sq[12], NvsWallet.junk)
 end)
 
 -- 1.88: lista de magias da classe (nome, grau, descrição, nível) para a janela "Classe e magias" do Nvs Hunting.
@@ -347,7 +364,15 @@ local function bagFrame()
 end
 V.D = CreateFrame("Frame")
 V.D:RegisterEvent("BAG_UPDATE"); V.D:RegisterEvent("GET_ITEM_INFO_RECEIVED"); V.D:RegisterEvent("PLAYER_ENTERING_WORLD")
-V.D:SetScript("OnEvent", function() vDirty = true end)
+local wDirty, wAcc = true, 0
+V.D:SetScript("OnEvent", function() vDirty = true; wDirty = true end)
+-- 4.34: o valor da bolsa vai para o farol (quadradinhos 9–12) mesmo com a bolsa fechada; item que o WoW ainda não
+-- carregou (preço nil) faz recalcular quando GET_ITEM_INFO_RECEIVED chegar
+local function wTick()
+  local total, junk, missing = bagValue()
+  NvsWallet.sell = total; NvsWallet.junk = junk
+  if missing then wDirty = true end
+end
 local vErr = false
 local function vTick()
   local bf = bagFrame()
@@ -365,6 +390,12 @@ local function vTick()
   V:Show()
 end
 V.D:SetScript("OnUpdate", function(_, el)
+  wAcc = wAcc + el
+  if wDirty and wAcc >= 1 then
+    wAcc = 0; wDirty = false
+    local okw, ew = pcall(wTick)
+    if not okw then nvsErr("carteira", ew) end
+  end
   vAcc = vAcc + el
   if vAcc < 0.25 then return end
   vAcc = 0
