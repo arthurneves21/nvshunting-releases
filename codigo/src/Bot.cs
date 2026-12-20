@@ -4094,8 +4094,10 @@ namespace NvsHunting
             Beacon.Read(f, out bp, out bf);
             if (!Beacon.BagKnown)
             {
-                WarnOnce("bagaddon", "Abrir itens da bolsa: o addon NvsBeacon ainda é o antigo — dê /reload no WoW (o app já instalou o novo)", 600);
-                nextOpenBag = DateTime.Now.AddMinutes(1);
+                // 4.47 (Regra 23): o 5º quadradinho nunca chega — a parte do addon que conta e abre os itens fica desligada desde a 4.42
+                // (NvsExtras). Antes dizia "addon antigo, dê /reload" a cada 10 min, o que não resolvia. Agora avisa a verdade 1 vez por hora.
+                WarnOnce("bagaddon", "Abrir itens da bolsa: não funciona com o addon atual (a parte do addon que abre os itens está desligada desde a 4.42) — nada vai ser aberto; pode desligar em Ajustes → Saque e bolsa", 3600);
+                nextOpenBag = DateTime.Now.AddMinutes(60);
                 return false;
             }
             if (!Beacon.OpenBound)

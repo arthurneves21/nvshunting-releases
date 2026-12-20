@@ -1025,7 +1025,7 @@ namespace NvsHunting
             Toggle("Pegar saque (G + F)", cfg.AutoLoot, y, v => cfg.AutoLoot = v); y += 26;
             Toggle("F anda até o corpo (Mover por clique)", cfg.ClickMoveLoot, y, v => cfg.ClickMoveLoot = v); y += 26;
             // 1.94: abrir mariscos/bolsinhas fora de luta (o addon liga a tecla no WoW; vale depois de /reload)
-            Toggle("Abrir mariscos e bolsinhas", cfg.OpenBag, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa ligado — dê /reload no WoW para a tecla " + cfg.KeyOpenBag + " valer", LogKind.Info); }); y += 26;
+            Toggle("Abrir mariscos e bolsinhas", cfg.OpenBag, y, v => { cfg.OpenBag = v; Beacon.SetOpenKey(v ? cfg.KeyOpenBag : ""); if (v) AddLog("Abrir itens da bolsa: não funciona com o addon atual (a parte do addon que abre os itens está desligada desde a 4.42) — ligado, mas nada vai ser aberto", LogKind.Warn); }); y += 26;
             Cycler("Abrir a cada", y, new[] { 5, 10, 15, 20, 30, 60 }, 2, () => cfg.OpenBagEveryMin, v => cfg.OpenBagEveryMin = v, v => v + " min (sem luta)"); y += 26;
             // 3.54 (pedido de 10/12 23:03): bolsa de almas nova (16) — o Drenar Alma para de drenar nesse número
             Cycler("Máximo de almas", y, new[] { 10, 12, 14, 16, 20, 24, 28, 32 }, 3, () => cfg.MaxShards, v => cfg.MaxShards = v, v => v + " almas"); y += 26;
@@ -3765,7 +3765,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.46";
+        public const string Version = "4.47";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
