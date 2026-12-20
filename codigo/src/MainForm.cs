@@ -1582,7 +1582,11 @@ namespace NvsHunting
             // 4.35: pausado também não lê a tela (na 4.34 só o parado lia, e só com o WoW na frente) — agora acha a janela do WoW
             if (st != RunState.Running && (DateTime.Now - Beacon.WalletAt).TotalSeconds > 10)
                 try { var h = Wow.AnyWow(); if (h != IntPtr.Zero) Beacon.PeekWallet(Wow.Capture(h), true); else Beacon.WalletWhy = "o WoW está fechado ou minimizado"; } catch { }
-            if (Beacon.Money < 0) return "🪙 Ouro: — <i>(" + TgReply.Esc(Beacon.WalletWhy ?? "sem leitura ainda") + ")</i>";
+            // 4.37: sem ouro, vai junto o diagnóstico (o que está na pasta, o que o WoW rodou, as cores lidas no canto) — dá para
+            // achar a causa só pelo print do Status
+            if (Beacon.Money < 0)
+                return "🪙 Ouro: — <i>(" + TgReply.Esc(Beacon.WalletWhy ?? "sem leitura ainda") + ")</i>\n🔧 <code>" + TgReply.Esc(Beacon.InstalledInfo()
+                    + " · o WoW rodou por último a v" + (Beacon.RanVersion() ?? "?") + (Beacon.LastDump != null ? " · farol " + Beacon.LastDump : "")) + "</code>";
             string old = (DateTime.Now - Beacon.WalletAt).TotalMinutes >= 2 ? " <i>(lido às " + Beacon.WalletAt.ToString("HH:mm") + ")</i>" : "";
             string line = "🪙 Ouro: <b>" + History.Money(Beacon.Money) + "</b>";
             if (Beacon.BagSell < 0) return line + " · 🎒 bolsa: <i>a soma do addon não chegou (o erro, se houver, aparece no Ao vivo depois de um /reload)</i>" + old;
@@ -3716,7 +3720,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.36";
+        public const string Version = "4.37";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

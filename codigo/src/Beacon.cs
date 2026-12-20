@@ -508,23 +508,71 @@ NvsDiag.step = ""fim""
             if (w < 3) return false;
             return ReadWallet(f, w, Math.Max(1, w / 2));
         }
+        // 4.37 (20/12: "dei reload por mil" e nada): a 4.34–4.36 liam só a linha do meio e o centro de cada quadradinho. Na 3.57 algo
+        // cobria o farol a partir da 2ª linha e a posição só voltou a funcionar lendo linha por linha — o ouro herdou o defeito.
+        // Agora tenta cada linha (e 3 pontos na largura do quadradinho) e usa a 1ª em que a marca e o ouro fecham.
         static bool ReadWallet(Frame f, int w, int cy)
         {
-            if (12 * w >= f.W || cy >= f.H) return false;
-            int c6 = f.Get(5 * w + w / 2, cy);
-            if (!(Frame.R(c6) < 25 && Frame.G(c6) > 235 && Frame.B(c6) > 235)) { WalletWhy = OldAddonWhy; return false; }
-            long money, sell, junk;
-            if (!Dec32(f, w, 6, cy, out money)) { WalletWhy = "as cores do ouro chegam alteradas (Gamma/brilho do WoW fora do padrão?)"; return false; }
-            Money = money; WalletAt = DateTime.Now; WalletWhy = null;
-            // 4.35: a bolsa vai à parte — se a soma dela falhar no addon, o ouro continua chegando (na 4.34 um derrubava o outro)
-            if (Dec32(f, w, 8, cy, out sell) && Dec32(f, w, 10, cy, out junk) && junk <= sell) { BagSell = sell; BagJunk = junk; BagSellAt = DateTime.Now; }
-            return true;
+            if (12 * w >= f.W) return false;
+            LastDump = Dump(f, w);
+            bool sawCyan = false;
+            int[] xo = { w / 2, Math.Max(1, w / 4), Math.Min(w - 2, w - w / 4) };
+            for (int k = 0; k < w; k++)
+            {
+                int yy = k == 0 ? cy : (k <= cy ? cy - k : k);
+                if (yy < 0 || yy >= w || yy >= f.H) continue;
+                foreach (int ox in xo)
+                {
+                    int c6 = f.Get(5 * w + ox, yy);
+                    if (!(Frame.R(c6) < 25 && Frame.G(c6) > 235 && Frame.B(c6) > 235)) continue;
+                    sawCyan = true;
+                    long money, sell, junk;
+                    if (!Dec32(f, w, 6, ox, yy, out money)) continue;
+                    Money = money; WalletAt = DateTime.Now; WalletWhy = null;
+                    // 4.35: a bolsa vai à parte — se a soma dela falhar no addon, o ouro continua chegando
+                    if (Dec32(f, w, 8, ox, yy, out sell) && Dec32(f, w, 10, ox, yy, out junk) && junk <= sell) { BagSell = sell; BagJunk = junk; BagSellAt = DateTime.Now; }
+                    return true;
+                }
+            }
+            // sem a marca: addon antigo — a não ser que o WoW já tenha rodado o novo (NvsBeaconDB.diag), aí algo cobre o canto
+            if (!sawCyan)
+            {
+                string ran = RanVersion();
+                WalletWhy = ran != null && string.CompareOrdinal(ran, "4.34") >= 0
+                    ? "o WoW roda o addon novo (v" + ran + "), mas os quadradinhos do ouro não aparecem no canto de cima à esquerda — algo cobre essa área?"
+                    : OldAddonWhy;
+            }
+            else WalletWhy = "vejo a marca do ouro, mas as cores do número chegam alteradas (Gamma/brilho do WoW fora do padrão?)";
+            return false;
+        }
+        // cores do farol (meio de cada quadradinho, linhas 1 e do meio) — vai no Status quando o ouro não aparece
+        public static string LastDump;
+        static string Dump(Frame f, int w)
+        {
+            var sb = new System.Text.StringBuilder("q=" + w + "px");
+            int cy = Math.Max(1, w / 2);
+            for (int i = 0; i < 12; i++)
+            {
+                int c = f.Get(i * w + w / 2, cy), c1 = f.Get(i * w + w / 2, 1);
+                sb.Append(i == 0 ? " " : " ").Append((i + 1) + ":" + (c & 0xFFFFFF).ToString("X6"));
+                if ((c & 0xFFFFFF) != (c1 & 0xFFFFFF)) sb.Append("/" + (c1 & 0xFFFFFF).ToString("X6"));
+            }
+            return sb.ToString();
+        }
+        // versão do addon que o WoW rodou no último /reload ou saída (lida do SavedVariables no máx. 1 vez por minuto)
+        static DateTime ranAt = DateTime.MinValue; static string ranVer;
+        public static string RanVersion()
+        {
+            if ((DateTime.Now - ranAt).TotalSeconds < 60) return ranVer;
+            ranAt = DateTime.Now; DiagVersion = null;
+            try { DiagErrors(); } catch { }
+            ranVer = DiagVersion; return ranVer;
         }
         // quadradinhos i e i+1 (contando do 0) = 16 bits altos e baixos
-        static bool Dec32(Frame f, int w, int i, int cy, out long v)
+        static bool Dec32(Frame f, int w, int i, int ox, int yy, out long v)
         {
             int h1, l1, h2, l2; v = -1;
-            if (!DecRaw(f.Get(i * w + w / 2, cy), out h1, out l1) || !DecRaw(f.Get((i + 1) * w + w / 2, cy), out h2, out l2)) return false;
+            if (!DecRaw(f.Get(i * w + ox, yy), out h1, out l1) || !DecRaw(f.Get((i + 1) * w + ox, yy), out h2, out l2)) return false;
             v = ((long)(h1 * 256 + l1) << 16) | (long)(h2 * 256 + l2);
             return true;
         }
