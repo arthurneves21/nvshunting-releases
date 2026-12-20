@@ -589,6 +589,7 @@ namespace NvsHunting
         }
 
         Frame lastFrame;
+        public Frame LastFrame { get { return lastFrame; } }   // 4.40 teste: o Status lê o ouro da última imagem do WoW, sem capturar de novo
         [ThreadStatic] static bool mainCap;
 
         // 3.42 (09/12 23:41–23:44): o ESC sem alvo abria o "Menu do jogo" e o clique seguinte na plaquinha do mob caía em

@@ -1562,6 +1562,7 @@ namespace NvsHunting
             double lv = bot.LevelFill;
             sb.AppendLine("📶 Nível: " + (lv >= 0 ? "<b>" + (int)(lv * 100) + "%</b> · sobe em " + E(Eta(bot.LevelEtaHours)) : "—") + (bot.LevelUps > 0 ? " · 🎉 <b>subiu " + bot.LevelUps + (bot.LevelUps == 1 ? " nível" : " níveis") + "</b>" : ""));
             sb.AppendLine((bot.Deaths > 0 ? "🔴 Mortes: <b>" + bot.Deaths + "</b>" : "💀 Mortes: 0"));
+            string wl = WalletHtml(st); if (wl != null) sb.AppendLine(wl);
             sb.AppendLine("💰 Loot: " + E(History.Money(bot.Copper)) + " · " + bot.Items + " itens" + (bot.LootMissed > 0 ? " · ⚠️ " + bot.LootMissed + " corpo(s) sem loot" : "") + (bot.BagFull ? " · 🎒 <b>BOLSA CHEIA</b>" : ""));
             Func<double, string> P = v => v >= 0 ? (int)Math.Round(v * 100) + "%" : "—";
             // vida e pet: verde ≥ 60%, amarelo ≥ 35% (vida crítica do Uivo), vermelho abaixo; mana: verde ≥ 50%, amarelo ≥ 25%
@@ -1573,6 +1574,28 @@ namespace NvsHunting
             string ex = bot.ExtraReport(); if (ex != null) sb.AppendLine("➕ Também: " + E(ex));
             sb.AppendLine("<i>Nvs Hunting v" + Program.Version + "</i>");
             return sb.ToString();
+        }
+        // 4.40 (teste, pedido de 20/12: ouro que tenho + quanto a bolsa vende no NPC + lixo, no Status do Telegram), lidos do farol do
+        // addon SÓ quando o Status é pedido — nada disso roda no laço do bot (a 4.34–4.36 liam no laço e mexiam no Iniciar/régua).
+        // Caçando: usa a última imagem que o bot já tirou; parado/pausado: tira uma só agora.
+        string WalletHtml(RunState st)
+        {
+            try
+            {
+                Frame f = st == RunState.Running ? bot.LastFrame : null;
+                if (f == null) { var h = Wow.AnyWow(); if (h != IntPtr.Zero) f = Wow.Capture(h); }
+                if (f == null) Beacon.WalletWhy = "o WoW está fechado ou minimizado";
+                else Beacon.PeekWallet(f, true);
+            }
+            catch (Exception e) { Beacon.WalletWhy = "erro ao ler a tela: " + e.Message; }
+            if (Beacon.Money < 0)
+                return "🪙 Ouro: — <i>(" + TgReply.Esc(Beacon.WalletWhy ?? "sem leitura ainda") + ")</i>\n🔧 <code>" + TgReply.Esc(Beacon.InstalledInfo()
+                    + " · o WoW rodou por último a v" + (Beacon.RanVersion() ?? "?") + (Beacon.LastDump != null ? " · farol " + Beacon.LastDump : "")) + "</code>";
+            string old = (DateTime.Now - Beacon.WalletAt).TotalMinutes >= 2 ? " <i>(lido às " + Beacon.WalletAt.ToString("HH:mm") + ")</i>" : "";
+            string line = "🪙 Ouro: <b>" + History.Money(Beacon.Money) + "</b>";
+            if (Beacon.BagSell < 0) return line + " · 🎒 bolsa: <i>a soma do addon não chegou</i>" + old;
+            return line + "\n🎒 Bolsa vende no NPC: <b>" + History.Money(Beacon.BagSell) + "</b>" + (Beacon.BagJunk > 0 ? " (lixo cinza " + History.Money(Beacon.BagJunk) + ")" : "")
+                + "\n🧮 Ouro + bolsa: <b>" + History.Money(Beacon.Money + Beacon.BagSell) + "</b>" + old;
         }
         // estado com a bolinha da cor do app e a palavra em negrito ("🟢 <b>Caçando</b> · rota …")
         string StateHtml(RunState st)
@@ -3665,7 +3688,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.39";
+        public const string Version = "4.40";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
