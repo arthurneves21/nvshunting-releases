@@ -788,9 +788,16 @@ namespace NvsHunting
             if (log.IsHandleCreated) try { Native.SetWindowTheme(log.Handle, "DarkMode_Explorer", null); } catch { }
 
             bot.OnAlarm += Alarm;
-            bot.OnStopped += m => MailStop("O bot parou: " + m, true);   // 4.23
-            mailWatch = new MailWatch(cfg, StatusMail, (m, k) => { try { if (IsHandleCreated) BeginInvoke(new Action(() => AddLog(m, k))); } catch { } });   // 4.25
-            mailWatch.Start();
+            // 4.31: avisos e comandos pelo Telegram (no lugar do e-mail da 4.23–4.25)
+            telegram = new TelegramLink(cfg, TelegramCommand, AddLog);
+            bot.OnStopped += m => TellStopped("🛑 O bot parou: " + m, true);
+            bot.OnAlert += m =>
+            {
+                if (m.StartsWith("Subiu de nível")) telegram.Notify(new TgReply { Text = "🎉 Subiu de nível!\n\n" + HuntStatusText(), Photo = WowShot() });
+                else if (m.StartsWith("Bolsa cheia")) telegram.Notify(new TgReply { Text = "🎒 " + m });
+            };
+            bot.OnDeathVideo += p => telegram.Notify(new TgReply { Text = "🎬 Os últimos segundos antes da morte", Video = p });
+            telegram.Start();
             Background("Atualização", CheckUpdate);   // procura atualização sozinho ao abrir
             // 3.05: já instala/atualiza o addon NvsBeacon ao abrir o app (com o WoW aberto) — basta um /reload no jogo
             Background("Addon", () =>
@@ -1055,26 +1062,21 @@ namespace NvsHunting
             };
             host.Controls.Add(vDanger);
             Lbl("Onde o personagem morreu: o bot evita puxar mob ali.", 12, 166, CW - 24, Theme.Dim, 7.5f);
-            // 4.23 (pedido de 17/12 12:31): e-mail quando o bot parar (iCloud: e-mail + SENHA DE APP da Apple)
-            var mOn = Toggle("E-mail quando o bot parar", cfg.MailOn, 194, v => cfg.MailOn = v);
-            // 4.24 (17/12 12:44: "não consigo digitar na caixa"): e-mail e senha numa janelinha normal do Windows (a janela do
-            // app é "vidro"/não ativa por causa do WoW — digitar nela não funcionou no PC dele)
-            var mStat = Lbl(MailStatus(), 12, 252, CW - 24, Theme.Sub, 7.75f);
-            var mCfg = new FlatButton { Text = "Configurar e-mail e senha…", Accent = Theme.Purple, Bounds = new Rectangle(12, 222, 200, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
-            mCfg.Click += (s2, e2) =>
+            // 4.31 (19/12): avisos e comandos pelo Telegram. A chave vai numa janela normal do Windows (a janela do app é
+            // "vidro"/não ativa por causa do WoW — digitar nela não funcionou no PC dele, 17/12)
+            var tOn = Toggle("Avisos no Telegram", cfg.TgOn, 194, v => cfg.TgOn = v);
+            var tStat = Lbl(TelegramStatus(), 12, 252, CW - 24, Theme.Sub, 7.75f);
+            var tCfg = new FlatButton { Text = "Configurar Telegram…", Accent = Theme.Purple, Bounds = new Rectangle(12, 222, 200, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            tCfg.Click += (s2, e2) =>
             {
-                using (var d = new MailDialog(cfg, AddLog)) d.ShowDialog(this);
-                mStat.Text = MailStatus();
-                if (mOn.Checked != cfg.MailOn) mOn.Checked = cfg.MailOn;
+                using (var d = new TelegramDialog(cfg, telegram)) d.ShowDialog(this);
+                tStat.Text = TelegramStatus();
+                if (tOn.Checked != cfg.TgOn) tOn.Checked = cfg.TgOn;
             };
-            host.Controls.Add(mCfg);
-            Lbl("Senha de app: account.apple.com → Iniciar sessão e", 12, 274, CW - 24, Theme.Dim, 7.5f);
-            Lbl("segurança → Senhas específicas de app (não é a senha", 12, 292, CW - 24, Theme.Dim, 7.5f);
-            Lbl("da Apple). Fica cifrada pelo Windows neste PC.", 12, 310, CW - 24, Theme.Dim, 7.5f);
-            // 4.25 (pedido de 17/12 12:51): pedir "como está a caçada" por e-mail
-            Toggle("Responder e-mail \"status\"", cfg.MailRemote, 338, v => cfg.MailRemote = v);
-            Lbl("Mande para o seu e-mail um e-mail com o assunto status:", 12, 366, CW - 24, Theme.Dim, 7.5f);
-            Lbl("em até 1 min chega a resposta com como está a caçada.", 12, 384, CW - 24, Theme.Dim, 7.5f);
+            host.Controls.Add(tCfg);
+            Toggle("Aceitar comandos do celular", cfg.TgRemote, 276, v => { cfg.TgRemote = v; telegram.Wake(); });
+            Lbl("Mande status, print, pausar, continuar ou parar.", 12, 304, CW - 24, Theme.Dim, 7.5f);
+            Lbl("Só a sua conversa é aceita.", 12, 322, CW - 24, Theme.Dim, 7.5f);
             FitCard(c5);
 
             var c6 = OpenCard(outer, "Leitura da tela");
@@ -1469,25 +1471,75 @@ namespace NvsHunting
             }) { IsBackground = true, Name = "NvsHuntingAlarme" }.Start();
         }
 
-        // 4.23 (pedido de 17/12 12:31): e-mail quando o bot para sozinho, quando fica 15 min sem matar/saquear rodando
-        // (travado) e quando o app cai. Parar pelo botão/F-tecla não manda nada.
-        void MailStop(string why, bool stopped = false)
+        // 4.23/4.31: aviso quando o bot para sozinho, quando fica 15 min sem matar/saquear rodando (travado) e quando o app
+        // cai. Parar pelo botão/F-tecla não manda nada.
+        void TellStopped(string why, bool stopped)
         {
-            if (!Mailer.Ready(cfg)) return;
+            if (!TelegramLink.Ready(cfg)) return;
             var sb = new System.Text.StringBuilder();
             sb.AppendLine(why);
-            sb.AppendLine("Quando: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss"));
             sb.AppendLine();
             sb.Append(HuntStatusText(stopped));
-            AppendRecent(sb, 15);
-            Mailer.Send(cfg, "Nvs Hunting parou — " + (why.Length > 70 ? why.Substring(0, 70) + "…" : why), sb.ToString(), err =>
+            AppendRecent(sb, 6);
+            telegram.Notify(new TgReply { Text = sb.ToString(), Photo = WowShot() });
+        }
+
+        // a tela com o WoW na frente; null se outra janela está na frente (não manda outra coisa sem ele pedir)
+        static byte[] WowShot()
+        {
+            try { return Wow.ForegroundWow() == IntPtr.Zero ? null : ScreenShot(); } catch { return null; }
+        }
+        static byte[] ScreenShot()
+        {
+            var b = Screen.PrimaryScreen.Bounds;
+            using (var bmp = new Bitmap(b.Width, b.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+            using (var ms = new System.IO.MemoryStream())
             {
-                try { BeginInvoke(new Action(() => AddLog(err == null ? "E-mail de aviso enviado para " + cfg.MailTo : "O e-mail de aviso não saiu: " + err, err == null ? LogKind.Good : LogKind.Warn))); } catch { }
-            });
+                using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(b.X, b.Y, 0, 0, b.Size);
+                var enc = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                using (var ep = new System.Drawing.Imaging.EncoderParameters(1))
+                {
+                    ep.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 85L);
+                    bmp.Save(ms, enc, ep);
+                }
+                return ms.ToArray();
+            }
+        }
+
+        // comandos do celular (só a conversa pareada chega aqui)
+        TgReply TelegramCommand(string cmd)
+        {
+            var st = bot.State;
+            if (cmd == "print") return new TgReply { Text = "📷 " + DateTime.Now.ToString("HH:mm:ss") + " · " + StateLine(st), Photo = ScreenShot() };
+            if (cmd == "video")
+            {
+                string v = DeathCam.LastVideo;
+                return v == null ? new TgReply { Text = "Ainda não tem vídeo de morte guardado." } : new TgReply { Text = "🎬 " + System.IO.Path.GetFileNameWithoutExtension(v), Video = v };
+            }
+            if (cmd == "pausar")
+            {
+                if (st != RunState.Running) return new TgReply { Text = st == RunState.Paused ? "Já está pausado." : "O bot está parado." };
+                bot.Pause(); return new TgReply { Text = "⏸ Pausado. O personagem fica onde está: se um mob chegar, ninguém defende." };
+            }
+            if (cmd == "continuar")
+            {
+                if (st == RunState.Stopped) return new TgReply { Text = "O bot está parado. Para começar uma caçada, use o Iniciar no PC." };
+                if (st == RunState.Running) return new TgReply { Text = "Já está caçando." };
+                bot.Resume(); return new TgReply { Text = "▶ Continuando a caçada." };
+            }
+            if (cmd == "parar")
+            {
+                if (st == RunState.Stopped) return new TgReply { Text = "O bot já está parado." };
+                bot.Stop(); AddLog("Parado pelo Telegram", LogKind.Warn);
+                return new TgReply { Text = "⏹ Parado.\n\n" + HuntStatusText(true) };
+            }
+            var sb = new System.Text.StringBuilder("📊 ").Append(HuntStatusText());
+            AppendRecent(sb, 5);
+            return new TgReply { Text = sb.ToString() };
         }
 
         // 4.25 (pedido de 17/12 12:51: "o e-mail tem que vir com EXP/h, mobs caçados, mobs/h, EXP feita, tempo para upar…
-        // todas as que aparecem para nós"): o que a tela mostra, em texto — no e-mail de parada e na resposta do "status"
+        // todas as que aparecem para nós"): o que a tela mostra, em texto — no aviso de parada e na resposta do "status" (Telegram desde a 4.31)
         static readonly System.Globalization.CultureInfo ptBR = new System.Globalization.CultureInfo("pt-BR");
         string HuntStatusText(bool stopped = false)
         {
@@ -1518,38 +1570,22 @@ namespace NvsHunting
             sb.AppendLine("Últimas linhas do Ao vivo:");
             foreach (var kv in rl.Skip(Math.Max(0, rl.Length - n))) sb.AppendLine("  " + kv.Key);
         }
-        // resposta do "status" por e-mail (o assunto não pode ter a palavra status — senão ele responderia a ele mesmo)
-        string[] StatusMail()
+
+        string TelegramStatus()
         {
-            var st = bot.State; double h = bot.Elapsed.TotalHours;
-            string xph = h > 0.01 && bot.Xp > 0 ? Short(bot.Xp / h) + " EXP/h" : "sem EXP ainda";
-            string subj = "Nvs Hunting — como está: " + (st == RunState.Running ? "caçando" : st == RunState.Paused ? "pausado" : "parado") + " · " + bot.Kills + " mobs · " + xph;
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine("Pedido recebido às " + DateTime.Now.ToString("HH:mm") + ".");
-            sb.AppendLine();
-            sb.Append(HuntStatusText());
-            AppendRecent(sb, 12);
-            sb.AppendLine();
-            sb.AppendLine("Para pedir de novo: mande um e-mail para você mesmo com o assunto status.");
-            return new[] { subj, sb.ToString() };
+            return TelegramLink.Paired(cfg) ? "Conectado ✓" : Secret.Unprotect(cfg.TgToken).Length > 0 ? "Falta mandar o código no Telegram" : "Ainda não configurado";
         }
 
-        string MailStatus()
-        {
-            bool pw = Mailer.Unprotect(cfg.MailPass).Length > 0;
-            return cfg.MailTo.Contains("@") ? cfg.MailTo + (pw ? " · senha guardada ✓" : " · falta a senha de app") : "E-mail ainda não configurado";
-        }
-
-        bool stuckMailed; MailWatch mailWatch;
+        bool stuckTold; TelegramLink telegram;
         void StuckWatch()
         {
-            if (bot.State != RunState.Running) { stuckMailed = false; return; }
+            if (bot.State != RunState.Running) { stuckTold = false; return; }
             double min = (DateTime.Now - bot.LastProgress).TotalMinutes;
-            if (min < 15) { stuckMailed = false; return; }
-            if (stuckMailed) return;
-            stuckMailed = true;
+            if (min < 15) { stuckTold = false; return; }
+            if (stuckTold) return;
+            stuckTold = true;
             AddLog("15 min rodando sem matar nem saquear nada — pode estar travado", LogKind.Warn);
-            MailStop("O bot está ligado, mas há 15 min não mata nem saqueia nada — pode estar travado.");
+            TellStopped("⚠ O bot está ligado, mas há 15 min não mata nem saqueia nada — pode estar travado.", false);
         }
 
         int updating;   // 4.30: uma verificação por vez (duas esperando o bot parar trocavam o .exe ao mesmo tempo)
@@ -3589,8 +3625,8 @@ namespace NvsHunting
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             try { if (backdrop != null && !backdrop.IsDisposed) backdrop.Close(); } catch { }   // 4.25
-            if (mailWatch != null) mailWatch.Stop();
             bot.Stop();
+            if (telegram != null) telegram.Stop();
             bot.SaveResume();   // 3.29: o próximo Iniciar (em até 20 min) continua esta caçada
             Input.ReleaseAll();
             try { for (int i = 0; i < HotVk.Length; i++) if (hotRegistered[i]) Native.UnregisterHotKey(Handle, i + 1); } catch { }
@@ -3603,7 +3639,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.30";
+        public const string Version = "4.31";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
@@ -3626,17 +3662,11 @@ namespace NvsHunting
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 var cfg = Config.Load();
-                // 4.23: o app caiu de vez (erro fatal) → e-mail de aviso, se ligado (espera até ~25 s para enviar)
+                // 4.23: o app caiu de vez (erro fatal) → avisa, se ligado (espera até ~25 s para enviar)
                 AppDomain.CurrentDomain.UnhandledException += (s, e) =>
                 {
-                    try
-                    {
-                        if (!Mailer.Ready(cfg)) return;
-                        var ex = e.ExceptionObject as Exception;
-                        Mailer.SendNow(cfg.MailTo, Mailer.Unprotect(cfg.MailPass), "Nvs Hunting parou — o app fechou com erro",
-                            "O Nvs Hunting v" + Version + " fechou com erro em " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss") + ".\n\n" + (ex != null ? ex.ToString() : "" + e.ExceptionObject));
-                    }
-                    catch { }
+                    var ex = e.ExceptionObject as Exception;
+                    TelegramLink.SendCrash(cfg, "🛑 O app fechou com erro em " + DateTime.Now.ToString("dd/MM HH:mm:ss") + " (v" + Version + ").\n\n" + (ex != null ? ex.ToString() : "" + e.ExceptionObject));
                 };
                 Application.Run(new MainForm(cfg));
             }

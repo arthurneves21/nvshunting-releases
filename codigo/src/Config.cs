@@ -147,11 +147,10 @@ namespace NvsHunting
         public bool ClickMoveLoot = true;    // "Mover por clique" ligado no WoW: o F anda sozinho até o corpo (testado pelo usuário em 05/12)
         public int MobLevels = 1;            // caçando: 1 = só verde e amarelo, 2 = até laranja, 3 = todos (cor do nível na plaquinha)
         public bool AlarmSound = true;       // alarme no PC quando morre ou o WoW desconecta
-        // 4.23 (pedido de 17/12 12:31): e-mail quando o bot parar sozinho (iCloud, senha de app guardada cifrada pelo Windows)
-        public bool MailOn = false;
-        public string MailTo = "";
-        public string MailPass = "";          // cifrada com DPAPI (só abre neste usuário do Windows)
-        public bool MailRemote = true;        // 4.25: responde e-mail com assunto "status" (como está a caçada)
+        // 4.31 (19/12): avisos e comandos pelo Telegram (no lugar do e-mail). Só a conversa TgChat recebe e manda.
+        public bool TgOn = false, TgRemote = true;
+        public string TgToken = "";         // chave do bot, cifrada com DPAPI (só abre neste usuário do Windows)
+        public long TgChat = 0;             // conversa pareada pelo código (0 = nenhuma)
         public string UpdateRepo = "arthurneves21/nvshunting-releases";      // só ataca quem bate em você ou no pet
 
         // Action-bar positions in 1920x1080 reference pixels; NaN = not set.
@@ -279,10 +278,10 @@ namespace NvsHunting
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
                 sb.AppendLine("MobLevels=" + MobLevels);
                 sb.AppendLine("AlarmSound=" + AlarmSound);
-                sb.AppendLine("MailOn=" + MailOn);
-                sb.AppendLine("MailTo=" + MailTo);
-                sb.AppendLine("MailPass=" + MailPass);
-                sb.AppendLine("MailRemote=" + MailRemote);
+                sb.AppendLine("TgOn=" + TgOn);
+                sb.AppendLine("TgRemote=" + TgRemote);
+                sb.AppendLine("TgToken=" + TgToken);
+                sb.AppendLine("TgChat=" + TgChat.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("UpdateRepo=" + UpdateRepo);
                 sb.AppendLine("BuffSlotX=" + D(BuffSlotX));
                 sb.AppendLine("BuffSlotY=" + D(BuffSlotY));
@@ -334,7 +333,7 @@ namespace NvsHunting
             try
             {
                 if (!File.Exists(FilePath) && !File.Exists(BackupPath)) { c.Save(); return c; }
-                // 4.29: leitura com erro virava o padrão e o próximo Save apagava teclas, rotas e e-mail. Agora tenta 5 vezes,
+                // 4.29: leitura com erro virava o padrão e o próximo Save apagava teclas e rotas. Agora tenta 5 vezes,
                 // depois a cópia (feita a cada abertura que deu certo); sem nenhuma das duas, não grava nada por cima.
                 var kv = ReadKeys(FilePath, 5);
                 if (kv != null) { try { File.Copy(FilePath, BackupPath, true); } catch { } }
@@ -448,10 +447,10 @@ namespace NvsHunting
                 int ml; if (kv.TryGetValue("MobLevels", out v) && int.TryParse(v, out ml) && ml >= 1 && ml <= 3) c.MobLevels = ml;
                 int rh; if (kv.TryGetValue("RestHpPct", out v) && int.TryParse(v, out rh) && rh >= 30 && rh <= 100) c.RestHpPct = rh;
                 if (kv.TryGetValue("AlarmSound", out v) && bool.TryParse(v, out b)) c.AlarmSound = b;
-                if (kv.TryGetValue("MailOn", out v) && bool.TryParse(v, out b)) c.MailOn = b;
-                if (kv.TryGetValue("MailTo", out v)) c.MailTo = v.Trim();
-                if (kv.TryGetValue("MailPass", out v)) c.MailPass = v.Trim();
-                if (kv.TryGetValue("MailRemote", out v) && bool.TryParse(v, out b)) c.MailRemote = b;
+                if (kv.TryGetValue("TgOn", out v) && bool.TryParse(v, out b)) c.TgOn = b;
+                if (kv.TryGetValue("TgRemote", out v) && bool.TryParse(v, out b)) c.TgRemote = b;
+                if (kv.TryGetValue("TgToken", out v)) c.TgToken = v.Trim();
+                long tc; if (kv.TryGetValue("TgChat", out v) && long.TryParse(v, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out tc)) c.TgChat = tc;
                 if (kv.TryGetValue("UpdateRepo", out v) && v.Length > 0) c.UpdateRepo = v;
                 if (kv.TryGetValue("BuffSlotX", out v)) c.BuffSlotX = PD(v);
                 if (kv.TryGetValue("BuffSlotY", out v)) c.BuffSlotY = PD(v);

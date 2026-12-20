@@ -42,8 +42,9 @@ namespace NvsHunting
         void RaiseAlert(string m) { var h = OnAlert; if (h != null) h(m); }
         public event Action<string> OnAlarm;          // morreu / desconectou: alarme no PC + aviso urgente no celular
         void RaiseAlarm(string m) { var h = OnAlarm; if (h != null) h(m); RaiseAlert(m); }
-        // 4.23: o bot parou SOZINHO (morte, WoW fechou/desconectou, erro) — a tela manda o e-mail
+        // 4.23: o bot parou SOZINHO (morte, WoW fechou/desconectou, erro) — a tela avisa no Telegram
         public event Action<string> OnStopped;
+        public event Action<string> OnDeathVideo;    // 4.31: caminho do vídeo da morte, quando fica pronto
         void RaiseStopped(string m) { var h = OnStopped; if (h != null) try { h(m); } catch { } }
 
         public int Kills;
@@ -692,7 +693,7 @@ namespace NvsHunting
         // ---------------- previsão de nível (barra roxa de EXP) ----------------
         double levelStart = -1, levelLast = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue;
         public double LevelFill = -1;              // 0..1 do nível atual (-1 = sem barra)
-        public int LevelUps { get { return levelUps; } }   // 4.25: níveis subidos nesta caçada (e-mail)
+        public int LevelUps { get { return levelUps; } }   // 4.25: níveis subidos nesta caçada
         public double LevelEtaHours = double.NaN;  // horas até subir (NaN = ainda calculando)
 
         void TrackLevel(Frame f)
@@ -965,6 +966,7 @@ namespace NvsHunting
                                     int bar = r.IndexOf('|');
                                     string path = bar < 0 ? r : r.Substring(0, bar);
                                     Log("Vídeo da morte salvo: " + path + " — abra pelo botão \"Última morte\" na aba Caçada", LogKind.Good);
+                                    var dv = OnDeathVideo; if (dv != null) try { dv(path); } catch { }
                                     if (bar >= 0) Log("O gravador de MP4 do Windows não funcionou (" + r.Substring(bar + 1) + ") — salvei em AVI (abre no VLC)", LogKind.Warn);
                                 });
                             }
@@ -1718,7 +1720,7 @@ namespace NvsHunting
                         Log("Me perdi voltando ao ponto inicial duas vezes — parei o bot para não ir parar nos guardas", LogKind.Error);
                         RaiseAlarm("O bot se perdeu voltando ao ponto inicial e parou.");
                         Stop();
-                        RaiseStopped("Ele se perdeu voltando ao ponto inicial.");   // 4.29: faltava o e-mail
+                        RaiseStopped("Ele se perdeu voltando ao ponto inicial.");   // 4.29: faltava o aviso
                         Gate();
                     }
                     break;
@@ -3883,7 +3885,7 @@ namespace NvsHunting
         }
 
         // 1.87: resumo ao parar — o que rendeu e o que custou (para o usuário comparar caçadas e lugares)
-        // 4.25: o que o e-mail mostra além dos números da tela
+        // 4.25: o que o aviso/status mostra além dos números da tela
         public string ExtraReport()
         {
             var parts = new List<string>();

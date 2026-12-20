@@ -21,7 +21,7 @@ Como conversar com ele e entregar (persona Aero: primeira linha `[Aero]`, chamar
 
 ## Onde ficam as coisas no PC dele (Windows)
 - Dados do app: `%APPDATA%\NvsHunting\`
-  - `config.ini` (teclas, rota, opções; e-mail com a senha de app cifrada — nunca mostrar nem copiar), `aprendizado.ini`
+  - `config.ini` (teclas, rota, opções; chave do Telegram cifrada — nunca mostrar nem copiar), `aprendizado.ini`
   - `historico\AAAA-MM-DD_HHMMSS.txt` = log da caçada (uma linha por evento:
     `HH:MM:SS.d  [passo]  vNN mNN pNNN aNN  mensagem`, com v vida, m mana, p pet, a alvo em %) e `..._resumo.txt`
   - `analise_video\` = quadros tirados dos vídeos para análise
@@ -73,8 +73,8 @@ Log + resumo (+ vídeo, se houver) → números, o que aconteceu com horários, 
 - Visual: janela completa com FUNDO ametista animado a 50% numa 2ª janela por baixo (`src/Backdrop.cs`); a régua
   (minimizada) fica sem fundo — pedido dele. Com o fundo, texto limpo (sem contorno) alinhado ao pixel da tela.
   O desfoque do Windows (vidro fosco) fica DESLIGADO: na 4.26 ele tirou a transparência que ele quer.
-- E-mail (`src/Mailer.cs`): aviso quando o bot para sozinho (com as estatísticas) e resposta ao e-mail com assunto
-  "status" (IMAP do iCloud, a mesma senha de app, cifrada pelo Windows). Nunca escrever e-mail/senha dele em arquivo do repo.
+- Telegram (`src/Telegram.cs`, 4.31, no lugar do e-mail): avisos quando o bot para sozinho/trava/sobe de nível, com foto, e comandos
+  (status, print, pausar, continuar, parar, video) só da conversa pareada. Nunca escrever a chave dele em arquivo do repo.
 
 ## Antes de dizer que algo funciona
 - Build com o código de saída real (e o C# 5).
