@@ -151,7 +151,18 @@ namespace NvsHunting
         public bool TgOn = false, TgRemote = true;
         public string TgToken = "";         // chave do bot, cifrada com DPAPI (só abre neste usuário do Windows)
         public long TgChat = 0;             // conversa pareada pelo código (0 = nenhuma)
-        public string UpdateRepo = "arthurneves21/nvshunting-releases";      // só ataca quem bate em você ou no pet
+        public string UpdateRepo = DefaultUpdateRepo;      // de onde o app se atualiza (version.txt + NvsHunting.exe)
+        // 4.49 (Regra 28, pedido de 20/12): "Atualizar sozinho" desligado = UpdateRepo com um nome que não pode existir no GitHub (usuário
+        // não começa com hífen; conferido em 20/12: a API e o raw dão 404). A versão nova entende "desligado"; as antigas (a 4.42 do ramo
+        // a-versao-que-deu-certo) só acham "o repositório de versões não existe" e não se atualizam — é o que segura a volta para ela.
+        public const string DefaultUpdateRepo = "arthurneves21/nvshunting-releases", UpdateOffRepo = "-atualizacao-desligada-/nvshunting";
+        public bool AutoUpdate { get { return UpdateRepo != UpdateOffRepo; } set { UpdateRepo = value ? DefaultUpdateRepo : UpdateOffRepo; } }
+        // o config.ini no disco já diz "não atualiza"? (a volta de versão só troca o .exe com isso gravado)
+        public static bool SavedUpdateOff()
+        {
+            try { return File.Exists(FilePath) && File.ReadAllLines(FilePath).Any(l => l.Trim() == "UpdateRepo=" + UpdateOffRepo); }
+            catch { return false; }
+        }
 
         // Action-bar positions in 1920x1080 reference pixels; NaN = not set.
         public double BuffSlotX = double.NaN, BuffSlotY = double.NaN;
