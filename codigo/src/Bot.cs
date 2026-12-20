@@ -816,7 +816,7 @@ namespace NvsHunting
                 else
                 {
                     if (deadSince != DateTime.MaxValue) deadSince = DateTime.MaxValue;
-                    WarnOnce("hpfina", string.Format("Não leio a barra de vida (vida muito baixa?) — a mana está em {0:0}%, então estou vivo: sigo", mana * 100), 30);
+                    WarnOnce("hpfina", string.Format("Não leio a barra de vida (vida muito baixa?) — a mana está em {0:0}%, então estou vivo: sigo", mana * 100), 30);   // 4.30: texto por cima não cai mais aqui (Vision.HpUnderText)
                 }
             }
             else { hpGoneSince = DateTime.MaxValue; deadSince = DateTime.MaxValue; }
@@ -1725,7 +1725,7 @@ namespace NvsHunting
                 }
                 if (moved < 0.02)
                 {
-                    if (!PathEscape(++still, walkStart)) { Log("Preso voltando pelo mapa — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
+                    if (!PathEscape(++still, walkStart)) { walkStuck = true; Log("Preso voltando pelo mapa — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
                     continue;
                 }
                 still = 0;
@@ -1779,7 +1779,7 @@ namespace NvsHunting
                 double moved = a.Dist(p);
                 if (moved < 0.005)
                 {
-                    if (!PathEscape(++still, walkStart)) { Log("Preso voltando pelo farol — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
+                    if (!PathEscape(++still, walkStart)) { walkStuck = true; Log("Preso voltando pelo farol — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
                     continue;
                 }
                 still = 0;
@@ -1792,7 +1792,7 @@ namespace NvsHunting
                 {
                     noGainMs = 0; escAt = bestD;
                     Log(string.Format("Encostado em obstáculo (árvore/pedra?) — 3 s andando e não cheguei mais perto ({0:0.00}); contornando", nd), LogKind.Warn);
-                    if (!PathEscape(++esc, walkStart)) { Log("Preso voltando pelo farol — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
+                    if (!PathEscape(++esc, walkStart)) { walkStuck = true; Log("Preso voltando pelo farol — contornei pelos dois lados e não passei; parei aqui", LogKind.Warn); break; }
                     continue;
                 }
                 double sp = moved / w; speed = speed < 0 ? sp : speed * 0.6 + sp * 0.4;
@@ -2273,7 +2273,7 @@ namespace NvsHunting
             return null;
         }
 
-        int routeStuck;
+        int routeStuck; bool walkStuck;   // walkStuck (4.30): a última volta parou PRESA num obstáculo
         // Mob machucado na parte de baixo da tela (perto de mim), sem olhar se foi "a gente": andando pela rota, o pet briga
         // com o que vem atrás e a minha vida nem sempre cai antes.
         Nameplate NearDamagedPlate(Frame f)
@@ -2325,6 +2325,7 @@ namespace NvsHunting
             var a = PosNow();
             bool r;
             routeWalking = true;
+            walkStuck = false;
             try { r = HomeByCoords(true); } finally { routeWalking = false; }
             wpArrivedAt = DateTime.Now;
             // 2.05: diagnóstico (bug de 07/12: "Indo para o ponto 3" e ficou parado) — diz no Ao vivo quando não andou
@@ -2337,11 +2338,12 @@ namespace NvsHunting
             // a etapa"): parou no meio do trecho = ainda não chegou. O "tempo máximo no ponto" só começa quando chegar — antes,
             // luta longa no meio do caminho fazia pular para o PRÓXIMO ponto sem concluir este.
             wpArrivedAt = DateTime.MinValue;
-            if (moved < 0.1 && !r)
+            // 4.30: com o farol a volta devolve "andei" mesmo quando parou presa — o "3 tentativas" nunca contava
+            if (walkStuck || (moved < 0.1 && !r))
             {
                 routeStuck++;
-                Log(string.Format("Rota: não andei (estou em {0}, {1} fica a {2:0.0}; farol {3})", b.Value, WpName(wpIdx), left, Beacon.Active ? "ativo" : "desligado"), LogKind.Warn);
-                if (routeStuck >= 3) { Log("Rota: 3 tentativas sem sair do lugar — pulo para o próximo ponto", LogKind.Warn); routeStuck = 0; NextWaypointNoWalk(); }
+                Log(string.Format("Rota: não consegui chegar (estou em {0}, {1} fica a {2:0.0}; farol {3})", b.Value, WpName(wpIdx), left, Beacon.Active ? "ativo" : "desligado"), LogKind.Warn);
+                if (routeStuck >= 3) { Log("Rota: 3 tentativas sem chegar — pulo para o próximo ponto", LogKind.Warn); routeStuck = 0; NextWaypointNoWalk(); }
             }
         }
 
@@ -3684,6 +3686,11 @@ namespace NvsHunting
                 double hp = Vision.TargetHp(f);
                 // 3.86 (morte de 15/12 00:18): alvo amigo (pet) ou o WoW dizendo "Alvo inválido" = estou na luta errada —
                 // larga o alvo na hora e volta a procurar quem está batendo (antes: 1,5 min girando e apanhando até morrer).
+                // 4.30 (print de 19/12 20:36:25): o mob morreu no Drenar Vida, o alvo sumiu e a GRAMA de Feralas no lugar do quadro
+                // passou por barra verde + faixa "amiga" → ESC abria o Menu do jogo e o corpo ficava sem loot (12× em 359 mobs).
+                // Já estava batendo num inimigo e o "amigo" é verde (o pet é azul) sem faixa vermelha = o alvo sumiu: segue a
+                // conferência de sempre (EXP → conta o mob e pega o loot; sem EXP → "Alvo perdido", sem ESC).
+                if (hp > 0 && frameSeen && Vision.TargetGoneGreen(f)) hp = -1;
                 if (hp > 0 && (Vision.TargetFriendly(f) || (Vision.ErrorText(f) && WinOcr.Available && GameText.ReadErrorText(f).ToLowerInvariant().Contains("lido"))))
                 {
                     Log("O alvo é o meu pet/um amigo (ou \"Alvo inválido\") — largo ele e procuro quem está batendo", LogKind.Warn);

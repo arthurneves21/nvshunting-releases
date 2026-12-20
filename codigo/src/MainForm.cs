@@ -788,7 +788,7 @@ namespace NvsHunting
             if (log.IsHandleCreated) try { Native.SetWindowTheme(log.Handle, "DarkMode_Explorer", null); } catch { }
 
             bot.OnAlarm += Alarm;
-            bot.OnStopped += m => MailStop("O bot parou: " + m);   // 4.23
+            bot.OnStopped += m => MailStop("O bot parou: " + m, true);   // 4.23
             mailWatch = new MailWatch(cfg, StatusMail, (m, k) => { try { if (IsHandleCreated) BeginInvoke(new Action(() => AddLog(m, k))); } catch { } });   // 4.25
             mailWatch.Start();
             Background("Atualização", CheckUpdate);   // procura atualização sozinho ao abrir
@@ -1471,14 +1471,14 @@ namespace NvsHunting
 
         // 4.23 (pedido de 17/12 12:31): e-mail quando o bot para sozinho, quando fica 15 min sem matar/saquear rodando
         // (travado) e quando o app cai. Parar pelo botão/F-tecla não manda nada.
-        void MailStop(string why)
+        void MailStop(string why, bool stopped = false)
         {
             if (!Mailer.Ready(cfg)) return;
             var sb = new System.Text.StringBuilder();
             sb.AppendLine(why);
             sb.AppendLine("Quando: " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss"));
             sb.AppendLine();
-            sb.Append(HuntStatusText());
+            sb.Append(HuntStatusText(stopped));
             AppendRecent(sb, 15);
             Mailer.Send(cfg, "Nvs Hunting parou — " + (why.Length > 70 ? why.Substring(0, 70) + "…" : why), sb.ToString(), err =>
             {
@@ -1489,10 +1489,10 @@ namespace NvsHunting
         // 4.25 (pedido de 17/12 12:51: "o e-mail tem que vir com EXP/h, mobs caçados, mobs/h, EXP feita, tempo para upar…
         // todas as que aparecem para nós"): o que a tela mostra, em texto — no e-mail de parada e na resposta do "status"
         static readonly System.Globalization.CultureInfo ptBR = new System.Globalization.CultureInfo("pt-BR");
-        string HuntStatusText()
+        string HuntStatusText(bool stopped = false)
         {
             var sb = new System.Text.StringBuilder();
-            var st = bot.State; var sn = bot.Snap;
+            var st = stopped ? RunState.Stopped : bot.State; var sn = bot.Snap;   // 4.30: o aviso sai um instante antes de o estado virar "Parado"
             var el = bot.Elapsed; double h = el.TotalHours; bool started = bot.HuntStart != default(DateTime);
             sb.AppendLine("Estado: " + StateLine(st) + (st != RunState.Stopped && !string.IsNullOrEmpty(bot.Step) ? " — " + bot.Step : ""));
             sb.AppendLine("Tempo de caçada: " + (started ? string.Format("{0}h{1:00}", (int)h, el.Minutes) : "—"));
@@ -1552,10 +1552,15 @@ namespace NvsHunting
             MailStop("O bot está ligado, mas há 15 min não mata nem saqueia nada — pode estar travado.");
         }
 
+        int updating;   // 4.30: uma verificação por vez (duas esperando o bot parar trocavam o .exe ao mesmo tempo)
         void CheckUpdate()
         {
-            if (Updater.CheckAndUpdate(cfg.UpdateRepo, AddLog, () => bot.State == RunState.Stopped))
-                BeginInvoke(new Action(Close));
+            if (System.Threading.Interlocked.CompareExchange(ref updating, 1, 0) != 0)
+            { AddLog("Já estou cuidando da atualização — se há versão nova baixada, troco assim que o bot parar", LogKind.Info); return; }
+            bool restart = false;
+            try { restart = Updater.CheckAndUpdate(cfg.UpdateRepo, AddLog, () => bot.State == RunState.Stopped); }
+            finally { if (!restart) System.Threading.Interlocked.Exchange(ref updating, 0); }
+            if (restart) BeginInvoke(new Action(Close));
         }
 
 
@@ -3598,7 +3603,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.29";
+        public const string Version = "4.30";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

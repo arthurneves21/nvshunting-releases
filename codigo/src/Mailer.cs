@@ -230,7 +230,9 @@ namespace NvsHunting
                 s = s.Substring(m.Length);
             }
             if (s.StartsWith("nvs hunting")) return false;   // os e-mails do próprio app (parou / como está / teste)
-            return s == "status" || s.StartsWith("status") || s == "nvs" || s == "caçada" || s == "cacada" || s.StartsWith("como est");
+            // 4.30: só o pedido mesmo — "Status do seu pedido" (loja) fazia o bot responder
+            s = Regex.Replace(s, @"[\s\?\!\.]+", " ").Trim();
+            return Regex.IsMatch(s, @"^(nvs|caçada|cacada|status( (da|do|de))?( (caçada|cacada|bot|nvs|app|hunting|agora))*|como (está|esta|estão|estao|estamos)( (a|o|as))?( (caçada|caçadas|cacada|cacadas|bot|nvs|aí|ai|agora|indo))*)$");
         }
         static string ImapHost(string to)
         {
@@ -242,7 +244,7 @@ namespace NvsHunting
 
         void Loop()
         {
-            Imap im = null; long nextUid = -1, validity = -1; string badPass = null; int refused = 0; DateTime badUntil = DateTime.MinValue; int fails = 0, today = 0; bool told = false;
+            Imap im = null; long nextUid = -1, validity = -1, tryUid = -1; int tries = 0; string badPass = null; int refused = 0; DateTime badUntil = DateTime.MinValue; int fails = 0, today = 0; bool told = false;
             DateTime lastReply = DateTime.MinValue, day = DateTime.Today;
             while (!stop)
             {
@@ -275,15 +277,19 @@ namespace NvsHunting
                         foreach (long uid in im.SearchUidsFrom(nextUid))
                         {
                             if (uid < nextUid) continue;
-                            nextUid = uid + 1;
+                            // 4.30: o e-mail só conta como visto depois de respondido — conexão caindo aqui perdia o pedido (até 3 tentativas)
+                            if (uid != tryUid) { tryUid = uid; tries = 0; }
+                            if (++tries >= 3) nextUid = uid + 1;
                             string subj, from; im.FetchSubjectFrom(uid, out subj, out from);
-                            if (!IsStatusRequest(subj)) continue;
+                            if (!IsStatusRequest(subj)) { nextUid = uid + 1; continue; }
                             if (day != DateTime.Today) { day = DateTime.Today; today = 0; }
-                            if ((DateTime.Now - lastReply).TotalSeconds < 45 || today >= 40) { log("Pedido de status por e-mail ignorado (muitos pedidos seguidos)", LogKind.Warn); continue; }
+                            if ((DateTime.Now - lastReply).TotalSeconds < 45 || today >= 40) { log("Pedido de status por e-mail ignorado (muitos pedidos seguidos)", LogKind.Warn); nextUid = uid + 1; continue; }
                             lastReply = DateTime.Now; today++;
                             var r = status();
                             string err = Send(to, pass, r[0], r[1]);
+                            if (err == null) nextUid = uid + 1;
                             log(err == null ? "Pedido de status por e-mail (de " + ShortFrom(from) + ") — respondi para " + to : "Pedido de status por e-mail: a resposta não saiu — " + err, err == null ? LogKind.Good : LogKind.Warn);
+                            if (err != null) { lastReply = DateTime.MinValue; break; }   // tenta este mesmo pedido na próxima olhada
                         }
                         fails = 0;
                     }

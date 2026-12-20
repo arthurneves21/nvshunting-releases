@@ -23,7 +23,7 @@ namespace NvsHunting
         static object engine;
         static MethodInfo asTask;
         static Type tFile, tMode, tStream, tDecoder, tSoftBmp, tEngine, tResult, tLine;
-        static MethodInfo asBuffer, copyFromBuffer; static Type tPixFmt; static bool fastOff;   // 3.16: OCR direto da memória
+        static MethodInfo asBuffer, copyFromBuffer; static Type tPixFmt; static volatile bool fastOff; static volatile int fastFails, fastRetryAt;   // 3.16: OCR direto da memória
         public static string Error = "";
 
         static Type WinRt(string name, string asm)
@@ -85,8 +85,10 @@ namespace NvsHunting
             var lines = new List<string>();
             if (!Available) return lines;
             // 3.16 (pedido de 08/12: "leitura rápida"): a imagem vai direto da memória para o OCR (antes: PNG no disco →
-            // abrir o arquivo → decodificar). Se falhar uma vez, volta para o jeito antigo.
-            if (!fastOff)
+            // abrir o arquivo → decodificar). Se falhar, volta para o jeito antigo.
+            // 4.30: uma demora passageira não desliga mais o jeito rápido até fechar o app — tenta de novo em 1 min (5 falhas
+            // seguidas = não funciona neste PC, aí sim desliga).
+            if (!fastOff && (fastFails == 0 || Environment.TickCount - fastRetryAt >= 0))
             {
                 try
                 {
@@ -99,9 +101,10 @@ namespace NvsHunting
                     var res0 = Await(tEngine.GetMethod("RecognizeAsync").Invoke(engine, new[] { sbm }), tResult);
                     foreach (var l in (IEnumerable)tResult.GetProperty("Lines").GetValue(res0, null)) lines.Add((string)tLine.GetProperty("Text").GetValue(l, null));
                     var dd = sbm as IDisposable; if (dd != null) dd.Dispose();
+                    fastFails = 0;
                     return lines;
                 }
-                catch (Exception e) { fastOff = true; lines.Clear(); Error = "OCR rápido indisponível: " + (e.InnerException ?? e).Message; }
+                catch (Exception e) { fastRetryAt = Environment.TickCount + 60000; int nf = fastFails + 1; fastFails = nf; if (nf >= 5) fastOff = true; lines.Clear(); Error = "OCR rápido indisponível: " + (e.InnerException ?? e).Message; }
             }
             string path = Path.Combine(Path.GetTempPath(), "nvshunting_ocr_" + System.Threading.Thread.CurrentThread.ManagedThreadId + ".png");
             bmp.Save(path, ImageFormat.Png);

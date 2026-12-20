@@ -203,12 +203,12 @@ namespace NvsHunting
         public static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen) { return BarFill(f, refLeft, refRight, refY, IsBarGreen, 0, false); }
 
         // tintEnd: 0 = só a cor forte; 1 = aceita verde escuro no fim; 2 = azul escuro. snapFull: 96%+ vira 100% (barra estreita do pet).
-        static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen, int tintEnd, bool snapFull)
+        static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen, int tintEnd, bool snapFull, bool needLeft = true)
         {
             int y = f.Y(refY), x0 = f.X(refLeft, Anchor.Center), x1 = f.X(refRight, Anchor.Center);
             int greenLeft = 0;
             for (int x = x0 - 2; x <= x0 + 3; x++) if (IsBarGreen(f.Get(x, y)) || IsBarGreen(f.Get(x, y - 1))) greenLeft++;
-            if (greenLeft == 0) return -1;
+            if (greenLeft == 0 && needLeft) return -1;
             // Bug de 05/12: com o "texto de status" do WoW ligado (1.051 / 1.051 em cima da barra) as letras brancas
             // cortavam a sequência verde e a leitura caía para ~25% (vida, mana e pet). Agora vale o pixel colorido
             // mais à direita em várias linhas da barra (as letras não são verdes/azuis; a parte vazia é escura).
@@ -545,10 +545,33 @@ namespace NvsHunting
         // e passava no "verde"; o fim da barra era achado no pixel verde mais à direita, ou seja, na grama). Agora a vida é a
         // sequência CONTÍNUA de colunas da barra a partir da esquerda (buraco de até ~12 px por causa do número em cima), com um
         // verde mais exigente (G ≥ 2× R e 2× B — a barra mede ~40,128,33; a grama que passava ~66,110,57).
+        // 4.30 (prints de 19/12 20:37:24 e 20:39:24): o texto de combate do WoW ("Esquiva", dano) passa por cima do COMEÇO da
+        // barra e a leitura dizia "sem barra" (527 avisos falsos em 12 logs; a pedra e o Uivo ficavam cegos nesse instante).
+        // Com azul na barra de mana (= o quadro está na tela e estou vivo; morto fica 0 nas duas), procura o verde no resto da barra.
+        static double HpUnderText(Frame f)
+        {
+            int my = f.Y(Ref.PlayerManaY), blue = 0;   // o texto pode cobrir o começo das DUAS barras
+            int y = f.Y(Ref.PlayerBarY), x0 = f.X(Ref.PlayerBarLeft, Anchor.Center), x1 = f.X(Ref.PlayerBarRight, Anchor.Center);
+            int dy = Math.Max(2, f.L(4)), cols = 0;
+            for (int x = x0; x <= x1; x++)
+            {
+                int on = 0;
+                for (int yy = y - dy; yy <= y + dy; yy++)
+                {
+                    int c = f.Get(x, yy); int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    if (g >= 80 && g <= 190 && g >= 1.6 * r && g >= b + 50) on++;   // o verde da barra (o número de cura é mais claro)
+                }
+                if (on * 2 >= dy * 2 + 1) cols++;
+                if (IsBarBlue(f.Get(x, my)) || IsBarBlue(f.Get(x, my - 2)) || IsBarBlue(f.Get(x, my + 2))) blue++;
+            }
+            if (cols < Math.Max(6, f.L(8)) || blue < Math.Max(6, f.L(8))) return -1;
+            return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false, false);   // a mesma conta de sempre, sem exigir o começo
+        }
+
         public static double PlayerHp(Frame f)
         {
             double old = BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false);
-            if (old < 0) return old;
+            if (old < 0) return HpUnderText(f);
             int y = f.Y(Ref.PlayerBarY), x0 = f.X(Ref.PlayerBarLeft, Anchor.Center), x1 = f.X(Ref.PlayerBarRight, Anchor.Center);
             int dy = Math.Max(2, f.L(5)), maxGap = Math.Max(4, f.L(18)), last = -1, gap = 0;
             for (int x = x0; x <= x1 + 2; x++)
@@ -651,7 +674,14 @@ namespace NvsHunting
         // 3.86 (MORTE de 15/12 00:18: o bot selecionou a própria Súcubo — faixa do nome AZUL, medido 0,63 — e a 3.81 aceitou
         // como alvo pela barra; ficou 1,5 min girando e "Alvo inválido" enquanto um urso o matava). Faixa do nome azul ou verde =
         // alvo amigo (pet, jogador, NPC amigo): nunca é alvo de ataque.
-        public static bool TargetFriendly(Frame f)
+        public static bool TargetFriendly(Frame f) { double blue, green; FriendBand(f, out blue, out green); return blue + green > 0.30; }
+        // 4.30: faixa verde (cenário com grama/neblina, sem quadro do alvo na tela), sem nada da faixa azul do pet nem da vermelha do inimigo
+        public static bool TargetGoneGreen(Frame f)
+        {
+            double blue, green; FriendBand(f, out blue, out green);
+            return green > 0.30 && blue < 0.10 && !TargetFramePresent(f);
+        }
+        static void FriendBand(Frame f, out double blueF, out double greenF)
         {
             int x0 = f.X(Ref.TargetBannerX0, Anchor.Center), x1 = f.X(Ref.TargetBannerX1, Anchor.Center), y0 = f.Y(Ref.TargetBannerY0), y1 = f.Y(Ref.TargetBannerY1);
             int n = 0, blue = 0, green = 0;
@@ -663,7 +693,7 @@ namespace NvsHunting
                     if (b >= 45 && b >= 1.3 * r && b >= 1.1 * g) blue++;
                     if (g >= 45 && g >= 1.3 * r && g >= 1.2 * b) green++;
                 }
-            return n > 0 && (blue + green) / (double)n > 0.30;
+            blueF = n > 0 ? blue / (double)n : 0; greenF = n > 0 ? green / (double)n : 0;
         }
 
         public static bool TargetCorpseFrame(Frame f)

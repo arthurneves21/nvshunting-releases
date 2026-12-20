@@ -130,8 +130,10 @@ namespace NvsHunting
 
         public static void Delete() { try { File.Delete(FilePath); } catch { } }
 
+        bool noSave;   // 4.30: não consegui ler o arquivo que existe → não gravo um aprendizado vazio por cima
         public void Save()
         {
+            if (noSave) return;
             try
             {
                 Directory.CreateDirectory(Config.Dir);
@@ -154,7 +156,7 @@ namespace NvsHunting
                             + " " + Join(new[] { m.Secs, m.Hp, m.Mana, m.Xp, m.MaxHp }).Replace(";", " "));
                     }
                 sb.AppendLine("Danger=" + string.Join(";", Danger.Select(d => d.X.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + " " + d.Y.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture))));
-                File.WriteAllText(FilePath, sb.ToString());
+                SafeFile.Write(FilePath, sb.ToString());
             }
             catch { }
         }
@@ -164,8 +166,9 @@ namespace NvsHunting
             var l = new Learning(); bool geomOk = false, dangerOk = false;
             try
             {
-                if (!File.Exists(FilePath)) return l;
-                foreach (var raw in File.ReadAllLines(FilePath))
+                bool bad; var all = SafeFile.ReadLines(FilePath, s => s.IndexOf("TurnSign=") >= 0, out bad);
+                if (bad) { l.noSave = true; return l; }
+                foreach (var raw in all)
                 {
                     var line = raw.Trim();
                     if (line.Length == 0 || line[0] == ';') continue;
