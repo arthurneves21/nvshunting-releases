@@ -243,6 +243,22 @@ namespace NvsHunting
                 foreach (DictionaryEntry e in (IDictionary)Campo(b, n)) dump.Add(n + "|" + e.Key + "|" + Txt(e.Value));
             foreach (var s in (IEnumerable)Campo(b, "buffList")) dump.Add("buff|" + Campo(s, "Key") + "|" + Campo(s, "Name") + " " + ((Bitmap)Campo(s, "Icon")).Size);
             File.WriteAllLines(Path.Combine(saida, "teclas.txt"), dump.ToArray(), Encoding.UTF8);
+
+            // 4.50 (Regra 28): o "Atualizar sozinho" desligado fica guardado no config.ini (UpdateRepo com um nome que não pode existir no
+            // GitHub, que a 4.42 também entende como "não atualiza") e, religado, volta ao repositório de versões de sempre
+            var pAuto = typeof(Config).GetProperty("AutoUpdate");   // a versão publicada (comparação) ainda não tem
+            if (pAuto != null)
+            {
+                string padrao = (string)typeof(Config).GetField("DefaultUpdateRepo").GetValue(null), desl = (string)typeof(Config).GetField("UpdateOffRepo").GetValue(null);
+                var c1 = Config.Load(); pAuto.SetValue(c1, false, null); c1.Save();
+                var mOff = typeof(Config).GetMethod("SavedUpdateOff");   // a volta de versão só troca o .exe com isso gravado no disco
+                if (mOff != null) Ok((bool)mOff.Invoke(null, null), "o config.ini gravado não diz \"não atualiza\" (a volta de versão não trocaria o .exe)");
+                var c2 = Config.Load(); Ok(c2.UpdateRepo == desl && !(bool)pAuto.GetValue(c2, null), "atualizar sozinho desligado não ficou guardado (UpdateRepo=" + c2.UpdateRepo + ")");
+                Ok(desl.StartsWith("-") && desl.IndexOf(' ') < 0 && desl != padrao, "o nome de \"desligado\" (" + desl + ") poderia existir no GitHub");
+                pAuto.SetValue(c2, true, null); c2.Save();
+                if (mOff != null) Ok(!(bool)mOff.Invoke(null, null), "o config.ini religado ainda diz \"não atualiza\"");
+                var c3 = Config.Load(); Ok(c3.UpdateRepo == padrao && (bool)pAuto.GetValue(c3, null), "religar o atualizar sozinho não voltou ao repositório de sempre (" + c3.UpdateRepo + ")");
+            }
         }
 
         // ---------- 4. addon num WoW simulado (Lua 5.1 do OBS) ----------
@@ -352,6 +368,37 @@ namespace NvsHunting
             {
                 g.Clear(Color.FromArgb(42, 40, 60)); g.ScaleTransform(2, 2); m.GetType().GetMethod("PaintFloatFull", BF).Invoke(m, new object[] { g });
                 b.Save(Path.Combine(saida, "janela.png")); Ok(true, "");
+            }
+
+            // 4.50 (Regra 28): o cartão "App" dos Ajustes com o "Atualizar sozinho" e o botão de voltar — o que é novo não encavala com
+            // nada, fica dentro do cartão e o texto cabe; desenha o cartão em cartao_app.png para conferir a olho
+            Func<System.Windows.Forms.Control, IEnumerable<System.Windows.Forms.Control>> todos = null;
+            todos = x => x.Controls.Cast<System.Windows.Forms.Control>().SelectMany(y => new[] { y }.Concat(todos(y)));
+            var volta = todos(m).FirstOrDefault(x => x.Text == "Voltar para a versão que deu certo");
+            if (volta != null)
+            {
+                var card = volta.Parent; var kids = card.Controls.Cast<System.Windows.Forms.Control>().ToList();
+                Func<System.Windows.Forms.Control, bool> novo = k => k.Text == "Atualizar sozinho ao abrir" || k.Text == "Voltar para a versão que deu certo" || k.Text.StartsWith("Volta para a versão boa");
+                Ok(kids.Count(novo) == 3, "cartão App: achei " + kids.Count(novo) + " das 3 coisas novas");
+                for (int i = 0; i < kids.Count; i++) for (int j = i + 1; j < kids.Count; j++)
+                    if (novo(kids[i]) || novo(kids[j])) Ok(!kids[i].Bounds.IntersectsWith(kids[j].Bounds), "cartão App: \"" + kids[i].Text + "\" " + kids[i].Bounds + " encavala com \"" + kids[j].Text + "\" " + kids[j].Bounds);
+                foreach (var k in kids.Where(novo))
+                {
+                    Ok(k.Bottom <= card.Height && k.Right <= card.Width, "cartão App: \"" + k.Text + "\" passa da borda do cartão (" + k.Bounds + ", cartão " + card.Size + ")");
+                    if (!(k is DarkCheck)) Ok(System.Windows.Forms.TextRenderer.MeasureText(k.Text, k.Font).Width <= k.Width - 8, "cartão App: o texto \"" + k.Text + "\" não cabe em " + k.Width + " px");
+                }
+                var op = typeof(System.Windows.Forms.Control).GetMethod("OnPaint", BF);
+                using (var bm = new Bitmap(card.Width * 2, card.Height * 2)) using (var g = Graphics.FromImage(bm))
+                {
+                    g.Clear(Color.FromArgb(42, 40, 60)); g.ScaleTransform(2, 2);
+                    foreach (var k in kids)
+                    {
+                        var st = g.Save(); g.TranslateTransform(k.Left, k.Top); g.SetClip(new Rectangle(0, 0, k.Width, k.Height));
+                        try { op.Invoke(k, new object[] { new System.Windows.Forms.PaintEventArgs(g, new Rectangle(0, 0, k.Width, k.Height)) }); } catch { }
+                        g.Restore(st);
+                    }
+                    bm.Save(Path.Combine(saida, "cartao_app.png"));
+                }
             }
         }
     }

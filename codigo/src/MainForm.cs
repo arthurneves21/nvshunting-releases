@@ -1092,7 +1092,7 @@ namespace NvsHunting
             // 3.05: botão de procurar atualização de volta (pedido de 08/12)
             var c7 = OpenCard(outer, "App");
             var up = new FlatButton { Text = "Procurar atualização", Accent = Theme.Fel, Bounds = new Rectangle(12, 30, 150, 26), Font = Theme.F(8f, FontStyle.Bold) };
-            up.Click += (s2, e2) => { AddLog("Procurando atualização…", LogKind.Info); Background("Atualização", CheckUpdate); };
+            up.Click += (s2, e2) => { AddLog("Procurando atualização…", LogKind.Info); Background("Atualização", () => CheckUpdate(true)); };
             host.Controls.Add(up);
             Lbl("v" + Program.Version + " instalada", 172, 35, 160, Theme.Muted);
             // 4.19 (pedido de 16/12 21:25: "o máximo de pixels"): o monitor tem um número fixo de pixels — a única forma de cada
@@ -1106,6 +1106,18 @@ namespace NvsHunting
                 cfg.BackdropBlur = v;
                 if (backdrop != null && !backdrop.IsDisposed) { backdrop.BlurWanted = v; backdrop.ApplyBlur(); if (v && !backdrop.BlurOk) AddLog("O Windows não deixou desfocar o fundo — fica só a cor", LogKind.Warn); }
             });
+            // 4.49 (Regra 28, pedido de 20/12): sair sozinho de uma versão com problema quando não dá para pedir conserto
+            autoUpd = Toggle("Atualizar sozinho ao abrir", cfg.AutoUpdate, 144, v =>
+            {
+                if (quietUpd) return;
+                cfg.AutoUpdate = v;
+                if (v) { AddLog("Atualizar sozinho religado — procurando a versão mais nova…", LogKind.Info); Background("Atualização", () => CheckUpdate(true)); }
+                else AddLog("Atualizar sozinho desligado — o app fica na v" + Program.Version + " até você religar", LogKind.Info);
+            });
+            var back = new FlatButton { Text = "Voltar para a versão que deu certo", Accent = Theme.Amber, Bounds = new Rectangle(12, 174, 250, 26), Font = Theme.F(8f, FontStyle.Bold) };
+            back.Click += (s2, e2) => { AddLog("Vendo qual é a versão que deu certo…", LogKind.Info); Background("Voltar de versão", GoBack); };
+            host.Controls.Add(back);
+            Lbl("Volta para a versão boa e para de atualizar sozinho.", 12, 204, CW - 24, Theme.Dim, 7.5f);
             FitCard(c7);
             host = settings;
             UpdateMarks();
@@ -1686,15 +1698,74 @@ namespace NvsHunting
         }
 
         int updating;   // 4.30: uma verificação por vez (duas esperando o bot parar trocavam o .exe ao mesmo tempo)
-        void CheckUpdate()
+        void CheckUpdate() { CheckUpdate(false); }
+        // asked = ele clicou em "Procurar atualização" (ou religou o "Atualizar sozinho"): procura mesmo com o atualizar sozinho desligado
+        void CheckUpdate(bool asked)
         {
+            // 4.49 (Regra 28): desligado (ex.: voltou para a versão que deu certo) — ao abrir não procura
+            if (!asked && !cfg.AutoUpdate) { AddLog("Atualizar sozinho está desligado (Ajustes → App) — fico na v" + Program.Version, LogKind.Info); return; }
             if (System.Threading.Interlocked.CompareExchange(ref updating, 1, 0) != 0)
             { AddLog("Já estou cuidando da atualização — se há versão nova baixada, troco assim que o bot parar", LogKind.Info); return; }
             bool restart = false;
-            try { restart = Updater.CheckAndUpdate(cfg.UpdateRepo, AddLog, () => bot.State == RunState.Stopped); }
+            try { restart = Updater.CheckAndUpdate(cfg.AutoUpdate ? cfg.UpdateRepo : Config.DefaultUpdateRepo, AddLog, () => bot.State == RunState.Stopped); }
             finally { if (!restart) System.Threading.Interlocked.Exchange(ref updating, 0); }
             if (restart) BeginInvoke(new Action(Close));
         }
+
+        // 4.49 (Regra 28, pedido de 20/12): volta para a versão guardada como boa (ramo a-versao-que-deu-certo) e desliga o "Atualizar
+        // sozinho" — sem isso ela se atualizaria de volta para a nova ao abrir. Roda em segundo plano, pergunta antes e só troca com o bot parado.
+        void GoBack()
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref updating, 1, 0) != 0)
+            { AddLog("Já estou cuidando de uma atualização — espere ela terminar para voltar de versão", LogKind.Info); return; }
+            bool restart = false;
+            try
+            {
+                string why, good = Updater.GoodVersion(Config.DefaultUpdateRepo, out why);
+                if (good == null) { AddLog("Não consegui ver qual é a versão que deu certo: " + why, LogKind.Warn); return; }
+                if (Updater.Compare(good, Program.Version) == 0) { AddLog("Você já está na versão que deu certo (v" + good + ")", LogKind.Info); return; }
+                bool yes = false;
+                Invoke(new Action(() =>
+                {
+                    yes = MessageBox.Show(this, "Voltar para a v" + good + ", a versão guardada como a que deu certo?\n\n"
+                        + "O app baixa essa versão do GitHub, troca o programa e abre de novo. Ela não se atualiza sozinha, para não voltar para a versão com problema."
+                        + (bot.State != RunState.Stopped ? "\n\nO bot está rodando: eu troco assim que ele parar." : "")
+                        + "\n\nPara voltar depois para a mais nova: no config.ini (pasta %APPDATA%\\NvsHunting), troque a linha\nUpdateRepo=" + Config.UpdateOffRepo
+                        + "\npor\nUpdateRepo=" + Config.DefaultUpdateRepo + "\nou peça para o Claude religar.",
+                        "Nvs Hunting", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+                }));
+                if (!yes) { AddLog("Fico na v" + Program.Version + " (não voltei de versão)", LogKind.Info); return; }
+                AddLog("Baixando a v" + good + " (a versão que deu certo)…", LogKind.Action);
+                var exe = Updater.DownloadGood(Config.DefaultUpdateRepo, good, AddLog);
+                if (exe == null) return;
+                if (bot.State != RunState.Stopped) AddLog("A v" + good + " está baixada — troco assim que o bot parar", LogKind.Info);
+                while (bot.State != RunState.Stopped) Thread.Sleep(2000);
+                bool wasOn = cfg.AutoUpdate;
+                Invoke(new Action(() => SetAutoUpdate(false)));
+                // sem o "não atualizar" gravado no disco a versão boa se atualizaria de volta para a nova ao abrir: aí não troca
+                if (!Config.SavedUpdateOff())
+                {
+                    AddLog("Não consegui gravar no config.ini o \"não atualizar sozinho\" — não troquei de versão (a v" + good + " voltaria sozinha para a nova)", LogKind.Warn);
+                    if (wasOn) Invoke(new Action(() => SetAutoUpdate(true)));
+                    return;
+                }
+                if (!Updater.SwapExe(exe, AddLog)) { if (wasOn) Invoke(new Action(() => SetAutoUpdate(true))); return; }
+                AddLog("Voltei para a v" + good + " — abrindo de novo, sem atualizar sozinho…", LogKind.Good);
+                try { Updater.Reopen(); }
+                catch (Exception e) { AddLog("Troquei para a v" + good + ", mas não consegui abrir de novo (" + e.Message + ") — feche e abra o app", LogKind.Warn); return; }
+                restart = true;
+            }
+            finally { if (!restart) System.Threading.Interlocked.Exchange(ref updating, 0); }
+            if (restart) BeginInvoke(new Action(Close));
+        }
+
+        // muda o "Atualizar sozinho" pelo código (volta de versão) sem o efeito do clique (procurar atualização na hora)
+        void SetAutoUpdate(bool on)
+        {
+            cfg.AutoUpdate = on; cfg.Save();
+            if (autoUpd != null && !autoUpd.IsDisposed && autoUpd.Checked != on) { quietUpd = true; try { autoUpd.Checked = on; } finally { quietUpd = false; } }
+        }
+        DarkCheck autoUpd; bool quietUpd;
 
 
 
@@ -3765,9 +3836,9 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.49";
+        public const string Version = "4.50";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
-        public const bool Teste = false;
+        public const bool Teste = true;
         [STAThread]
         static void Main(string[] args)
         {
