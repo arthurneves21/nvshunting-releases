@@ -238,17 +238,17 @@ namespace NvsHunting
             { string v; r.TryGetValue(kv.Key, out v); Ok(v == kv.Value, "addon: " + kv.Key + " = " + v + " (certo: " + kv.Value + ")"); }
             // 4.45: o app lê o 13º quadradinho (espaços da bolsa); sem ele (addon antigo) não inventa número
             Func<int, int, int> cor = (hi, lo) => unchecked((int)0xFF000000) | (hi << 16) | (lo << 8) | ((hi * 7 + lo * 13 + 101) % 256);
-            var fTot = typeof(Beacon).GetField("BagTotal"); var fFree = typeof(Beacon).GetField("BagFree");   // a versão publicada (comparação) ainda não tem
-            if (fTot != null) foreach (bool com13 in new[] { true, false })
+            var fRaw = typeof(Beacon).GetField("BagSlotsRaw"); var fTot = typeof(Beacon).GetProperty("BagTotal"); var fFree = typeof(Beacon).GetProperty("BagFree");   // a versão publicada (comparação) ainda não tem
+            if (fRaw != null) foreach (bool com13 in new[] { true, false })
             {
                 int fw = 400, fh = 300, q = 6; var px = new int[fw * fh];
                 for (int i = 0; i < px.Length; i++) px[i] = unchecked((int)0xFF000000);
                 int[] sqc = { unchecked((int)0xFFFF00FF), cor(0, 0), cor(0, 0), cor(0, 0), cor(0, 0), unchecked((int)0xFF00FFFF), cor(0, 10), cor(206, 168), cor(0, 1), cor(201, 140), cor(0, 0), cor(37, 128), com13 ? cor(18, 9) : unchecked((int)0xFF000000) };
                 for (int s = 0; s < sqc.Length; s++) for (int y = 0; y < q; y++) for (int x = 0; x < q; x++) px[y * fw + s * q + x] = sqc[s];
-                fTot.SetValue(null, -1); fFree.SetValue(null, -1); Beacon.Money = -1;
+                fRaw.SetValue(null, -1); Beacon.Money = -1;
                 Beacon.PeekWallet(new Frame(fw, fh, px, 0, 0), true);
                 Ok(Beacon.Money == 708264, "app: ouro lido do farol = " + Beacon.Money + " (certo: 708264)");
-                string esp = fFree.GetValue(null) + " de " + fTot.GetValue(null), certo = com13 ? "9 de 18" : "-1 de -1";
+                string esp = fFree.GetValue(null, null) + " de " + fTot.GetValue(null, null), certo = com13 ? "9 de 18" : "-1 de -1";
                 Ok(esp == certo, "app: espaços da bolsa " + (com13 ? "com" : "sem") + " o 13º quadradinho = " + esp + " (certo: " + certo + ")");
             }
         }

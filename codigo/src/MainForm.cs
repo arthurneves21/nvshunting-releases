@@ -1602,11 +1602,13 @@ namespace NvsHunting
         // Addon antigo (sem o 13º quadradinho) = pede /reload; o 5º quadradinho não serve: a contagem dele está na parte desligada do addon.
         static string BagSlotsHtml()
         {
-            if (Beacon.BagTotal > 0 && (DateTime.Now - Beacon.BagSlotsAt).TotalMinutes < 10)
+            // 4.46: já leu uma vez = addon novo; leitura velha (WoW minimizado ou fechado) sai com "lido às", como o ouro, em vez de pedir /reload
+            int raw = Beacon.BagSlotsRaw;
+            if (raw >= 0)
             {
-                int fr = Beacon.BagFree, tot = Beacon.BagTotal;
+                int fr = raw % 256, tot = raw / 256;
                 string old = (DateTime.Now - Beacon.BagSlotsAt).TotalMinutes >= 2 ? " <i>(lido às " + Beacon.BagSlotsAt.ToString("HH:mm") + ")</i>" : "";
-                return (fr == 0 ? "🔴" : fr <= 5 ? "🟡" : "🟢") + " 🎒 Espaços na bolsa: <b>" + fr + (fr == 1 ? " livre" : " livres") + "</b> de " + tot + " (" + (tot - fr) + " ocupados)" + (fr == 0 ? " · <b>CHEIA</b>" : "") + old;
+                return (fr == 0 ? "🔴" : fr <= 5 ? "🟡" : "🟢") + " 🎒 Espaços na bolsa: <b>" + fr + (fr == 1 ? " livre" : " livres") + "</b> de " + tot + " (" + (tot - fr) + (tot - fr == 1 ? " ocupado)" : " ocupados)") + (fr == 0 ? " · <b>CHEIA</b>" : "") + old;
             }
             return Beacon.Money >= 0 ? "🎒 Espaços na bolsa: — <i>(dê /reload no WoW para o addon novo mandar)</i>" : null;
         }
@@ -3763,7 +3765,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.45";
+        public const string Version = "4.46";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

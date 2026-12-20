@@ -511,7 +511,10 @@ NvsDiag.step = ""fim""
         // (sem a marca) ou janela por cima = não mexe no último valor lido.
         public static long Money = -1, BagSell = -1, BagJunk = -1;
         public static DateTime WalletAt = DateTime.MinValue, BagSellAt = DateTime.MinValue;
-        public static int BagTotal = -1, BagFree = -1; public static DateTime BagSlotsAt = DateTime.MinValue;
+        // 4.46: total e livres num número só (total × 256 + livres): o Status e a leitura de 5 em 5 s rodam em fios diferentes e não podem misturar duas leituras
+        public static int BagSlotsRaw = -1; public static DateTime BagSlotsAt = DateTime.MinValue;
+        public static int BagTotal { get { int r = BagSlotsRaw; return r < 0 ? -1 : r / 256; } }
+        public static int BagFree { get { int r = BagSlotsRaw; return r < 0 ? -1 : r % 256; } }
         // 4.35: por que a última leitura não deu (vai no Status do Telegram quando o ouro não aparece)
         public static string WalletWhy = "o app ainda não olhou o canto da tela do WoW";
         public static bool OldAddon { get { return WalletWhy == OldAddonWhy; } }
@@ -554,7 +557,7 @@ NvsDiag.step = ""fim""
                     if (Dec32(f, w, 8, ox, yy, out sell) && Dec32(f, w, 10, ox, yy, out junk) && junk <= sell) { BagSell = sell; BagJunk = junk; BagSellAt = DateTime.Now; }
                     // 4.45: 13º quadradinho = espaços da bolsa (total, livres). Addon antigo não pinta ele: exige total ≥ 4 e livres ≤ total
                     int st, sf;
-                    if (DecRaw(f.Get(12 * w + ox, yy), out st, out sf) && st >= 4 && sf <= st) { BagTotal = st; BagFree = sf; BagSlotsAt = DateTime.Now; }
+                    if (DecRaw(f.Get(12 * w + ox, yy), out st, out sf) && st >= 4 && sf <= st) { BagSlotsRaw = st * 256 + sf; BagSlotsAt = DateTime.Now; }
                     return true;
                 }
             }
