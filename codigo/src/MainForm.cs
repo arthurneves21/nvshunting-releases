@@ -1563,6 +1563,7 @@ namespace NvsHunting
             sb.AppendLine("📶 Nível: " + (lv >= 0 ? "<b>" + (int)(lv * 100) + "%</b> · sobe em " + E(Eta(bot.LevelEtaHours)) : "—") + (bot.LevelUps > 0 ? " · 🎉 <b>subiu " + bot.LevelUps + (bot.LevelUps == 1 ? " nível" : " níveis") + "</b>" : ""));
             sb.AppendLine((bot.Deaths > 0 ? "🔴 Mortes: <b>" + bot.Deaths + "</b>" : "💀 Mortes: 0"));
             string wl = WalletHtml(st); if (wl != null) sb.AppendLine(wl);
+            string bs = BagSlotsHtml(); if (bs != null) sb.AppendLine(bs);
             sb.AppendLine("💰 Loot: " + E(History.Money(bot.Copper)) + " · " + bot.Items + " itens" + (bot.LootMissed > 0 ? " · ⚠️ " + bot.LootMissed + " corpo(s) sem loot" : "") + (bot.BagFull ? " · 🎒 <b>BOLSA CHEIA</b>" : ""));
             Func<double, string> P = v => v >= 0 ? (int)Math.Round(v * 100) + "%" : "—";
             // vida e pet: verde ≥ 60%, amarelo ≥ 35% (vida crítica do Uivo), vermelho abaixo; mana: verde ≥ 50%, amarelo ≥ 25%
@@ -1596,6 +1597,18 @@ namespace NvsHunting
             if (Beacon.BagSell < 0) return line + " · 🎒 bolsa: <i>a soma do addon não chegou</i>" + old;
             return line + "\n🎒 Bolsa vende no NPC: <b>" + History.Money(Beacon.BagSell) + "</b>" + (Beacon.BagJunk > 0 ? " (lixo cinza " + History.Money(Beacon.BagJunk) + ")" : "")
                 + "\n🧮 Ouro + bolsa: <b>" + History.Money(Beacon.Money + Beacon.BagSell) + "</b>" + old;
+        }
+        // 4.45 (pedido de 20/12: "quantos slots tem e faltam na bolsa" no Telegram): lido junto com o ouro (WalletHtml acabou de ler).
+        // Addon antigo (sem o 13º quadradinho) = pede /reload; o 5º quadradinho não serve: a contagem dele está na parte desligada do addon.
+        static string BagSlotsHtml()
+        {
+            if (Beacon.BagTotal > 0 && (DateTime.Now - Beacon.BagSlotsAt).TotalMinutes < 10)
+            {
+                int fr = Beacon.BagFree, tot = Beacon.BagTotal;
+                string old = (DateTime.Now - Beacon.BagSlotsAt).TotalMinutes >= 2 ? " <i>(lido às " + Beacon.BagSlotsAt.ToString("HH:mm") + ")</i>" : "";
+                return (fr == 0 ? "🔴" : fr <= 5 ? "🟡" : "🟢") + " 🎒 Espaços na bolsa: <b>" + fr + (fr == 1 ? " livre" : " livres") + "</b> de " + tot + " (" + (tot - fr) + " ocupados)" + (fr == 0 ? " · <b>CHEIA</b>" : "") + old;
+            }
+            return Beacon.Money >= 0 ? "🎒 Espaços na bolsa: — <i>(dê /reload no WoW para o addon novo mandar)</i>" : null;
         }
         // 4.41 (20/12: "não tem a leitura de ouro na barra, como vou saber se tá certo"): ouro e bolsa na régua e na janela. A cada 5 s,
         // fora do laço do bot e da tela do app: caçando usa a última imagem que o bot já tirou; parado/pausado tira uma.
@@ -3750,7 +3763,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.44";
+        public const string Version = "4.45";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

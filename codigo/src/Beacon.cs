@@ -27,7 +27,7 @@ namespace NvsHunting
         public const string Lua = @"-- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = ""4.42"", errs = {}, step = ""inicio"" }
+NvsDiag = { v = ""4.45"", errs = {}, step = ""inicio"" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. "": "" .. tostring(e) end end
 NvsErr = nvsErr
 -- 4.42: evento que este WoW não conhece dá erro e para o arquivo inteiro — registra em pcall
@@ -54,8 +54,9 @@ B:SetFrameLevel(9999)
 B:SetPoint(""TOPLEFT"", UIParent, ""TOPLEFT"", 0, 0)
 local sq = {}
 -- 4.34: 12 quadradinhos — 1–5 como antes; 6 = marca ciano; 7–8 ouro que tenho; 9–10 quanto a bolsa vende no NPC; 11–12 só o lixo
--- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..72 px, antes da régua do app (110+).
-local NSQ = 12
+-- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..78 px, antes da régua do app (110+).
+-- 4.45: 13 = espaços da bolsa (total no byte alto, livres no baixo) para o Status do Telegram
+local NSQ = 13
 for i = 1, NSQ do sq[i] = B:CreateTexture(nil, ""OVERLAY"") end
 local function setc(t, r, g, b) if t.SetColorTexture then t:SetColorTexture(r / 255, g / 255, b / 255, 1) else t:SetTexture(r / 255, g / 255, b / 255, 1) end end
 local function layout()
@@ -108,6 +109,7 @@ B:SetScript(""OnUpdate"", function(self, el)
   if NvsBag then enc(sq[5], (NvsBag.hi * 256 + NvsBag.lo) / 65535) else enc(sq[5], nil) end
   put32(sq[7], sq[8], GetMoney and GetMoney() or nil)
   put32(sq[9], sq[10], NvsWallet.sell); put32(sq[11], sq[12], NvsWallet.junk)
+  if NvsWallet.tot then raw16(sq[13], NvsWallet.tot * 256 + NvsWallet.free) else setc(sq[13], 0, 0, 0) end
 end)
 
 local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
@@ -190,7 +192,21 @@ local wDirty, wAcc = true, 0
 V.D:SetScript(""OnEvent"", function() vDirty = true; wDirty = true end)
 -- 4.34: o valor da bolsa vai para o farol (quadradinhos 9–12) mesmo com a bolsa fechada; item que o WoW ainda não
 -- carregou (preço nil) faz recalcular quando GET_ITEM_INFO_RECEIVED chegar
+-- 4.45: espaços da bolsa (livres e total, só bolsas normais) para o 13º quadradinho. Fica aqui em cima porque a contagem antiga
+-- (scanBags, mais abaixo) está na parte desligada desde a 4.42 e nunca chegou ao app.
+local numFreeW = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+local function bagSlots()
+  local fr, tot = 0, 0
+  for bag = 0, 4 do
+    local f, kind = numFreeW(bag)
+    if f and (kind == nil or kind == 0) then fr = fr + f; tot = tot + (numSlots(bag) or 0) end
+  end
+  if tot > 255 then tot = 255 end
+  if fr > tot then fr = tot end
+  NvsWallet.free = fr; NvsWallet.tot = tot
+end
 local function wTick()
+  local oks, es = pcall(bagSlots); if not oks then nvsErr(""espacos"", es) end
   local total, junk, missing = bagValue()
   NvsWallet.sell = total; NvsWallet.junk = junk
   if missing then wDirty = true end
@@ -495,6 +511,7 @@ NvsDiag.step = ""fim""
         // (sem a marca) ou janela por cima = não mexe no último valor lido.
         public static long Money = -1, BagSell = -1, BagJunk = -1;
         public static DateTime WalletAt = DateTime.MinValue, BagSellAt = DateTime.MinValue;
+        public static int BagTotal = -1, BagFree = -1; public static DateTime BagSlotsAt = DateTime.MinValue;
         // 4.35: por que a última leitura não deu (vai no Status do Telegram quando o ouro não aparece)
         public static string WalletWhy = "o app ainda não olhou o canto da tela do WoW";
         public static bool OldAddon { get { return WalletWhy == OldAddonWhy; } }
@@ -517,7 +534,7 @@ NvsDiag.step = ""fim""
         // Agora tenta cada linha (e 3 pontos na largura do quadradinho) e usa a 1ª em que a marca e o ouro fecham.
         static bool ReadWallet(Frame f, int w, int cy)
         {
-            if (12 * w >= f.W) return false;
+            if (13 * w >= f.W) return false;
             LastDump = Dump(f, w);
             bool sawCyan = false;
             int[] xo = { w / 2, Math.Max(1, w / 4), Math.Min(w - 2, w - w / 4) };
@@ -535,6 +552,9 @@ NvsDiag.step = ""fim""
                     Money = money; WalletAt = DateTime.Now; WalletWhy = null;
                     // 4.35: a bolsa vai à parte — se a soma dela falhar no addon, o ouro continua chegando
                     if (Dec32(f, w, 8, ox, yy, out sell) && Dec32(f, w, 10, ox, yy, out junk) && junk <= sell) { BagSell = sell; BagJunk = junk; BagSellAt = DateTime.Now; }
+                    // 4.45: 13º quadradinho = espaços da bolsa (total, livres). Addon antigo não pinta ele: exige total ≥ 4 e livres ≤ total
+                    int st, sf;
+                    if (DecRaw(f.Get(12 * w + ox, yy), out st, out sf) && st >= 4 && sf <= st) { BagTotal = st; BagFree = sf; BagSlotsAt = DateTime.Now; }
                     return true;
                 }
             }
@@ -555,7 +575,7 @@ NvsDiag.step = ""fim""
         {
             var sb = new System.Text.StringBuilder("q=" + w + "px");
             int cy = Math.Max(1, w / 2);
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < 13; i++)
             {
                 int c = f.Get(i * w + w / 2, cy), c1 = f.Get(i * w + w / 2, 1);
                 sb.Append(i == 0 ? " " : " ").Append((i + 1) + ":" + (c & 0xFFFFFF).ToString("X6"));

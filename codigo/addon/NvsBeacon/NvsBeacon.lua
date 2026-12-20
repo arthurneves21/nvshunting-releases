@@ -1,7 +1,7 @@
 -- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = "4.42", errs = {}, step = "inicio" }
+NvsDiag = { v = "4.45", errs = {}, step = "inicio" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. ": " .. tostring(e) end end
 NvsErr = nvsErr
 -- 4.42: evento que este WoW não conhece dá erro e para o arquivo inteiro — registra em pcall
@@ -28,8 +28,9 @@ B:SetFrameLevel(9999)
 B:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
 local sq = {}
 -- 4.34: 12 quadradinhos — 1–5 como antes; 6 = marca ciano; 7–8 ouro que tenho; 9–10 quanto a bolsa vende no NPC; 11–12 só o lixo
--- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..72 px, antes da régua do app (110+).
-local NSQ = 12
+-- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..78 px, antes da régua do app (110+).
+-- 4.45: 13 = espaços da bolsa (total no byte alto, livres no baixo) para o Status do Telegram
+local NSQ = 13
 for i = 1, NSQ do sq[i] = B:CreateTexture(nil, "OVERLAY") end
 local function setc(t, r, g, b) if t.SetColorTexture then t:SetColorTexture(r / 255, g / 255, b / 255, 1) else t:SetTexture(r / 255, g / 255, b / 255, 1) end end
 local function layout()
@@ -82,6 +83,7 @@ B:SetScript("OnUpdate", function(self, el)
   if NvsBag then enc(sq[5], (NvsBag.hi * 256 + NvsBag.lo) / 65535) else enc(sq[5], nil) end
   put32(sq[7], sq[8], GetMoney and GetMoney() or nil)
   put32(sq[9], sq[10], NvsWallet.sell); put32(sq[11], sq[12], NvsWallet.junk)
+  if NvsWallet.tot then raw16(sq[13], NvsWallet.tot * 256 + NvsWallet.free) else setc(sq[13], 0, 0, 0) end
 end)
 
 local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
@@ -164,7 +166,21 @@ local wDirty, wAcc = true, 0
 V.D:SetScript("OnEvent", function() vDirty = true; wDirty = true end)
 -- 4.34: o valor da bolsa vai para o farol (quadradinhos 9–12) mesmo com a bolsa fechada; item que o WoW ainda não
 -- carregou (preço nil) faz recalcular quando GET_ITEM_INFO_RECEIVED chegar
+-- 4.45: espaços da bolsa (livres e total, só bolsas normais) para o 13º quadradinho. Fica aqui em cima porque a contagem antiga
+-- (scanBags, mais abaixo) está na parte desligada desde a 4.42 e nunca chegou ao app.
+local numFreeW = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+local function bagSlots()
+  local fr, tot = 0, 0
+  for bag = 0, 4 do
+    local f, kind = numFreeW(bag)
+    if f and (kind == nil or kind == 0) then fr = fr + f; tot = tot + (numSlots(bag) or 0) end
+  end
+  if tot > 255 then tot = 255 end
+  if fr > tot then fr = tot end
+  NvsWallet.free = fr; NvsWallet.tot = tot
+end
 local function wTick()
+  local oks, es = pcall(bagSlots); if not oks then nvsErr("espacos", es) end
   local total, junk, missing = bagValue()
   NvsWallet.sell = total; NvsWallet.junk = junk
   if missing then wDirty = true end

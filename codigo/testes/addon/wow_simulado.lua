@@ -21,7 +21,7 @@ function InCombatLockdown() return false end
 -- bolsa: 20 flancos a 3p75c (branco), 7 lixos a 12p (cinza), item sem valor, item que dá erro, item ainda não carregado
 local bag={[0]={ {itemID=1,stackCount=20,quality=1},{itemID=2,stackCount=7,quality=0},{itemID=3,stackCount=1,quality=1,hasNoValue=true} },[1]={ {itemID=4,stackCount=1,quality=1},{itemID=5,stackCount=2,quality=2} },[4]={ {itemID=2,stackCount=1,quality=0} } }
 LOADED=false
-C_Container={GetContainerNumSlots=function(b) return bag[b] and 6 or 0 end,GetContainerNumFreeSlots=function() return 3,0 end,GetContainerItemInfo=function(b,s) return bag[b] and bag[b][s] end}
+C_Container={GetContainerNumSlots=function(b) return bag[b] and 6 or 0 end,GetContainerNumFreeSlots=function(b) return bag[b] and 3 or 0, 0 end,GetContainerItemInfo=function(b,s) return bag[b] and bag[b][s] end}
 local price={[1]=375,[2]=1200,[3]=999}
 C_Item={GetItemInfo=function(id) if id==4 then error("item estranho") end if id==5 and not LOADED then return nil end return "n","l",1,1,1,"","",1,"",1,price[id] or 50000 end}
 -- acha os quadradinhos: as 12 primeiras texturas do farol
@@ -32,5 +32,6 @@ local function tick(n) for i=1,n do for _,f in ipairs(frames) do if f.sc.OnUpdat
 local function rd() local t={} for _,f in ipairs(frames) do if f.c then t[#t+1]=f.c end end
  local function v(i) local a,b=t[i],t[i+1]; return (a[1]*256+a[2])*65536+b[1]*256+b[2], a[3]==((a[1]*7+a[2]*13+101)%256) end
  if #t<12 then anota("ouro", "so "..#t.." quadradinhos"); return end
- local m,mo=v(7) local s,so=v(9) local j,jo=v(11); anota("ouro", string.format("%d", m)); anota("bolsa", string.format("%d", s)); anota("lixo", string.format("%d", j)); anota("conferencia", tostring(mo and so and jo)) end
+ local m,mo=v(7) local s,so=v(9) local j,jo=v(11); anota("ouro", string.format("%d", m)); anota("bolsa", string.format("%d", s)); anota("lixo", string.format("%d", j)); anota("conferencia", tostring(mo and so and jo))
+ local q=t[13]; anota("espacos", q and string.format("%d de %d", q[2] + 0.5, q[1] + 0.5) or "sem o 13"); anota("espacos_conf", tostring(q ~= nil and math.floor(q[3] + 0.5) == ((math.floor(q[1] + 0.5) * 7 + math.floor(q[2] + 0.5) * 13 + 101) % 256))) end
 tick(10); rd(); LOADED=true; tick(10); rd()
