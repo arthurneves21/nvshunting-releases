@@ -808,7 +808,7 @@ namespace NvsHunting
                 string r = Beacon.Install();
                 if (r.StartsWith("novo:")) AddLog("Addon NvsBeacon instalado/atualizado (agora aceito pelo WoW: Forever). Feche o WoW e abra de novo (o WoW só relê o .toc ao abrir) e confira se ele está ligado na lista de AddOns.", LogKind.Warn);
             });
-            tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); Refresh2(); StuckWatch(); };
+            tick.Tick += (s, e) => { if (bot.State != RunState.Running) bot.Avoid = Bounds; bot.PeekIdle(); WalletTick(); Refresh2(); StuckWatch(); };
             tick.Start();
             anim.Tick += (s, e) => { try { KeepOverWow(); } catch { } Animate(); };
             anim.Start();
@@ -1596,6 +1596,39 @@ namespace NvsHunting
             if (Beacon.BagSell < 0) return line + " · 🎒 bolsa: <i>a soma do addon não chegou</i>" + old;
             return line + "\n🎒 Bolsa vende no NPC: <b>" + History.Money(Beacon.BagSell) + "</b>" + (Beacon.BagJunk > 0 ? " (lixo cinza " + History.Money(Beacon.BagJunk) + ")" : "")
                 + "\n🧮 Ouro + bolsa: <b>" + History.Money(Beacon.Money + Beacon.BagSell) + "</b>" + old;
+        }
+        // 4.41 (20/12: "não tem a leitura de ouro na barra, como vou saber se tá certo"): ouro e bolsa na régua e na janela. A cada 5 s,
+        // fora do laço do bot e da tela do app: caçando usa a última imagem que o bot já tirou; parado/pausado tira uma.
+        DateTime walletNext = DateTime.MinValue; int walletBusy;
+        void WalletTick()
+        {
+            if (DateTime.Now < walletNext || Interlocked.CompareExchange(ref walletBusy, 1, 0) != 0) return;
+            walletNext = DateTime.Now.AddSeconds(5);
+            bool run = bot.State == RunState.Running;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Frame f = run ? bot.LastFrame : null;
+                    if (f == null && !run) { var h = Wow.AnyWow(); if (h != IntPtr.Zero) f = Wow.Capture(h); }
+                    if (f != null) Beacon.PeekWallet(f, true);
+                }
+                catch { }
+                finally { Interlocked.Exchange(ref walletBusy, 0); }
+            });
+        }
+        static string WalletGold() { return Beacon.Money >= 0 ? GoldShort(Beacon.Money) : Beacon.OldAddon ? "/reload" : "—"; }
+        static string WalletBag() { return Beacon.BagSell >= 0 ? GoldShort(Beacon.BagSell) : "—"; }
+        static string GoldShort(long c) { return c >= 10000000 ? (c / 10000) + "o" : c >= 10000 ? (c / 10000) + "o " + (c / 100 % 100) + "p" : History.Money(c); }
+        // fonte dos números que cabe na largura
+        static FontRef FitNum(Graphics g, string t, float maxW, float size)
+        {
+            for (float sz = size; sz > 6.5f; sz -= 0.5f)
+            {
+                var f = Theme.Num(sz);
+                if (g.MeasureString(t, f, 1000, StringFormat.GenericTypographic).Width <= maxW) return f;
+            }
+            return Theme.Num(6.5f);
         }
         // estado com a bolinha da cor do app e a palavra em negrito ("🟢 <b>Caçando</b> · rota …")
         string StateHtml(RunState st)
@@ -3102,8 +3135,23 @@ namespace NvsHunting
                 Glow(g, "+" + bot.LastXpGain, Theme.Num(10f), Color.FromArgb((int)(255 * (1 - k * k)), violet), 16 + 2 * cw5 + 30, y - 4 - 10 * k);
             }
 
+            // ---- carteira (4.41): ouro que tenho · o que a bolsa vende no NPC · total ----
+            {
+                float wy = y + 50, cw3 = (Wd - 32) / 3f;
+                Color gold = Color.FromArgb(245, 205, 95);
+                bool hasG = Beacon.Money >= 0, hasB = Beacon.BagSell >= 0;
+                string[] wl = { "OURO", "BOLSA NO NPC", "TOTAL" };
+                string[] wv = { WalletGold(), WalletBag(), hasG ? GoldShort(Beacon.Money + Math.Max(0, Beacon.BagSell)) : "—" };
+                for (int i = 0; i < 3; i++)
+                {
+                    float x0 = 16 + i * cw3;
+                    Glow(g, wl[i], Theme.F(7f, FontStyle.Bold), dim, x0, wy);
+                    Glow(g, wv[i], FitNum(g, wv[i], cw3 - 8, 11f), (i == 1 ? hasB : hasG) ? gold : wv[i] == "/reload" ? amber : dim, x0, wy + 12);
+                }
+            }
+
             // ---- ao vivo ----
-            y += 60;
+            y += 92;   // 4.41: era 60 — a carteira entrou entre os números e o Ao vivo
             Glow(g, "AO VIVO", Theme.Serif(8f), dim, 18, y);
             string[] fln = { "Tudo", "Luta", "Rota", unseenWarn > 0 ? "Avisos " + Math.Min(99, unseenWarn) : "Avisos" };
             int[] fv = { 0, 1, 2, 4 };
@@ -3205,10 +3253,10 @@ namespace NvsHunting
             int rp = bot.RoutePoint;
             string s2 = rp >= 0 ? "Ponto " + (rp + 1) + "/" + Bot.ParseRoute(cfg.Route).Count : cfg.OnlyDefend ? "Só me defendendo" : "Caçando sozinho";
             string s3 = !string.IsNullOrEmpty(cfg.RouteName) && Bot.ParseRoute(cfg.Route).Count > 0 ? cfg.RouteName : "";
-            Glow(g, s1, Theme.F(7f, FontStyle.Bold), sc, x, 9, 140);
-            Glow(g, s2, Theme.Serif(10f), cream, x, 22, 140);
-            if (s3.Length > 0) Glow(g, s3, Theme.F(7.5f), dim, x, 41, 140);
-            x += 146;
+            Glow(g, s1, Theme.F(7f, FontStyle.Bold), sc, x, 9, 124);
+            Glow(g, s2, Theme.Serif(10f), cream, x, 22, 124);
+            if (s3.Length > 0) Glow(g, s3, Theme.F(7.5f), dim, x, 41, 124);
+            x += 128;   // 4.41: 146 → 128 e o texto 244 → 188, para a coluna OURO/BOLSA caber nos mesmos 840 (a 4.36 alargou para 940 e cobriu os buffs)
 
             // mapinha (sem caixa)
             if (Bot.ParseRoute(cfg.Route).Count > 0)
@@ -3221,13 +3269,13 @@ namespace NvsHunting
             // o que está fazendo + 3 linhas do Ao vivo
             string step = st == RunState.Stopped ? "Pronto para iniciar" : bot.Step ?? "";
             bool restLine = step.StartsWith("Descansando") || step.StartsWith("Aguardando o WoW");
-            Glow(g, step, Theme.Serif(10f), restLine ? Color.FromArgb(245, 200, 110) : cream, x, 6, 236);
+            Glow(g, step, Theme.Serif(10f), restLine ? Color.FromArgb(245, 200, 110) : cream, x, 6, 180);
             for (int i = 0; i < 3 && i < allLog.Count; i++)
             {
                 var it = allLog[allLog.Count - 1 - i];
-                Glow(g, it.Msg, Theme.F(7.5f), i == 0 ? soft : i == 1 ? Color.FromArgb(235, dim) : Color.FromArgb(200, dim), x, 25 + i * 12.5f, 236);   // 4.16: a 3ª linha sumia
+                Glow(g, it.Msg, Theme.F(7.5f), i == 0 ? soft : i == 1 ? Color.FromArgb(235, dim) : Color.FromArgb(200, dim), x, 25 + i * 12.5f, 180);   // 4.16: a 3ª linha sumia
             }
-            x += 244;
+            x += 188;
 
             // poções soltas
             Func<double, Color> life = v => v >= 0.5 ? Theme.Fel : v >= 0.25 ? Theme.Amber : Theme.Red;
@@ -3243,18 +3291,19 @@ namespace NvsHunting
 
             // números
             string mh = hours > 0.05 && bot.Kills > 0 ? ((int)Math.Round(bot.Kills / hours)).ToString() : "—";
-            string[,] lab = { { "EXP/H", "MOBS/H", "UPA EM" }, { "EXP", "MOBS", "BUFF" } };
+            string[,] lab = { { "EXP/H", "MOBS/H", "UPA EM", "OURO" }, { "EXP", "MOBS", "BUFF", "BOLSA" } };
             string[,] val = {
-                { hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", mh, bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—" },
-                { bot.Xp > 0 ? Short(bot.Xp) : "—", bot.Kills.ToString(), sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—" } };
-            Color[,] vc = { { Color.FromArgb(130, 235, 140), cream, cream }, { cream, cream, sn.Buff == 1 ? Color.FromArgb(130, 235, 140) : sn.Buff == 0 ? Color.FromArgb(240, 100, 90) : dim } };
-            float cw = 58;
+                { hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", mh, bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—", WalletGold() },
+                { bot.Xp > 0 ? Short(bot.Xp) : "—", bot.Kills.ToString(), sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", WalletBag() } };
+            Color gold = Color.FromArgb(245, 205, 95);
+            Color[,] vc = { { Color.FromArgb(130, 235, 140), cream, cream, Beacon.Money >= 0 ? gold : dim }, { cream, cream, sn.Buff == 1 ? Color.FromArgb(130, 235, 140) : sn.Buff == 0 ? Color.FromArgb(240, 100, 90) : dim, Beacon.BagSell >= 0 ? gold : dim } };
+            float cw = 54;
             for (int row = 0; row < 2; row++)
-                for (int c = 0; c < 3; c++)
+                for (int c = 0; c < 4; c++)
                 {
                     float cx0 = x + c * cw, cy0 = 5 + row * 28;
                     Glow(g, lab[row, c], Theme.F(6.25f, FontStyle.Bold), dim, cx0, cy0);
-                    Glow(g, val[row, c], Theme.Num(9.5f), vc[row, c], cx0, cy0 + 10);
+                    Glow(g, val[row, c], FitNum(g, val[row, c], c < 3 ? cw - 4 : FloatW - 42 - cx0, 9.5f), vc[row, c], cx0, cy0 + 10);
                 }
             float expX = x;
             // abrir a janela
@@ -3688,7 +3737,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.40";
+        public const string Version = "4.41";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

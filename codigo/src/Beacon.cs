@@ -717,7 +717,7 @@ NvsDiag.step = ""fim""
                 {
                     try
                     {
-                        if (!p.ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!Wow.IsGame(p.ProcessName)) continue;   // 4.41: sem o WowVoiceProxy (pasta Utils)
                         var d = Path.GetDirectoryName(p.MainModule.FileName);
                         if (!string.IsNullOrEmpty(d) && !l.Contains(d)) l.Add(d);
                     }

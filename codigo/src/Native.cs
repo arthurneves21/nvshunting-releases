@@ -83,9 +83,16 @@ namespace NvsHunting
         // Algum processo do WoW aberto? (para saber se o jogo fechou/caiu)
         public static bool Running()
         {
-            try { foreach (var p in Process.GetProcesses()) { try { if (p.ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)) return true; } catch { } } }
+            try { foreach (var p in Process.GetProcesses()) { try { if (IsGame(p.ProcessName)) return true; } catch { } } }
             catch { return true; }
             return false;
+        }
+
+        // 4.41 (20/12): o WowVoiceProxy.exe (voz do jogo, na subpasta Utils) também começa com "Wow". O app pegava a pasta DELE e gravava
+        // o addon novo em _forever_\Utils\Interface\AddOns, que o WoW não lê: o jogo seguiu no addon de 15/12 e o ouro nunca aparecia.
+        public static bool IsGame(string proc)
+        {
+            return proc != null && proc.StartsWith("Wow", StringComparison.OrdinalIgnoreCase) && proc.IndexOf("Voice", StringComparison.OrdinalIgnoreCase) < 0;
         }
 
         // 4.35: a janela do WoW mesmo sem estar na frente (para ler o farol com o bot parado/pausado); minimizada = nenhuma
@@ -98,7 +105,7 @@ namespace NvsHunting
                 {
                     try
                     {
-                        if (!p.ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!IsGame(p.ProcessName)) continue;
                         IntPtr h = p.MainWindowHandle;
                         if (h != IntPtr.Zero && !Native.IsIconic(h)) return h;
                     }
@@ -119,7 +126,7 @@ namespace NvsHunting
             {
                 if (!isWow.TryGetValue(pid, out ok))
                 {
-                    try { ok = Process.GetProcessById((int)pid).ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase); }
+                    try { ok = IsGame(Process.GetProcessById((int)pid).ProcessName); }
                     catch { ok = false; }
                     isWow[pid] = ok;
                 }
