@@ -835,6 +835,40 @@ namespace NvsHunting
 
         Point Scr(Frame f, int x, int y) { return new Point(f.OX + x, f.OY + y); }
 
+        // 4.36 (20/12 01:02, "ainda está como a print, não funciona"): o Iniciar via o farol do addon ANTIGO (sem a marca do ouro)
+        // e só avisava — e o /reload nunca era dado. Agora o bot digita /reload no chat do WoW (1 vez por abertura do app), espera
+        // a tela voltar SEM o Cap() (tela de carregamento sem barras viraria "morte") e confere de novo; se ainda for o antigo,
+        // diz o que está gravado na pasta do WoW.
+        static bool reloadTried;
+        void ReloadAddon()
+        {
+            if (reloadTried)
+            {
+                Log(Beacon.OldAddonWhy.Substring(0, 1).ToUpper() + Beacon.OldAddonWhy.Substring(1) + " — " + Beacon.InstalledInfo(), LogKind.Warn);
+                return;
+            }
+            reloadTried = true;
+            Log("O WoW está com o addon NvsBeacon antigo (sem o ouro e a bolsa) — digitando /reload no chat do WoW", LogKind.Warn);
+            Input.ReleaseAll();
+            Key("ENTER"); Thread.Sleep(250);
+            Input.TypeText("/reload"); Thread.Sleep(150);
+            Key("ENTER");
+            Thread.Sleep(2500);
+            var until = DateTime.Now.AddSeconds(40); bool back = false;
+            while (DateTime.Now < until)
+            {
+                Thread.Sleep(500);
+                var f = Wow.Capture(wowHwnd);
+                MapPos rp; double rf;
+                if (f != null && Vision.FindBars(f).Count > 0 && Beacon.Read(f, out rp, out rf)) { back = true; break; }
+            }
+            Thread.Sleep(1500);
+            var f2 = Wow.Capture(wowHwnd);
+            if (Beacon.PeekWallet(f2, true)) Log("Addon novo carregado — ouro " + History.Money(Beacon.Money) + (Beacon.BagSell >= 0 ? ", a bolsa vende " + History.Money(Beacon.BagSell) : ""), LogKind.Good);
+            else if (!back) Log("Digitei /reload, mas o WoW não voltou em 40 s com o farol — " + Beacon.InstalledInfo(), LogKind.Warn);
+            else Log("Depois do /reload: " + (Beacon.WalletWhy ?? "sem leitura") + " — " + Beacon.InstalledInfo(), LogKind.Warn);
+        }
+
         // Aceita combinações: "CTRL+1", "SHIFT+3", "ALT+F".
         void Key(string k, int holdMs = 45)
         {
@@ -1171,7 +1205,7 @@ namespace NvsHunting
                 bool on = Beacon.Read(bfr, out bp0, out bf0);
                 if (on) Log("Farol de posição ativo (addon NvsBeacon): posição e direção exatas", LogKind.Good);
                 // 4.35: o farol antigo funcionava, então ninguém pedia /reload e o WoW seguia com o addon velho (sem ouro/bolsa)
-                if (on && !Beacon.PeekWallet(bfr, true) && Beacon.OldAddon) Log(Beacon.OldAddonWhy.Substring(0, 1).ToUpper() + Beacon.OldAddonWhy.Substring(1) + " (é o que manda o ouro e o valor da bolsa)", LogKind.Warn);
+                if (on && !Beacon.PeekWallet(bfr, true) && Beacon.OldAddon) ReloadAddon();
                 var derr = Beacon.DiagErrors();
                 if (derr.Length > 0) Log("Erros que o addon NvsBeacon guardou (v" + (Beacon.DiagVersion ?? "?") + ", no último /reload): " + string.Join(" | ", derr), LogKind.Warn);
                 else if (r.StartsWith("novo:")) Log("Instalei o addon NvsBeacon no WoW (" + r.Substring(5) + "). Digite /reload no chat do WoW (ou relogue) e, se precisar, marque \"Carregar AddOns desatualizados\" na tela de AddOns. Até lá uso o texto do minimapa.", LogKind.Warn);

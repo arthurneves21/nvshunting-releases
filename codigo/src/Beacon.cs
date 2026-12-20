@@ -577,6 +577,24 @@ NvsDiag.step = ""fim""
             return r.ToArray();
         }
         public static string DiagVersion;
+        // 4.36: o que está gravado na pasta do WoW (versão do NvsBeacon.lua e quando foi gravado) — para saber se o problema é
+        // o arquivo (não foi gravado) ou o WoW (não recarregou)
+        public static string InstalledInfo()
+        {
+            foreach (var dir in WowDirs().Concat(new[] { LastWowDir }).Where(d => !string.IsNullOrEmpty(d)).Distinct())
+            {
+                try
+                {
+                    var f = Path.Combine(dir, "Interface", "AddOns", "NvsBeacon", "NvsBeacon.lua");
+                    if (!File.Exists(f)) return "não há NvsBeacon.lua em " + Path.GetDirectoryName(f);
+                    var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(f), "NvsDiag = \\{ v = \"([0-9.]+)\"");
+                    return "na pasta do WoW está o addon v" + (m.Success ? m.Groups[1].Value : "?") + " (gravado " + File.GetLastWriteTime(f).ToString("dd/MM HH:mm") + ")"
+                        + (File.ReadAllText(f) == Lua ? ", igual ao deste app" : ", DIFERENTE do deste app");
+                }
+                catch (Exception e) { return "não consegui ler a pasta do addon (" + e.Message + ")"; }
+            }
+            return "não achei a pasta do WoW aberto";
+        }
 
         // Instala o addon na pasta do WoW que está aberto (Interface\AddOns\NvsBeacon) e guarda uma cópia na pasta do app.
         public static string Install()
