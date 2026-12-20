@@ -27,7 +27,7 @@ namespace NvsHunting
         public const string Lua = @"-- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = ""4.34"", errs = {}, step = ""inicio"" }
+NvsDiag = { v = ""4.35"", errs = {}, step = ""inicio"" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. "": "" .. tostring(e) end end
 NvsErr = nvsErr
 do
@@ -339,10 +339,13 @@ local function coins(c)
   if g > 0 or s > 0 then t = t .. s .. ""p "" end
   return t .. k .. ""c""
 end
+-- 4.35: cada espaço em pcall — um item estranho não derruba a soma inteira (o 1º erro vai para o NvsDiag)
+local slotErr = false
 local function bagValue()
   local total, junk, missing = 0, 0, false
   for bag = 0, 4 do
     for slot = 1, (numSlots(bag) or 0) do
+      local ok, v, j, miss = pcall(function()
       local id, count, quality, novalue
       if C_Container and C_Container.GetContainerItemInfo then
         local t = C_Container.GetContainerItemInfo(bag, slot)
@@ -354,13 +357,17 @@ local function bagValue()
       end
       if id and not novalue then
         local price = select(11, itemInfo(id))
-        if price == nil then missing = true
-        elseif price > 0 then
+        if price == nil and GetItemInfo and itemInfo ~= GetItemInfo then price = select(11, GetItemInfo(id)) end
+        if price == nil then return 0, 0, true end
+        if type(price) == ""number"" and price > 0 then
           local v = price * (count or 1)
-          total = total + v
-          if quality == 0 then junk = junk + v end
+          return v, quality == 0 and v or 0, false
         end
       end
+      return 0, 0, false
+      end)
+      if ok then total = total + (v or 0); junk = junk + (j or 0); if miss then missing = true end
+      elseif not slotErr then slotErr = true; nvsErr(""bolsa "" .. bag .. "" "" .. slot, v) end
     end
   end
   return total, junk, missing
@@ -483,14 +490,19 @@ NvsDiag.step = ""fim""
         // marca ciano e 6 quadradinhos — ouro, valor da bolsa no vendedor e só o lixo, em cobre (32 bits = 2 de 16). Addon velho
         // (sem a marca) ou janela por cima = não mexe no último valor lido.
         public static long Money = -1, BagSell = -1, BagJunk = -1;
-        public static DateTime WalletAt = DateTime.MinValue;
+        public static DateTime WalletAt = DateTime.MinValue, BagSellAt = DateTime.MinValue;
+        // 4.35: por que a última leitura não deu (vai no Status do Telegram quando o ouro não aparece)
+        public static string WalletWhy = "o app ainda não olhou o canto da tela do WoW";
+        public static bool OldAddon { get { return WalletWhy == OldAddonWhy; } }
+        public const string OldAddonWhy = "o WoW ainda está com o addon NvsBeacon antigo — digite /reload no chat do WoW";
         static DateTime walletTry = DateTime.MinValue;
         // lê só a carteira (no laço do bot, no máx. 1 vez a cada 2 s; fora dele, quando o Status pede)
         public static bool PeekWallet(Frame f, bool force = false)
         {
             if (!force && (DateTime.Now - walletTry).TotalSeconds < 2) return false;
             walletTry = DateTime.Now;
-            if (f == null || f.W < 100 || !Magenta(f.Get(1, 1))) return false;
+            if (f == null || f.W < 100) { WalletWhy = "não consegui ver a janela do WoW (minimizada?)"; return false; }
+            if (!Magenta(f.Get(1, 1))) { WalletWhy = "não vejo o farol do NvsBeacon no canto de cima à esquerda do WoW (outra janela por cima?)"; return false; }
             int w = 1;
             while (w < 40 && Magenta(f.Get(w, 1))) w++;
             if (w < 3) return false;
@@ -500,11 +512,12 @@ NvsDiag.step = ""fim""
         {
             if (12 * w >= f.W || cy >= f.H) return false;
             int c6 = f.Get(5 * w + w / 2, cy);
-            if (!(Frame.R(c6) < 25 && Frame.G(c6) > 235 && Frame.B(c6) > 235)) return false;
+            if (!(Frame.R(c6) < 25 && Frame.G(c6) > 235 && Frame.B(c6) > 235)) { WalletWhy = OldAddonWhy; return false; }
             long money, sell, junk;
-            if (!Dec32(f, w, 6, cy, out money) || !Dec32(f, w, 8, cy, out sell) || !Dec32(f, w, 10, cy, out junk)) return false;
-            if (junk > sell) return false;   // conferência a mais: lixo é parte do total
-            Money = money; BagSell = sell; BagJunk = junk; WalletAt = DateTime.Now;
+            if (!Dec32(f, w, 6, cy, out money)) { WalletWhy = "as cores do ouro chegam alteradas (Gamma/brilho do WoW fora do padrão?)"; return false; }
+            Money = money; WalletAt = DateTime.Now; WalletWhy = null;
+            // 4.35: a bolsa vai à parte — se a soma dela falhar no addon, o ouro continua chegando (na 4.34 um derrubava o outro)
+            if (Dec32(f, w, 8, cy, out sell) && Dec32(f, w, 10, cy, out junk) && junk <= sell) { BagSell = sell; BagJunk = junk; BagSellAt = DateTime.Now; }
             return true;
         }
         // quadradinhos i e i+1 (contando do 0) = 16 bits altos e baixos
@@ -534,6 +547,36 @@ NvsDiag.step = ""fim""
             v = (hi * 256 + lo) / 65535.0;
             return true;
         }
+
+        // 4.35: erros que o addon guardou no NvsBeaconDB.diag (o WoW grava ao dar /reload ou sair) — vão para o Ao vivo
+        public static string[] DiagErrors()
+        {
+            var r = new System.Collections.Generic.List<string>();
+            foreach (var dir in WowDirs().Concat(new[] { LastWowDir }).Where(d => !string.IsNullOrEmpty(d)).Distinct())
+            {
+                try
+                {
+                    var acc = Path.Combine(dir, "WTF", "Account");
+                    if (!Directory.Exists(acc)) continue;
+                    foreach (var sv in Directory.GetFiles(acc, "NvsBeacon.lua", SearchOption.AllDirectories))
+                    {
+                        if (!sv.Replace('/', '\\').Contains("\\SavedVariables\\")) continue;
+                        string t = File.ReadAllText(sv);
+                        int i = t.IndexOf("[\"errs\"]");
+                        if (i < 0) continue;
+                        int a = t.IndexOf('{', i), b = a < 0 ? -1 : t.IndexOf('}', a);
+                        if (a < 0 || b < 0) continue;
+                        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(t.Substring(a, b - a), "\"((?:[^\"\\\\]|\\\\.)*)\""))
+                            if (r.Count < 10) r.Add(m.Groups[1].Value.Replace("\\\"", "\"").Replace("\\n", " ").Replace("\\\\", "\\"));
+                        int v = t.IndexOf("[\"v\"]");
+                        if (v >= 0) { var mv = System.Text.RegularExpressions.Regex.Match(t.Substring(v), "\"([0-9.]+)\""); if (mv.Success) DiagVersion = mv.Groups[1].Value; }
+                    }
+                }
+                catch { }
+            }
+            return r.ToArray();
+        }
+        public static string DiagVersion;
 
         // Instala o addon na pasta do WoW que está aberto (Interface\AddOns\NvsBeacon) e guarda uma cópia na pasta do app.
         public static string Install()

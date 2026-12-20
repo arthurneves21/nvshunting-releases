@@ -1,7 +1,7 @@
 -- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = "4.34", errs = {}, step = "inicio" }
+NvsDiag = { v = "4.35", errs = {}, step = "inicio" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. ": " .. tostring(e) end end
 NvsErr = nvsErr
 do
@@ -313,10 +313,13 @@ local function coins(c)
   if g > 0 or s > 0 then t = t .. s .. "p " end
   return t .. k .. "c"
 end
+-- 4.35: cada espaço em pcall — um item estranho não derruba a soma inteira (o 1º erro vai para o NvsDiag)
+local slotErr = false
 local function bagValue()
   local total, junk, missing = 0, 0, false
   for bag = 0, 4 do
     for slot = 1, (numSlots(bag) or 0) do
+      local ok, v, j, miss = pcall(function()
       local id, count, quality, novalue
       if C_Container and C_Container.GetContainerItemInfo then
         local t = C_Container.GetContainerItemInfo(bag, slot)
@@ -328,13 +331,17 @@ local function bagValue()
       end
       if id and not novalue then
         local price = select(11, itemInfo(id))
-        if price == nil then missing = true
-        elseif price > 0 then
+        if price == nil and GetItemInfo and itemInfo ~= GetItemInfo then price = select(11, GetItemInfo(id)) end
+        if price == nil then return 0, 0, true end
+        if type(price) == "number" and price > 0 then
           local v = price * (count or 1)
-          total = total + v
-          if quality == 0 then junk = junk + v end
+          return v, quality == 0 and v or 0, false
         end
       end
+      return 0, 0, false
+      end)
+      if ok then total = total + (v or 0); junk = junk + (j or 0); if miss then missing = true end
+      elseif not slotErr then slotErr = true; nvsErr("bolsa " .. bag .. " " .. slot, v) end
     end
   end
   return total, junk, missing
