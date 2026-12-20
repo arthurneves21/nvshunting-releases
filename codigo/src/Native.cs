@@ -29,7 +29,6 @@ namespace NvsHunting
 
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);   // 3.80
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);   // 4.25: quem está logo abaixo na pilha (GW_HWNDNEXT = 2)
         [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);   // 1.69: timer de 1 ms → animação a ~60 quadros/s sem tropeço
@@ -86,27 +85,6 @@ namespace NvsHunting
             try { foreach (var p in Process.GetProcesses()) { try { if (p.ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)) return true; } catch { } } }
             catch { return true; }
             return false;
-        }
-
-        // 4.35: a janela do WoW mesmo sem estar na frente (para ler o farol com o bot parado/pausado); minimizada = nenhuma
-        public static IntPtr AnyWow()
-        {
-            IntPtr fg = ForegroundWow(); if (fg != IntPtr.Zero) return fg;
-            try
-            {
-                foreach (var p in Process.GetProcesses())
-                {
-                    try
-                    {
-                        if (!p.ProcessName.StartsWith("Wow", StringComparison.OrdinalIgnoreCase)) continue;
-                        IntPtr h = p.MainWindowHandle;
-                        if (h != IntPtr.Zero && !Native.IsIconic(h)) return h;
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-            return IntPtr.Zero;
         }
 
         public static IntPtr ForegroundWow()

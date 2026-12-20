@@ -572,8 +572,6 @@ namespace NvsHunting
                 if (f != null)
                 {
                     Sense(f); FeedRadar(f); lastFrame = f;
-                    Beacon.PeekWallet(f);   // 4.34: ouro e valor da bolsa (farol do addon), no máx. 1 vez a cada 2 s
-                    if (Beacon.OldAddon) WarnOnce("addonvelho", "O WoW ainda está com o addon NvsBeacon antigo — digite /reload no chat do WoW (sem isso não vejo o ouro nem o valor da bolsa)", 600);   // 4.35
                     if (cfg.ObsPrints && DateTime.Now >= obsNext) ObsPrint("tela");
                     if (cfg.DeathCam) DeathCam.Feed(f, Snap, Step, RiskLive ? Risk : -1);   // 3.11: câmera de morte (últimos ~35 s)
                     if (!mainCap && deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 2.5) throw new DeadSignal();
@@ -1167,19 +1165,12 @@ namespace NvsHunting
                 Beacon.SetOpenKey(cfg.OpenBag ? cfg.KeyOpenBag : "");   // 1.94: tecla de abrir itens da bolsa (NvsNeed.lua)
                 string r = Beacon.Install();
                 MapPos bp0; double bf0;
-                var bfr = Cap();
-                bool on = Beacon.Read(bfr, out bp0, out bf0);
+                bool on = Beacon.Read(Cap(), out bp0, out bf0);
                 if (on) Log("Farol de posição ativo (addon NvsBeacon): posição e direção exatas", LogKind.Good);
                 else if (r.StartsWith("novo:")) Log("Instalei o addon NvsBeacon no WoW (" + r.Substring(5) + "). Digite /reload no chat do WoW (ou relogue) e, se precisar, marque \"Carregar AddOns desatualizados\" na tela de AddOns. Até lá uso o texto do minimapa.", LogKind.Warn);
                 else if (Beacon.ColorsOff) Log("Vejo os quadradinhos do NvsBeacon, mas as cores chegam alteradas — deixe o Gamma/Brilho/Contraste do WoW no padrão (Opções → Gráficos). Até lá uso o texto do minimapa.", LogKind.Warn);
                 else if (r.StartsWith("ok:")) Log("Addon NvsBeacon instalado mas não estou vendo os quadradinhos no canto de cima à esquerda — ele está ligado na lista de AddOns? (dê /reload)", LogKind.Warn);
                 else Log("Não achei a pasta do WoW para instalar o addon NvsBeacon. Copie a pasta " + r.Substring(7) + " para \"Interface\\AddOns\" do WoW e dê /reload.", LogKind.Warn);
-                // 4.38: na 4.35 esta linha ficou NO MEIO da sequência de "senão" acima — com o farol ok, o Iniciar mostrava avisos
-                // falsos ("não estou vendo os quadradinhos"/"instalei o addon"). Agora vem depois, separada.
-                // 4.35: o farol antigo funcionava, então ninguém pedia /reload e o WoW seguia com o addon velho (sem ouro/bolsa)
-                if (on && !Beacon.PeekWallet(bfr, true) && Beacon.OldAddon) Log(Beacon.OldAddonWhy.Substring(0, 1).ToUpper() + Beacon.OldAddonWhy.Substring(1) + " (é o que manda o ouro e o valor da bolsa)", LogKind.Warn);
-                var derr = Beacon.DiagErrors();
-                if (derr.Length > 0) Log("Erros que o addon NvsBeacon guardou (v" + (Beacon.DiagVersion ?? "?") + ", no último /reload): " + string.Join(" | ", derr), LogKind.Warn);
             }
             LoadSpellSetup();
             Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys.Select(SN).ToArray()) + " → " + SN(cfg.KeyLoop) + " (loop) · debuff que já está no mob é pulado", LogKind.Info);

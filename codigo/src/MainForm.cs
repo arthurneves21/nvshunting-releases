@@ -1562,7 +1562,6 @@ namespace NvsHunting
             double lv = bot.LevelFill;
             sb.AppendLine("📶 Nível: " + (lv >= 0 ? "<b>" + (int)(lv * 100) + "%</b> · sobe em " + E(Eta(bot.LevelEtaHours)) : "—") + (bot.LevelUps > 0 ? " · 🎉 <b>subiu " + bot.LevelUps + (bot.LevelUps == 1 ? " nível" : " níveis") + "</b>" : ""));
             sb.AppendLine((bot.Deaths > 0 ? "🔴 Mortes: <b>" + bot.Deaths + "</b>" : "💀 Mortes: 0"));
-            string wl = WalletHtml(st); if (wl != null) sb.AppendLine(wl);
             sb.AppendLine("💰 Loot: " + E(History.Money(bot.Copper)) + " · " + bot.Items + " itens" + (bot.LootMissed > 0 ? " · ⚠️ " + bot.LootMissed + " corpo(s) sem loot" : "") + (bot.BagFull ? " · 🎒 <b>BOLSA CHEIA</b>" : ""));
             Func<double, string> P = v => v >= 0 ? (int)Math.Round(v * 100) + "%" : "—";
             // vida e pet: verde ≥ 60%, amarelo ≥ 35% (vida crítica do Uivo), vermelho abaixo; mana: verde ≥ 50%, amarelo ≥ 25%
@@ -1574,20 +1573,6 @@ namespace NvsHunting
             string ex = bot.ExtraReport(); if (ex != null) sb.AppendLine("➕ Também: " + E(ex));
             sb.AppendLine("<i>Nvs Hunting v" + Program.Version + "</i>");
             return sb.ToString();
-        }
-        // 4.34 (pedido de 20/12): ouro que tenho + quanto a bolsa vende no NPC (lixo à parte) + total, lidos do farol do addon.
-        // Bot parado = ninguém lê a tela: lê agora, se o WoW está na frente. Valor velho vai com a hora em que foi lido.
-        string WalletHtml(RunState st)
-        {
-            // 4.35: pausado também não lê a tela (na 4.34 só o parado lia, e só com o WoW na frente) — agora acha a janela do WoW
-            if (st != RunState.Running && (DateTime.Now - Beacon.WalletAt).TotalSeconds > 10)
-                try { var h = Wow.AnyWow(); if (h != IntPtr.Zero) Beacon.PeekWallet(Wow.Capture(h), true); else Beacon.WalletWhy = "o WoW está fechado ou minimizado"; } catch { }
-            if (Beacon.Money < 0) return "🪙 Ouro: — <i>(" + TgReply.Esc(Beacon.WalletWhy ?? "sem leitura ainda") + ")</i>";
-            string old = (DateTime.Now - Beacon.WalletAt).TotalMinutes >= 2 ? " <i>(lido às " + Beacon.WalletAt.ToString("HH:mm") + ")</i>" : "";
-            string line = "🪙 Ouro: <b>" + History.Money(Beacon.Money) + "</b>";
-            if (Beacon.BagSell < 0) return line + " · 🎒 bolsa: <i>a soma do addon não chegou (o erro, se houver, aparece no Ao vivo depois de um /reload)</i>" + old;
-            return line + " · 🎒 bolsa vende: <b>" + History.Money(Beacon.BagSell) + "</b>" + (Beacon.BagJunk > 0 ? " (lixo " + History.Money(Beacon.BagJunk) + ")" : "")
-                + " · total: <b>" + History.Money(Beacon.Money + Beacon.BagSell) + "</b>" + old;
         }
         // estado com a bolinha da cor do app e a palavra em negrito ("🟢 <b>Caçando</b> · rota …")
         string StateHtml(RunState st)
@@ -2174,7 +2159,6 @@ namespace NvsHunting
             return ((int)Math.Round(v)).ToString();
         }
 
-        static string GoldShort(long c) { return c >= 10000 ? (c / 10000) + "o " + (c / 100 % 100) + "p" : History.Money(c); }
         static string Eta(double h) { return double.IsNaN(h) ? "—" : h >= 99 ? "muito" : h < 1 ? "~" + Math.Max(1, (int)(h * 60)) + "min" : "~" + (int)h + "h" + (h % 1 >= 0.1 ? ((int)((h % 1) * 60)).ToString("00") : ""); }
 
         string DebuffName(string key)
@@ -2214,7 +2198,6 @@ namespace NvsHunting
             int rp = bot.RoutePoint; if (rp >= 0) parts.Add("Ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
             var el = bot.Elapsed;
             if (bot.Copper > 0 || bot.Items > 0) parts.Add(History.Money(bot.Copper) + " · " + bot.Items + " it.");
-            if (Beacon.Money >= 0) parts.Add("tenho " + GoldShort(Beacon.Money + Math.Max(0, Beacon.BagSell)));   // 4.34: ouro + o que a bolsa vende
             if (bot.Deaths > 0) parts.Add(bot.Deaths + (bot.Deaths == 1 ? " morte" : " mortes"));
             float sx = 24;
             if (bot.BagFull)
@@ -3013,7 +2996,6 @@ namespace NvsHunting
             var parts = new List<string>();
             int rp = bot.RoutePoint; if (rp >= 0) parts.Add("Ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
             if (bot.Copper > 0 || bot.Items > 0) parts.Add(History.Money(bot.Copper) + " · " + bot.Items + " it.");
-            if (Beacon.Money >= 0) parts.Add("tenho " + GoldShort(Beacon.Money + Math.Max(0, Beacon.BagSell)));   // 4.34: ouro + o que a bolsa vende
             if (bot.Deaths > 0) parts.Add(bot.Deaths + (bot.Deaths == 1 ? " morte" : " mortes"));
             string sub = parts.Count == 0 ? (st == RunState.Stopped ? "F9 inicia · F10 para" : "começando…") : string.Join(" · ", parts.ToArray());
             if (bot.BagFull) sub = "BOLSA CHEIA · " + sub;
@@ -3683,7 +3665,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.38";
+        public const string Version = "4.39";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
