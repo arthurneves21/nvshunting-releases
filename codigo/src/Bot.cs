@@ -991,14 +991,6 @@ namespace NvsHunting
                     // ele seguia para o próximo ponto com mobs atrás, puxava mais e morria
                     if (RouteActive && FightNearby(f)) { EngageNearby(f); continue; }
                     if (Idle(f)) continue;
-                    // 4.38: rota ligada que não começou (sem posição no Iniciar) — antes ficava desligada a caçada inteira
-                    // (caçava parado e só olhava em volta); agora religa assim que conseguir ler onde estou
-                    if (!routeReload && cfg.RouteOn && !cfg.OnlyDefend && routePts.Count == 0 && DateTime.Now >= routeRetryAt && ParseRoute(cfg.Route).Count > 0)
-                    {
-                        routeRetryAt = DateTime.Now.AddSeconds(20);
-                        var rp0 = PosNow();
-                        if (rp0.HasValue) { home = rp0; Log("Rota: voltei a saber onde estou (" + rp0.Value + ") — ligo a rota", LogKind.Good); StartRoute(); continue; }
-                    }
                     if (routeReload)
                     {
                         routeReload = false;
@@ -1178,17 +1170,16 @@ namespace NvsHunting
                 var bfr = Cap();
                 bool on = Beacon.Read(bfr, out bp0, out bf0);
                 if (on) Log("Farol de posição ativo (addon NvsBeacon): posição e direção exatas", LogKind.Good);
-                // 4.35: o farol antigo funcionava, então ninguém pedia /reload e o WoW seguia com o addon velho (sem ouro/bolsa)
-                // 4.38 (20/12: "parou de andar pela rota, só olha em volta"): o /reload automático da 4.36 saiu do Iniciar — ele recarregava
-                // o WoW bem na hora de ler o ponto inicial e ligar a rota. Agora só avisa (e diz o que está na pasta do WoW).
-                if (on && !Beacon.PeekWallet(bfr, true) && Beacon.OldAddon)
-                    Log(Beacon.OldAddonWhy.Substring(0, 1).ToUpper() + Beacon.OldAddonWhy.Substring(1) + " para ver o ouro e a bolsa — " + Beacon.InstalledInfo(), LogKind.Warn);
-                var derr = Beacon.DiagErrors();
-                if (derr.Length > 0) Log("Erros que o addon NvsBeacon guardou (v" + (Beacon.DiagVersion ?? "?") + ", no último /reload): " + string.Join(" | ", derr), LogKind.Warn);
                 else if (r.StartsWith("novo:")) Log("Instalei o addon NvsBeacon no WoW (" + r.Substring(5) + "). Digite /reload no chat do WoW (ou relogue) e, se precisar, marque \"Carregar AddOns desatualizados\" na tela de AddOns. Até lá uso o texto do minimapa.", LogKind.Warn);
                 else if (Beacon.ColorsOff) Log("Vejo os quadradinhos do NvsBeacon, mas as cores chegam alteradas — deixe o Gamma/Brilho/Contraste do WoW no padrão (Opções → Gráficos). Até lá uso o texto do minimapa.", LogKind.Warn);
                 else if (r.StartsWith("ok:")) Log("Addon NvsBeacon instalado mas não estou vendo os quadradinhos no canto de cima à esquerda — ele está ligado na lista de AddOns? (dê /reload)", LogKind.Warn);
                 else Log("Não achei a pasta do WoW para instalar o addon NvsBeacon. Copie a pasta " + r.Substring(7) + " para \"Interface\\AddOns\" do WoW e dê /reload.", LogKind.Warn);
+                // 4.38: na 4.35 esta linha ficou NO MEIO da sequência de "senão" acima — com o farol ok, o Iniciar mostrava avisos
+                // falsos ("não estou vendo os quadradinhos"/"instalei o addon"). Agora vem depois, separada.
+                // 4.35: o farol antigo funcionava, então ninguém pedia /reload e o WoW seguia com o addon velho (sem ouro/bolsa)
+                if (on && !Beacon.PeekWallet(bfr, true) && Beacon.OldAddon) Log(Beacon.OldAddonWhy.Substring(0, 1).ToUpper() + Beacon.OldAddonWhy.Substring(1) + " (é o que manda o ouro e o valor da bolsa)", LogKind.Warn);
+                var derr = Beacon.DiagErrors();
+                if (derr.Length > 0) Log("Erros que o addon NvsBeacon guardou (v" + (Beacon.DiagVersion ?? "?") + ", no último /reload): " + string.Join(" | ", derr), LogKind.Warn);
             }
             LoadSpellSetup();
             Log("Sequência de ataque: " + string.Join(" → ", OpenerKeys.Select(SN).ToArray()) + " → " + SN(cfg.KeyLoop) + " (loop) · debuff que já está no mob é pulado", LogKind.Info);
@@ -2423,7 +2414,7 @@ namespace NvsHunting
             if (!cfg.RouteOn) return;
             var pts = ParseRoute(cfg.Route);
             if (pts.Count == 0) { Log("Rota ligada mas sem pontos — marque com F12 dentro do WoW (fico caçando aqui)", LogKind.Warn); return; }
-            if (!home.HasValue) { Log("Rota: não sei onde estou agora (sem farol nem coordenadas) — caço aqui e tento ligar a rota de novo a cada 20 s", LogKind.Warn); return; }
+            if (!home.HasValue) { Log("Rota: não sei onde estou (sem farol nem coordenadas) — rota desligada nesta caçada", LogKind.Warn); return; }
             if (cfg.OnlyDefend) { Log("Rota: no modo \"Só se defender\" eu não ando pela rota", LogKind.Info); return; }
             // 2.01: a rota começa num ponto marcado (não onde apertou Iniciar) — 2.16: o mais perto
             routePts.AddRange(pts);
@@ -2450,7 +2441,6 @@ namespace NvsHunting
         // F12/apagar/limpar/mover ponto ou ligar a rota com o bot rodando não valia — ele seguia os pontos antigos
         // (e o mapa/barra mostravam "ponto 5 de 3"). Agora a tela avisa e o bot recarrega fora de luta.
         volatile bool routeReload;
-        DateTime routeRetryAt = DateTime.MinValue;   // 4.38
         public void ReloadRoute() { if (state != RunState.Stopped) routeReload = true; }
 
         void NextWaypoint()
