@@ -1181,7 +1181,16 @@ namespace NvsHunting
             if (StoneCount(Cap()) < 0 && !string.IsNullOrEmpty(cfg.KeyMakeStone) && !string.IsNullOrEmpty(cfg.KeyStone))
             { stoneHave = false; makeStoneNext = DateTime.MinValue; Log("Não consigo ler o número da Pedra de Vida no botão " + cfg.KeyStone + " — vou criar uma (se já tiver, o WoW avisa e eu sigo)", LogKind.Info); }
             CheckKeyClash();
-            if (cfg.HasPetSlot) { ReadShards(Cap()); Log(Shards >= 0 ? "Fragmentos de alma: " + Shards + "/" + MaxShards + " (número em cima do botão do pet)" : "Não consegui ler o número de almas em cima do botão do pet (marcado com F8)", Shards >= 0 ? LogKind.Good : LogKind.Info); }
+            // 4.49 (Regra 27): as almas vêm do addon (não precisa mais do F8); sem o addon novo, do número em cima do botão do pet
+            if (cfg.HasPetSlot || (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && finisherName.IndexOf("alma", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                var fs = Cap(); int ad = Beacon.Souls(fs);
+                ReadShards(fs);
+                if (ad >= 0) Log("Fragmentos de alma: " + Shards + "/" + MaxShards + " (contados pelo addon)", LogKind.Good);
+                else if (Shards >= 0) Log("Fragmentos de alma: " + Shards + "/" + MaxShards + " (número em cima do botão do pet)", LogKind.Good);
+                else Log(ad == -1 ? "O addon não achou nas barras um botão de magia que gasta alma (Evocar Súcubo, Criar Pedra de Vida) — sem o número de almas, não uso Drenar Alma"
+                                  : "Não consegui ler o número de almas — se o WoW ainda está com o addon antigo, digite /reload no chat do WoW (o addon novo conta as almas)", LogKind.Info);
+            }
             if (WinOcr.Available || Beacon.Active)
             {
                 home = ReadPos(5);
@@ -4065,6 +4074,9 @@ namespace NvsHunting
 
         void ReadShards(Frame f)
         {
+            // 4.49 (Regra 27): primeiro o addon (número exato, não precisa do F8); sem ele, o número em cima do botão do pet por imagem
+            int s = Beacon.Souls(f);
+            if (s >= 0) { AcceptShards(s); return; }
             if (!cfg.HasPetSlot) return;
             int n = GameText.ReadButtonCount(f, cfg.PetSlotX, cfg.PetSlotY);
             if (n >= 0) AcceptShards(n);
@@ -4073,7 +4085,7 @@ namespace NvsHunting
         // 3.20: as almas só caem quando algo gasta (Pedra de Vida, invocar pet, você usando no jogo). Uma leitura que cai
         // mais de 1 de repente (14 → 4: o OCR perdeu o "1") é ignorada até se repetir em 3 leituras com 10 s+ entre a 1ª e a última.
         int lowRead = -1, lowCount; DateTime lowSince;
-        void AcceptShards(int n)
+        void AcceptShards(int n)   // 4.49: o número do addon também passa por aqui — uma queda de repente (logo depois de um /reload) não vale na hora
         {
             if (Shards >= 0 && n < Shards - 1)
             {
@@ -4232,17 +4244,20 @@ namespace NvsHunting
             // 2.17: bug de 08/12 "não está respeitando o limite de 14 almas, temos 15": sem conseguir ler o número ele
             // drenava a cada 3 mobs às cegas, e a última leitura podia estar velha. Agora lê de novo na hora (2 leituras
             // iguais) e, sem leitura, NÃO drena.
-            int a = -1, b = -1;
-            if (cfg.HasPetSlot)
+            // 4.49 (Regra 27): com o addon novo o número vem exato do farol, na hora; sem ele, as 2 leituras por imagem de antes
+            var f0 = Cap(); int a = -1, b = -1, ad = Beacon.Souls(f0);
+            if (ad >= 0) { AcceptShards(ad); a = ad; }
+            else if (cfg.HasPetSlot)
             {
-                a = GameText.ReadButtonCount(Cap(), cfg.PetSlotX, cfg.PetSlotY);
+                a = GameText.ReadButtonCount(f0, cfg.PetSlotX, cfg.PetSlotY);
                 b = GameText.ReadButtonCount(Cap(), cfg.PetSlotX, cfg.PetSlotY);
+                if (a >= 0 || b >= 0) AcceptShards(Math.Max(a, b));   // leituras diferentes: fica com a maior (mais seguro)
             }
-            if (a >= 0 || b >= 0) AcceptShards(Math.Max(a, b));   // leituras diferentes: fica com a maior (mais seguro)
             if (Shards < 0 || (a < 0 && b < 0))
             {
-                WarnOnce("shardsunk", cfg.HasPetSlot ? "Não consegui ler quantas almas tenho (número em cima do botão do pet) — não uso Drenar Alma às cegas"
-                                                     : "Para o Drenar Alma respeitar o máximo de " + MaxShards + " almas, marque o botão do pet (mouse em cima + F8)", 300);
+                WarnOnce("shardsunk", ad == -1 ? "O addon não achou nas barras um botão de magia que gasta alma (Evocar Súcubo, Criar Pedra de Vida) — sem saber quantas almas tenho, não uso Drenar Alma às cegas"
+                                    : cfg.HasPetSlot ? "Não consegui ler quantas almas tenho (nem pelo addon, nem em cima do botão do pet) — não uso Drenar Alma às cegas. Se o WoW ainda está com o addon antigo, digite /reload no chat do WoW"
+                                                     : "Para o Drenar Alma respeitar o máximo de " + MaxShards + " almas, digite /reload no WoW (o addon novo conta as almas) ou marque o botão do pet (mouse em cima + F8)", 300);
                 return false;
             }
             // 3.20: o Drenar Alma é canalizado e o número só sobe no fim — com 13 lidas e um mob ainda morrendo com o

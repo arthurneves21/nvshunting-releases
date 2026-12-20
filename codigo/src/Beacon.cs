@@ -27,7 +27,7 @@ namespace NvsHunting
         public const string Lua = @"-- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = ""4.45"", errs = {}, step = ""inicio"" }
+NvsDiag = { v = ""4.49"", errs = {}, step = ""inicio"" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. "": "" .. tostring(e) end end
 NvsErr = nvsErr
 -- 4.42: evento que este WoW não conhece dá erro e para o arquivo inteiro — registra em pcall
@@ -54,9 +54,10 @@ B:SetFrameLevel(9999)
 B:SetPoint(""TOPLEFT"", UIParent, ""TOPLEFT"", 0, 0)
 local sq = {}
 -- 4.34: 12 quadradinhos — 1–5 como antes; 6 = marca ciano; 7–8 ouro que tenho; 9–10 quanto a bolsa vende no NPC; 11–12 só o lixo
--- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..78 px, antes da régua do app (110+).
+-- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..90 px (com os 15), antes da régua do app (110+).
 -- 4.45: 13 = espaços da bolsa (total no byte alto, livres no baixo) para o Status do Telegram
-local NSQ = 13
+-- 4.49: 14 e 15 = almas (Regra 27): 165 no byte alto e o número no baixo; 90 e 255 menos o número (um confere o outro; 255 = não sei)
+local NSQ = 15
 for i = 1, NSQ do sq[i] = B:CreateTexture(nil, ""OVERLAY"") end
 local function setc(t, r, g, b) if t.SetColorTexture then t:SetColorTexture(r / 255, g / 255, b / 255, 1) else t:SetTexture(r / 255, g / 255, b / 255, 1) end end
 local function layout()
@@ -88,9 +89,25 @@ layout()
 setc(sq[1], 255, 0, 255)
 setc(sq[6], 0, 255, 255)
 NvsDiag.step = ""farol""
-local acc, lay = 0, 0
+-- 4.49 (Regra 27, 20/12): quantas almas eu tenho = o número que o WoW desenha nos botões de MAGIA com reagente (Evocar Súcubo,
+-- Criar Pedra de Vida...): o mesmo que o app tentava ler por imagem em cima do botão do pet, e que desde 19/12 a imagem não lê (o
+-- rosto do ícone encosta no ""16""). Botão de item ou de macro fica de fora. Números diferentes: vale o que aparece em mais da metade
+-- desses botões; nenhum botão assim, ou sem maioria = 255 (não sei: o app não inventa número). Conta 1 vez por segundo, em pcall.
+local souls, soulErr = 255, false
+local function soulShards()
+  local cnt, n = {}, 0
+  for a = 1, 120 do
+    if HasAction(a) and GetActionInfo(a) == ""spell"" then
+      local c = GetActionCount(a) or 0
+      if IsConsumableAction(a) or c > 0 then cnt[c] = (cnt[c] or 0) + 1; n = n + 1 end
+    end
+  end
+  for c, k in pairs(cnt) do if k * 2 > n then return math.max(0, math.min(254, math.floor(c))) end end
+  return 255
+end
+local acc, lay, sAcc = 0, 0, 1
 B:SetScript(""OnUpdate"", function(self, el)
-  acc = acc + el; lay = lay + el
+  acc = acc + el; lay = lay + el; sAcc = sAcc + el
   if lay > 2 then lay = 0; layout() end
   if acc < 0.05 then return end
   acc = 0
@@ -110,6 +127,12 @@ B:SetScript(""OnUpdate"", function(self, el)
   put32(sq[7], sq[8], GetMoney and GetMoney() or nil)
   put32(sq[9], sq[10], NvsWallet.sell); put32(sq[11], sq[12], NvsWallet.junk)
   if NvsWallet.tot then raw16(sq[13], NvsWallet.tot * 256 + NvsWallet.free) else setc(sq[13], 0, 0, 0) end
+  if sAcc >= 1 then
+    sAcc = 0
+    local ok, v = pcall(soulShards)
+    if ok then souls = v else souls = 255; if not soulErr then soulErr = true; nvsErr(""almas"", v) end end
+  end
+  raw16(sq[14], 165 * 256 + souls); raw16(sq[15], 90 * 256 + 255 - souls)
 end)
 
 local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
@@ -515,6 +538,35 @@ NvsDiag.step = ""fim""
         public static int BagSlotsRaw = -1; public static DateTime BagSlotsAt = DateTime.MinValue;
         public static int BagTotal { get { int r = BagSlotsRaw; return r < 0 ? -1 : r / 256; } }
         public static int BagFree { get { int r = BagSlotsRaw; return r < 0 ? -1 : r % 256; } }
+        // 4.49 (Regra 27): almas pelo 14º e 15º quadradinhos (o addon conta o número dos botões de magia com reagente). O 14º traz 165 e o
+        // número; o 15º, 90 e 255 menos o número: só vale com os dois certos — com o addon antigo ali fica o mundo do jogo, e uma cor
+        // qualquer não pode virar número de almas (o bot passaria do máximo que ele escolheu). -2 = sem leitura (addon antigo, algo
+        // cobrindo), -1 = o addon não sabe (nenhum botão de magia com reagente, ou números sem maioria), 0..254 = quantas almas.
+        public const int SoulTagA = 165, SoulTagB = 90;
+        public static int Souls(Frame f)
+        {
+            if (f == null || f.W < 100 || f.H < 10 || !Magenta(f.Get(1, 1))) return -2;
+            int w = 1;
+            while (w < 40 && Magenta(f.Get(w, 1))) w++;
+            if (w < 3 || 15 * w >= f.W) return -2;
+            int cy = Math.Max(1, w / 2);
+            int[] xo = { w / 2, Math.Max(1, w / 4), Math.Min(w - 2, w - w / 4) };
+            for (int k = 0; k < w; k++)
+            {
+                int yy = k == 0 ? cy : (k <= cy ? cy - k : k);
+                if (yy < 0 || yy >= w || yy >= f.H) continue;
+                foreach (int ox in xo)
+                {
+                    int c6 = f.Get(5 * w + ox, yy);
+                    if (!(Frame.R(c6) < 25 && Frame.G(c6) > 235 && Frame.B(c6) > 235)) continue;   // marca ciano: farol novo e inteiro nesta linha
+                    int h1, n, h2, m;
+                    if (!DecRaw(f.Get(13 * w + ox, yy), out h1, out n) || !DecRaw(f.Get(14 * w + ox, yy), out h2, out m)) continue;
+                    if (h1 != SoulTagA || h2 != SoulTagB || n + m != 255) continue;
+                    return n == 255 ? -1 : n;
+                }
+            }
+            return -2;
+        }
         // 4.35: por que a última leitura não deu (vai no Status do Telegram quando o ouro não aparece)
         public static string WalletWhy = "o app ainda não olhou o canto da tela do WoW";
         public static bool OldAddon { get { return WalletWhy == OldAddonWhy; } }
@@ -578,7 +630,7 @@ NvsDiag.step = ""fim""
         {
             var sb = new System.Text.StringBuilder("q=" + w + "px");
             int cy = Math.Max(1, w / 2);
-            for (int i = 0; i < 13; i++)
+            for (int i = 0; i < 15; i++)   // 4.49: 15 com as almas
             {
                 int c = f.Get(i * w + w / 2, cy), c1 = f.Get(i * w + w / 2, 1);
                 sb.Append(i == 0 ? " " : " ").Append((i + 1) + ":" + (c & 0xFFFFFF).ToString("X6"));

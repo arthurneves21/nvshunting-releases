@@ -1,7 +1,7 @@
 -- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = "4.45", errs = {}, step = "inicio" }
+NvsDiag = { v = "4.49", errs = {}, step = "inicio" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. ": " .. tostring(e) end end
 NvsErr = nvsErr
 -- 4.42: evento que este WoW não conhece dá erro e para o arquivo inteiro — registra em pcall
@@ -28,9 +28,10 @@ B:SetFrameLevel(9999)
 B:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
 local sq = {}
 -- 4.34: 12 quadradinhos — 1–5 como antes; 6 = marca ciano; 7–8 ouro que tenho; 9–10 quanto a bolsa vende no NPC; 11–12 só o lixo
--- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..78 px, antes da régua do app (110+).
+-- (cada número em cobre, 32 bits em 2 quadradinhos de 16). Ficam em 0..90 px (com os 15), antes da régua do app (110+).
 -- 4.45: 13 = espaços da bolsa (total no byte alto, livres no baixo) para o Status do Telegram
-local NSQ = 13
+-- 4.49: 14 e 15 = almas (Regra 27): 165 no byte alto e o número no baixo; 90 e 255 menos o número (um confere o outro; 255 = não sei)
+local NSQ = 15
 for i = 1, NSQ do sq[i] = B:CreateTexture(nil, "OVERLAY") end
 local function setc(t, r, g, b) if t.SetColorTexture then t:SetColorTexture(r / 255, g / 255, b / 255, 1) else t:SetTexture(r / 255, g / 255, b / 255, 1) end end
 local function layout()
@@ -62,9 +63,25 @@ layout()
 setc(sq[1], 255, 0, 255)
 setc(sq[6], 0, 255, 255)
 NvsDiag.step = "farol"
-local acc, lay = 0, 0
+-- 4.49 (Regra 27, 20/12): quantas almas eu tenho = o número que o WoW desenha nos botões de MAGIA com reagente (Evocar Súcubo,
+-- Criar Pedra de Vida...): o mesmo que o app tentava ler por imagem em cima do botão do pet, e que desde 19/12 a imagem não lê (o
+-- rosto do ícone encosta no "16"). Botão de item ou de macro fica de fora. Números diferentes: vale o que aparece em mais da metade
+-- desses botões; nenhum botão assim, ou sem maioria = 255 (não sei: o app não inventa número). Conta 1 vez por segundo, em pcall.
+local souls, soulErr = 255, false
+local function soulShards()
+  local cnt, n = {}, 0
+  for a = 1, 120 do
+    if HasAction(a) and GetActionInfo(a) == "spell" then
+      local c = GetActionCount(a) or 0
+      if IsConsumableAction(a) or c > 0 then cnt[c] = (cnt[c] or 0) + 1; n = n + 1 end
+    end
+  end
+  for c, k in pairs(cnt) do if k * 2 > n then return math.max(0, math.min(254, math.floor(c))) end end
+  return 255
+end
+local acc, lay, sAcc = 0, 0, 1
 B:SetScript("OnUpdate", function(self, el)
-  acc = acc + el; lay = lay + el
+  acc = acc + el; lay = lay + el; sAcc = sAcc + el
   if lay > 2 then lay = 0; layout() end
   if acc < 0.05 then return end
   acc = 0
@@ -84,6 +101,12 @@ B:SetScript("OnUpdate", function(self, el)
   put32(sq[7], sq[8], GetMoney and GetMoney() or nil)
   put32(sq[9], sq[10], NvsWallet.sell); put32(sq[11], sq[12], NvsWallet.junk)
   if NvsWallet.tot then raw16(sq[13], NvsWallet.tot * 256 + NvsWallet.free) else setc(sq[13], 0, 0, 0) end
+  if sAcc >= 1 then
+    sAcc = 0
+    local ok, v = pcall(soulShards)
+    if ok then souls = v else souls = 255; if not soulErr then soulErr = true; nvsErr("almas", v) end end
+  end
+  raw16(sq[14], 165 * 256 + souls); raw16(sq[15], 90 * 256 + 255 - souls)
 end)
 
 local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots

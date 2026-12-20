@@ -3765,7 +3765,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.48";
+        public const string Version = "4.49";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

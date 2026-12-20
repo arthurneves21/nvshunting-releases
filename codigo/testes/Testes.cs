@@ -117,6 +117,9 @@ namespace NvsHunting
                 d("rotulos", Enumerable.Range(0, 12).Select(i => (object)Vision.LabelRedCount(f, false, i)).ToArray());
                 MapPos mp; double graus; bool leu = Beacon.Read(f, out mp, out graus);
                 d("farol", leu ? mp + " " + Txt(graus) : "nada");
+                // 4.49 (Regra 27): nenhum quadro real tem o addon novo — as almas têm que dar "sem leitura" (-2), nunca um número
+                var mAlmas = typeof(Beacon).GetMethod("Souls", BF);
+                if (mAlmas != null) { int al = (int)mAlmas.Invoke(null, new object[] { f }); Ok(al == -2, n + ": o farol antigo deu almas = " + al); }
                 d("nome do alvo", Le(typeof(GameText), "ReadTargetName", f)); d("coordenadas", Le(typeof(GameText), "ReadCoords", f));
                 d("saque", Le(typeof(GameText), "ReadLootLines", f)); d("texto do erro", Le(typeof(GameText), "ReadErrorText", f));
             }
@@ -182,6 +185,39 @@ namespace NvsHunting
             var sem = Abrir(Path.Combine(dados, "quadros", "buff_ausente.png"));
             b = BotParado(out log); Palco.Fonte = () => sem; Roda(b, 9);
             Ok(Palco.Apertou(key), "buff acabou de verdade: não renovou");
+
+            // 4.49 (Regra 27): o Drenar Alma pelo número de almas do addon. Com o máximo dele (16) não drena; com 1 a menos drena, a não ser
+            // que o último Drenar tenha sido há menos de 20 s; queda grande de repente não vale na hora; addon antigo com o número do pet
+            // ilegível, ou o addon sem saber = não drena às cegas
+            if (typeof(Beacon).GetMethod("Souls", BF) != null)
+            {
+                Func<int, Frame> farol = n =>   // tela de mentira com o farol; n = almas, -1 = o addon não sabe (255), -2 = addon antigo (13 quadradinhos)
+                {
+                    int fw = 1920, fh = 1080, q = 6; var px = new int[fw * fh];
+                    for (int i = 0; i < px.Length; i++) px[i] = unchecked((int)0xFF304050);
+                    Func<int, int, int> cor = (hi, lo) => unchecked((int)0xFF000000) | (hi << 16) | (lo << 8) | ((hi * 7 + lo * 13 + 101) % 256);
+                    var sqc = new List<int> { unchecked((int)0xFFFF00FF), cor(0, 0), cor(0, 0), cor(0, 0), cor(0, 0), unchecked((int)0xFF00FFFF), cor(0, 10), cor(206, 168), cor(0, 1), cor(201, 140), cor(0, 0), cor(37, 128), cor(18, 9) };
+                    if (n != -2) { int v = n < 0 ? 255 : n; sqc.Add(cor(165, v)); sqc.Add(cor(90, 255 - v)); }
+                    for (int s = 0; s < sqc.Count; s++) for (int y = 0; y < q; y++) for (int x = 0; x < q; x++) px[y * fw + s * q + x] = sqc[s];
+                    return new Frame(fw, fh, px, 0, 0);
+                };
+                b = BotParado(out log); Por(b, "finisherName", "Drenar Alma");
+                int max = (int)b.GetType().GetProperty("MaxShards", BF).GetValue(b, null);
+                var quer = b.GetType().GetMethod("SoulWanted", BF); var leAlmas = b.GetType().GetMethod("ReadShards", BF);
+                // a tela de mentira não tem barra de vida nem de mana (= morto para o bot): zera o "morto desde" antes de cada pergunta
+                Func<Frame, bool> drena = fq => { Palco.Fonte = () => fq; Por(b, "deadSince", DateTime.MaxValue); return (bool)quer.Invoke(b, null); };
+                var fMenos = farol(max - 1);
+                Ok(!drena(farol(max)) && b.Shards == max, "almas: com " + max + " (o máximo) ia usar Drenar Alma (leu " + b.Shards + ")");
+                Por(b, "lastDrainAt", DateTime.MinValue);
+                Ok(drena(fMenos) && b.Shards == max - 1, "almas: com " + (max - 1) + " não ia usar Drenar Alma (leu " + b.Shards + ")");
+                Por(b, "lastDrainAt", DateTime.Now.AddSeconds(-5));
+                Ok(!drena(fMenos), "almas: com " + (max - 1) + " e um Drenar Alma há 5 s ia drenar de novo (passaria do máximo)");
+                Por(b, "lastDrainAt", DateTime.MinValue);
+                int baixo = Math.Max(0, max - 6); leAlmas.Invoke(b, new object[] { farol(baixo) });
+                Ok(b.Shards == max - 1, "almas: uma queda de " + (max - 1) + " para " + baixo + " de repente valeu na hora (" + b.Shards + ")");
+                Ok(!drena(farol(-2)), "almas: addon antigo e o número do pet ilegível — e mesmo assim ia drenar");
+                Ok(!drena(farol(-1)), "almas: o addon não sabe (255) — e mesmo assim ia drenar");
+            }
         }
 
         // ---------- 3. teclas e ajustes ----------
@@ -234,7 +270,9 @@ namespace NvsHunting
             var L = luaL_newstate(); luaL_openlibs(L); lua_pushcclosure(L, f, 0); lua_setfield(L, -10002, "anota"); lua_pushstring(L, "embutido.lua"); lua_setfield(L, -10002, "FILE");
             bool rodou = luaL_loadfile(L, "wow_simulado.lua") == 0 && lua_pcall(L, 0, 0, 0) == 0;
             Ok(rodou, "o WoW simulado parou: " + (rodou ? "" : LuaTxt(L, -1))); GC.KeepAlive(f);
-            foreach (var kv in new Dictionary<string, string> { { "carregou", "true" }, { "passo", "fim" }, { "ouro", "708264" }, { "bolsa", "117100" }, { "lixo", "9600" }, { "conferencia", "true" }, { "espacos", "9 de 18" }, { "espacos_conf", "true" } })
+            foreach (var kv in new Dictionary<string, string> { { "carregou", "true" }, { "passo", "fim" }, { "ouro", "708264" }, { "bolsa", "117100" }, { "lixo", "9600" }, { "conferencia", "true" }, { "espacos", "9 de 18" }, { "espacos_conf", "true" },
+                // 4.49 (Regra 27): almas pelos botões de magia com reagente; sem maioria, sem botão ou com erro = 255 (não sei) e o farol continua
+                { "almas", "16" }, { "almas_sem_maioria", "255" }, { "almas_erro", "255" }, { "ouro_no_erro", "708264" }, { "almas_diag", "true" }, { "almas_volta", "16" }, { "almas_zero", "0" }, { "almas_sem_botao", "255" } })
             { string v; r.TryGetValue(kv.Key, out v); Ok(v == kv.Value, "addon: " + kv.Key + " = " + v + " (certo: " + kv.Value + ")"); }
             // 4.45: o app lê o 13º quadradinho (espaços da bolsa); sem ele (addon antigo) não inventa número
             Func<int, int, int> cor = (hi, lo) => unchecked((int)0xFF000000) | (hi << 16) | (lo << 8) | ((hi * 7 + lo * 13 + 101) % 256);
@@ -250,6 +288,33 @@ namespace NvsHunting
                 Ok(Beacon.Money == 708264, "app: ouro lido do farol = " + Beacon.Money + " (certo: 708264)");
                 string esp = fFree.GetValue(null, null) + " de " + fTot.GetValue(null, null), certo = com13 ? "9 de 18" : "-1 de -1";
                 Ok(esp == certo, "app: espaços da bolsa " + (com13 ? "com" : "sem") + " o 13º quadradinho = " + esp + " (certo: " + certo + ")");
+            }
+            // 4.49 (Regra 27): o app lê as almas no 14º e 15º quadradinhos — só com os dois certos. Addon antigo, marca faltando ou cor
+            // qualquer = sem número: um número errado faria o Drenar Alma passar do máximo dele
+            var mSouls = typeof(Beacon).GetMethod("Souls", BF);   // a versão publicada (comparação) ainda não tem
+            if (mSouls != null)
+            {
+                int fw = 400, fh = 300, q = 6, fundo = unchecked((int)0xFF304050); var px = new int[fw * fh];
+                for (int i = 0; i < px.Length; i++) px[i] = fundo;
+                var fr = new Frame(fw, fh, px, 0, 0);
+                Action<int, int> pinta = (s, c) => { for (int y = 0; y < q; y++) for (int x = 0; x < q; x++) px[y * fw + s * q + x] = c; };
+                int[] base13 = { unchecked((int)0xFFFF00FF), cor(0, 0), cor(0, 0), cor(0, 0), cor(0, 0), unchecked((int)0xFF00FFFF), cor(0, 10), cor(206, 168), cor(0, 1), cor(201, 140), cor(0, 0), cor(37, 128), cor(18, 9) };
+                for (int s = 0; s < base13.Length; s++) pinta(s, base13[s]);
+                Func<int, int, int> le = (c14, c15) => { pinta(13, c14); pinta(14, c15); return (int)mSouls.Invoke(null, new object[] { fr }); };
+                int chkErrado = unchecked((int)0xFF000000) | (165 << 16) | (16 << 8) | ((165 * 7 + 16 * 13 + 101 + 20) % 256);
+                foreach (var t in new[] {
+                    new { a = cor(165, 16), b = cor(90, 239), certo = 16, oque = "16 almas" }, new { a = cor(165, 15), b = cor(90, 240), certo = 15, oque = "15 almas" },
+                    new { a = cor(165, 0), b = cor(90, 255), certo = 0, oque = "nenhuma alma" }, new { a = cor(165, 255), b = cor(90, 0), certo = -1, oque = "addon sem saber (255)" },
+                    new { a = fundo, b = fundo, certo = -2, oque = "addon antigo (o jogo no lugar dos quadradinhos)" }, new { a = cor(165, 16), b = cor(90, 238), certo = -2, oque = "os dois quadradinhos não batem" },
+                    new { a = cor(164, 16), b = cor(90, 239), certo = -2, oque = "marca errada no 14º" }, new { a = cor(165, 16), b = cor(91, 239), certo = -2, oque = "marca errada no 15º" },
+                    new { a = chkErrado, b = cor(90, 239), certo = -2, oque = "conferência errada no 14º" } })
+                { int v = le(t.a, t.b); Ok(v == t.certo, "app: almas com " + t.oque + " = " + v + " (certo: " + t.certo + ")"); }
+                pinta(5, unchecked((int)0xFF000000));
+                Ok(le(cor(165, 16), cor(90, 239)) == -2, "app: farol sem a marca ciano deu número de almas");
+                pinta(5, base13[5]);
+                var rnd = new Random(449); int falsos = 0;
+                for (int i = 0; i < 20000; i++) if (le(rnd.Next() | unchecked((int)0xFF000000), rnd.Next() | unchecked((int)0xFF000000)) >= 0) falsos++;
+                Ok(falsos == 0, "app: cor qualquer nos quadradinhos 14/15 virou número de almas " + falsos + " vez(es) em 20000");
             }
         }
 
