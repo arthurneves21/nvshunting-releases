@@ -53,6 +53,7 @@ namespace NvsHunting
         public int Items, Deaths;      // itens saqueados; mortes
         public int LootMissed;         // kills em que nem a conferência achou loot entrando no chat
         bool lootConfirmed;
+        readonly object bagGate = new object();
         public bool BagFull;           // o WoW disse que a bolsa está cheia → para de lotear
         DateTime huntStart; DateTime nextHistorySave;
         public volatile string Step = "Parado";
@@ -5728,9 +5729,14 @@ namespace NvsHunting
                         string e = GameText.ReadErrorText(f).ToLowerInvariant();
                         if (e.Contains("chei") || e.Contains("espaço") || e.Contains("espaco"))
                         {
-                            BagFull = true;
-                            Log("Bolsa cheia! Parei de pegar loot — a caçada segue só pela EXP.", LogKind.Warn);
-                            RaiseAlert("Bolsa cheia no WoW — o bot parou de pegar loot.");
+                            // 4.33 (pedido de 20/12: "1 aviso se bolsa cheia"): só na 1ª vez da caçada — dois fios de loot ao mesmo tempo
+                            // podiam ler o erro juntos e avisar duas vezes
+                            bool first; lock (bagGate) { first = !BagFull; BagFull = true; }
+                            if (first)
+                            {
+                                Log("Bolsa cheia! Parei de pegar loot — a caçada segue só pela EXP.", LogKind.Warn);
+                                RaiseAlert("Bolsa cheia no WoW — o bot parou de pegar loot.");
+                            }
                         }
                     }
                     var now = GameText.ChatInk(f);

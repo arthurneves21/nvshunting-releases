@@ -790,11 +790,12 @@ namespace NvsHunting
             bot.OnAlarm += Alarm;
             // 4.31: avisos e comandos pelo Telegram (no lugar do e-mail da 4.23–4.25)
             telegram = new TelegramLink(cfg, TelegramCommand, AddLog);
-            bot.OnStopped += m => TellStopped("🛑 O bot parou: " + m, true);
+            // 4.33 (pedido de 20/12: "quero aviso se morrer"): a morte tem aviso próprio, com tela e estatísticas (antes vinha como "O bot parou")
+            bot.OnStopped += m => TellStopped(m.StartsWith("Seu personagem morreu") ? "💀 MORREU — " + m + " O bot parou." : "🛑 O bot parou: " + m, true);
             bot.OnAlert += m =>
             {
                 if (m.StartsWith("Subiu de nível")) telegram.Notify(new TgReply { Text = "🎉 <b>Subiu de nível!</b>\n\n" + HuntStatusText(), Photo = WowShot(), Html = true });
-                else if (m.StartsWith("Bolsa cheia")) telegram.Notify(new TgReply { Text = "🎒 " + m });
+                else if (m.StartsWith("Bolsa cheia")) telegram.Notify(new TgReply { Text = "🎒 <b>Bolsa cheia!</b>\nParei de pegar loot — a caçada segue só pela EXP. Este aviso vem uma vez por caçada.", Photo = WowShot(), Html = true });
             };
             bot.OnDeathVideo += p => telegram.Notify(new TgReply { Text = "🎬 Os últimos segundos antes da morte", Video = p });
             telegram.Start();
@@ -3664,7 +3665,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.32";
+        public const string Version = "4.33";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
