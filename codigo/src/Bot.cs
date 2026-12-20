@@ -835,40 +835,6 @@ namespace NvsHunting
 
         Point Scr(Frame f, int x, int y) { return new Point(f.OX + x, f.OY + y); }
 
-        // 4.36 (20/12 01:02, "ainda está como a print, não funciona"): o Iniciar via o farol do addon ANTIGO (sem a marca do ouro)
-        // e só avisava — e o /reload nunca era dado. Agora o bot digita /reload no chat do WoW (1 vez por abertura do app), espera
-        // a tela voltar SEM o Cap() (tela de carregamento sem barras viraria "morte") e confere de novo; se ainda for o antigo,
-        // diz o que está gravado na pasta do WoW.
-        static bool reloadTried;
-        void ReloadAddon()
-        {
-            if (reloadTried)
-            {
-                Log(Beacon.OldAddonWhy.Substring(0, 1).ToUpper() + Beacon.OldAddonWhy.Substring(1) + " — " + Beacon.InstalledInfo(), LogKind.Warn);
-                return;
-            }
-            reloadTried = true;
-            Log("O WoW está com o addon NvsBeacon antigo (sem o ouro e a bolsa) — digitando /reload no chat do WoW", LogKind.Warn);
-            Input.ReleaseAll();
-            Key("ENTER"); Thread.Sleep(250);
-            Input.TypeText("/reload"); Thread.Sleep(150);
-            Key("ENTER");
-            Thread.Sleep(2500);
-            var until = DateTime.Now.AddSeconds(40); bool back = false;
-            while (DateTime.Now < until)
-            {
-                Thread.Sleep(500);
-                var f = Wow.Capture(wowHwnd);
-                MapPos rp; double rf;
-                if (f != null && Vision.FindBars(f).Count > 0 && Beacon.Read(f, out rp, out rf)) { back = true; break; }
-            }
-            Thread.Sleep(1500);
-            var f2 = Wow.Capture(wowHwnd);
-            if (Beacon.PeekWallet(f2, true)) Log("Addon novo carregado — ouro " + History.Money(Beacon.Money) + (Beacon.BagSell >= 0 ? ", a bolsa vende " + History.Money(Beacon.BagSell) : ""), LogKind.Good);
-            else if (!back) Log("Digitei /reload, mas o WoW não voltou em 40 s com o farol — " + Beacon.InstalledInfo(), LogKind.Warn);
-            else Log("Depois do /reload: " + (Beacon.WalletWhy ?? "sem leitura") + " — " + Beacon.InstalledInfo(), LogKind.Warn);
-        }
-
         // Aceita combinações: "CTRL+1", "SHIFT+3", "ALT+F".
         void Key(string k, int holdMs = 45)
         {
@@ -1025,6 +991,14 @@ namespace NvsHunting
                     // ele seguia para o próximo ponto com mobs atrás, puxava mais e morria
                     if (RouteActive && FightNearby(f)) { EngageNearby(f); continue; }
                     if (Idle(f)) continue;
+                    // 4.38: rota ligada que não começou (sem posição no Iniciar) — antes ficava desligada a caçada inteira
+                    // (caçava parado e só olhava em volta); agora religa assim que conseguir ler onde estou
+                    if (!routeReload && cfg.RouteOn && !cfg.OnlyDefend && routePts.Count == 0 && DateTime.Now >= routeRetryAt && ParseRoute(cfg.Route).Count > 0)
+                    {
+                        routeRetryAt = DateTime.Now.AddSeconds(20);
+                        var rp0 = PosNow();
+                        if (rp0.HasValue) { home = rp0; Log("Rota: voltei a saber onde estou (" + rp0.Value + ") — ligo a rota", LogKind.Good); StartRoute(); continue; }
+                    }
                     if (routeReload)
                     {
                         routeReload = false;
@@ -1205,7 +1179,10 @@ namespace NvsHunting
                 bool on = Beacon.Read(bfr, out bp0, out bf0);
                 if (on) Log("Farol de posição ativo (addon NvsBeacon): posição e direção exatas", LogKind.Good);
                 // 4.35: o farol antigo funcionava, então ninguém pedia /reload e o WoW seguia com o addon velho (sem ouro/bolsa)
-                if (on && !Beacon.PeekWallet(bfr, true) && Beacon.OldAddon) ReloadAddon();
+                // 4.38 (20/12: "parou de andar pela rota, só olha em volta"): o /reload automático da 4.36 saiu do Iniciar — ele recarregava
+                // o WoW bem na hora de ler o ponto inicial e ligar a rota. Agora só avisa (e diz o que está na pasta do WoW).
+                if (on && !Beacon.PeekWallet(bfr, true) && Beacon.OldAddon)
+                    Log(Beacon.OldAddonWhy.Substring(0, 1).ToUpper() + Beacon.OldAddonWhy.Substring(1) + " para ver o ouro e a bolsa — " + Beacon.InstalledInfo(), LogKind.Warn);
                 var derr = Beacon.DiagErrors();
                 if (derr.Length > 0) Log("Erros que o addon NvsBeacon guardou (v" + (Beacon.DiagVersion ?? "?") + ", no último /reload): " + string.Join(" | ", derr), LogKind.Warn);
                 else if (r.StartsWith("novo:")) Log("Instalei o addon NvsBeacon no WoW (" + r.Substring(5) + "). Digite /reload no chat do WoW (ou relogue) e, se precisar, marque \"Carregar AddOns desatualizados\" na tela de AddOns. Até lá uso o texto do minimapa.", LogKind.Warn);
@@ -2446,7 +2423,7 @@ namespace NvsHunting
             if (!cfg.RouteOn) return;
             var pts = ParseRoute(cfg.Route);
             if (pts.Count == 0) { Log("Rota ligada mas sem pontos — marque com F12 dentro do WoW (fico caçando aqui)", LogKind.Warn); return; }
-            if (!home.HasValue) { Log("Rota: não sei onde estou (sem farol nem coordenadas) — rota desligada nesta caçada", LogKind.Warn); return; }
+            if (!home.HasValue) { Log("Rota: não sei onde estou agora (sem farol nem coordenadas) — caço aqui e tento ligar a rota de novo a cada 20 s", LogKind.Warn); return; }
             if (cfg.OnlyDefend) { Log("Rota: no modo \"Só se defender\" eu não ando pela rota", LogKind.Info); return; }
             // 2.01: a rota começa num ponto marcado (não onde apertou Iniciar) — 2.16: o mais perto
             routePts.AddRange(pts);
@@ -2473,6 +2450,7 @@ namespace NvsHunting
         // F12/apagar/limpar/mover ponto ou ligar a rota com o bot rodando não valia — ele seguia os pontos antigos
         // (e o mapa/barra mostravam "ponto 5 de 3"). Agora a tela avisa e o bot recarrega fora de luta.
         volatile bool routeReload;
+        DateTime routeRetryAt = DateTime.MinValue;   // 4.38
         public void ReloadRoute() { if (state != RunState.Stopped) routeReload = true; }
 
         void NextWaypoint()

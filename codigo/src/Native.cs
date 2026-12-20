@@ -290,22 +290,6 @@ namespace NvsHunting
             lock (gate) foreach (var s in scans) { SendKey(s, false); held.Add(s); }
         }
 
-        // 4.36: texto no chat do WoW (o /reload automático). Unicode (VK_PACKET): não depende do teclado ABNT2/US — se o WoW
-        // não aceitar, nada é digitado e o Enter só fecha o chat vazio
-        public static void TypeText(string t)
-        {
-            const uint KEYEVENTF_UNICODE = 4;
-            lock (gate)
-                foreach (char ch in t)
-                {
-                    var d = new Native.INPUT { type = INPUT_KEYBOARD };
-                    d.U.ki = new Native.KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = KEYEVENTF_UNICODE };
-                    var u = d; u.U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-                    Native.SendInput(2, new[] { d, u }, Marshal.SizeOf(typeof(Native.INPUT)));
-                    System.Threading.Thread.Sleep(20);
-                }
-        }
-
         public static void ReleaseAll()
         {
             lock (gate)
