@@ -1309,8 +1309,11 @@ namespace NvsHunting
                 foreach (var b in buffList)
                 {
                     if (Vision.BuffScore(f, b.Icon, 25) >= 0.6) continue;
+                    DateTime ra; if (buffRetry.TryGetValue(b.Name, out ra) && DateTime.Now < ra) { all = false; continue; }
+                    var gone = BuffReallyGone(b.Icon, b.Name);
+                    if (gone == null) return true;      // atacado: luta primeiro
+                    if (gone == false) continue;        // estava só coberto
                     all = false;
-                    DateTime ra; if (buffRetry.TryGetValue(b.Name, out ra) && DateTime.Now < ra) continue;
                     Step = "Renovando " + b.Name;
                     Log(b.Name + " acabou — renovando (tecla " + b.Key + ")", LogKind.Action);
                     WaitGcd(); lastSpellAt = DateTime.Now;
@@ -1336,7 +1339,14 @@ namespace NvsHunting
             {
                 nextBuffCheck = DateTime.Now.AddSeconds(3);
                 double sc = Vision.BuffScore(f, buffIcon, 25);
-                buffOn = sc >= 0.6;
+                bool covered = false;
+                if (sc < 0.6 && DateTime.Now > buffRetryAfter)
+                {
+                    var gone = BuffReallyGone(buffIcon, "Buff");
+                    if (gone == null) return true;
+                    covered = gone == false;
+                }
+                buffOn = sc >= 0.6 || covered;
                 Snap.Buff = buffOn ? 1 : 0;
                 if (!buffOn && DateTime.Now > buffRetryAfter) { Rebuff(); return true; }
             }
@@ -1345,6 +1355,30 @@ namespace NvsHunting
             if (OpenBagItems(f)) return true;
 
             return false;
+        }
+
+        // 4.43 (20/12, "o loot fica em cima do buff"): a janela de saque abre onde o mouse está (estacionado na ponta direita da régua) e,
+        // com a descrição do item, cobre os ícones de buff por um instante — o bot achava que a Armadura acabou e renovava à toa (19/12: 88 de
+        // 111 renovações antes de 25 min). Agora só vale "acabou" se o ícone não aparecer em NENHUMA leitura por BuffGoneMs.
+        // true = acabou mesmo · false = apareceu, só estava coberto · null = atacado no meio da conferência.
+        const int BuffGoneMs = 5000;   // medido no vídeo de 17/12: 8 de 8 renovações à toa eram o saque por cima, por 0,2 a 4,0 s
+        bool? BuffReallyGone(Bitmap icon, string name)
+        {
+            Step = "Conferindo " + name;
+            var end = DateTime.Now.AddMilliseconds(BuffGoneMs);
+            do
+            {
+                Wait(300);
+                var g = Cap();
+                if (UnderAttack || HostileAlive(g)) return null;   // confere de novo em 3 s (nextBuffCheck)
+                if (Vision.BuffScore(g, icon, 25) >= 0.6)
+                {
+                    Log(name + " continua ativo — o ícone só estava coberto (janela de saque), não renovo", LogKind.Info);
+                    return false;
+                }
+            }
+            while (DateTime.Now < end);
+            return true;
         }
 
         // Os ícones marcados (F7 buff / F8 pet) mudam de lugar quando o usuário mexe nas barras:
