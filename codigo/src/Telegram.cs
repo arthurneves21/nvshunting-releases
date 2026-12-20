@@ -206,7 +206,18 @@ namespace NvsHunting
         }
     }
 
-    sealed class TgReply { public string Text; public byte[] Photo; public string Video; }
+    // 4.32 (pedido de 20/12: "melhorar a coloração de informações importantes como caçando"): o Telegram não deixa bot mudar a
+    // cor do texto — só negrito/itálico/citação e emoji. Html = o texto vem em HTML do Telegram (tudo que é dinâmico passa por Esc);
+    // se o Telegram recusar a formatação (400), vai em texto simples (Plain).
+    sealed class TgReply
+    {
+        public string Text; public byte[] Photo; public string Video; public bool Html;
+        public static string Esc(string t) { return (t ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;"); }
+        public static string Plain(string html)
+        {
+            return Regex.Replace(html ?? "", "<[^>]*>", "").Replace("&lt;", "<").Replace("&gt;", ">").Replace("&quot;", "\"").Replace("&amp;", "&");
+        }
+    }
 
     sealed class TelegramLink
     {
@@ -259,9 +270,17 @@ namespace NvsHunting
             int n = max - 1; if (char.IsHighSurrogate(t[n - 1])) n--;
             return t.Substring(0, n) + "…";
         }
-        static void SendText(string token, long chat, string text, bool quiet)
+        static void SendText(string token, long chat, string text, bool quiet, bool html = false)
         {
-            var a = Args(chat, quiet); a["text"] = Cut(text, 4096); a["reply_markup"] = Buttons;
+            var a = Args(chat, quiet); a["reply_markup"] = Buttons;
+            if (html)
+            {
+                a["text"] = Cut(text, 4096); a["parse_mode"] = "HTML";
+                try { TgApi.Call(token, "sendMessage", a, 25000); return; }
+                catch (TgError e) { if (e.Code != 400) throw; }   // formatação recusada: vai em texto simples
+                a.Remove("parse_mode"); text = TgReply.Plain(text);
+            }
+            a["text"] = Cut(text, 4096);
             TgApi.Call(token, "sendMessage", a, 25000);
         }
         // foto com legenda; texto maior que o limite da legenda (1024) vai logo depois, sem tocar de novo
@@ -273,10 +292,11 @@ namespace NvsHunting
                 bool one = text.Length <= 1024; int nl = text.IndexOf('\n');
                 var a = Args(chat, false); a["caption"] = one ? text : Cut(nl > 0 ? text.Substring(0, nl) : text, 1024);
                 if (one) a["reply_markup"] = Buttons;
+                if (r.Html) a["parse_mode"] = "HTML";   // 4.32: cada linha fecha as próprias marcas, então a 1ª linha sozinha também vale
                 bool sent = false;
                 try { TgApi.Call(token, "sendPhoto", a, "photo", "tela.jpg", r.Photo, 60000, null); sent = true; }
-                catch (TgError e) { if (e.Code != 400 && e.Code != 413) throw; }   // foto recusada: manda pelo menos o texto
-                if (!sent) SendText(token, chat, text, false); else if (!one) SendText(token, chat, text, true);
+                catch (TgError e) { if (e.Code != 400 && e.Code != 413) throw; }   // foto (ou formatação) recusada: manda pelo menos o texto
+                if (!sent) SendText(token, chat, text, false, r.Html); else if (!one) SendText(token, chat, text, true, r.Html);
             }
             else if (r.Video != null)
             {
@@ -286,7 +306,7 @@ namespace NvsHunting
                 bool mp4 = fi.Extension.ToLowerInvariant() == ".mp4"; var a = Args(chat, true); a["caption"] = Cut(text, 1024);
                 TgApi.Call(token, mp4 ? "sendVideo" : "sendDocument", a, mp4 ? "video" : "document", mp4 ? "morte.mp4" : "morte.avi", File.ReadAllBytes(r.Video), 180000, null);
             }
-            else SendText(token, chat, text, false);
+            else SendText(token, chat, text, false, r.Html);
         }
 
         // Aviso em segundo plano (não trava a tela nem o bot); tenta de novo se a internet caiu

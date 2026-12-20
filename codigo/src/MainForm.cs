@@ -793,7 +793,7 @@ namespace NvsHunting
             bot.OnStopped += m => TellStopped("🛑 O bot parou: " + m, true);
             bot.OnAlert += m =>
             {
-                if (m.StartsWith("Subiu de nível")) telegram.Notify(new TgReply { Text = "🎉 Subiu de nível!\n\n" + HuntStatusText(), Photo = WowShot() });
+                if (m.StartsWith("Subiu de nível")) telegram.Notify(new TgReply { Text = "🎉 <b>Subiu de nível!</b>\n\n" + HuntStatusText(), Photo = WowShot(), Html = true });
                 else if (m.StartsWith("Bolsa cheia")) telegram.Notify(new TgReply { Text = "🎒 " + m });
             };
             bot.OnDeathVideo += p => telegram.Notify(new TgReply { Text = "🎬 Os últimos segundos antes da morte", Video = p });
@@ -1477,11 +1477,11 @@ namespace NvsHunting
         {
             if (!TelegramLink.Ready(cfg)) return;
             var sb = new System.Text.StringBuilder();
-            sb.AppendLine(why);
+            sb.AppendLine("<b>" + TgReply.Esc(why) + "</b>");
             sb.AppendLine();
             sb.Append(HuntStatusText(stopped));
             AppendRecent(sb, 6);
-            telegram.Notify(new TgReply { Text = sb.ToString(), Photo = WowShot() });
+            telegram.Notify(new TgReply { Text = sb.ToString(), Photo = WowShot(), Html = true });
         }
 
         // a tela com o WoW na frente; null se outra janela está na frente (não manda outra coisa sem ele pedir)
@@ -1510,7 +1510,7 @@ namespace NvsHunting
         TgReply TelegramCommand(string cmd)
         {
             var st = bot.State;
-            if (cmd == "print") return new TgReply { Text = "📷 " + DateTime.Now.ToString("HH:mm:ss") + " · " + StateLine(st), Photo = ScreenShot() };
+            if (cmd == "print") return new TgReply { Text = "📷 " + DateTime.Now.ToString("HH:mm:ss") + " · " + StateHtml(st), Photo = ScreenShot(), Html = true };
             if (cmd == "video")
             {
                 string v = DeathCam.LastVideo;
@@ -1531,44 +1531,69 @@ namespace NvsHunting
             {
                 if (st == RunState.Stopped) return new TgReply { Text = "O bot já está parado." };
                 bot.Stop(); AddLog("Parado pelo Telegram", LogKind.Warn);
-                return new TgReply { Text = "⏹ Parado.\n\n" + HuntStatusText(true) };
+                return new TgReply { Text = "⏹ <b>Parado.</b>\n\n" + HuntStatusText(true), Html = true };
             }
-            var sb = new System.Text.StringBuilder("📊 ").Append(HuntStatusText());
+            var sb = new System.Text.StringBuilder(HuntStatusText());
             AppendRecent(sb, 5);
-            return new TgReply { Text = sb.ToString() };
+            return new TgReply { Text = sb.ToString(), Html = true };
         }
 
         // 4.25 (pedido de 17/12 12:51: "o e-mail tem que vir com EXP/h, mobs caçados, mobs/h, EXP feita, tempo para upar…
         // todas as que aparecem para nós"): o que a tela mostra, em texto — no aviso de parada e na resposta do "status" (Telegram desde a 4.31)
         static readonly System.Globalization.CultureInfo ptBR = new System.Globalization.CultureInfo("pt-BR");
+        // 4.32 (pedido de 20/12: "melhorar a coloração de informações importantes como caçando"): em HTML do Telegram. Cor só
+        // dá para pôr com emoji: 🟢 caçando / 🟡 pausado / 🔴 parado (as mesmas cores do app) e bolinha na vida/mana/pet;
+        // números principais em negrito; as últimas linhas do Ao vivo numa citação. Tudo que vem de fora passa por TgReply.Esc.
         string HuntStatusText(bool stopped = false)
         {
+            Func<string, string> E = TgReply.Esc;
             var sb = new System.Text.StringBuilder();
             var st = stopped ? RunState.Stopped : bot.State; var sn = bot.Snap;   // 4.30: o aviso sai um instante antes de o estado virar "Parado"
             var el = bot.Elapsed; double h = el.TotalHours; bool started = bot.HuntStart != default(DateTime);
-            sb.AppendLine("Estado: " + StateLine(st) + (st != RunState.Stopped && !string.IsNullOrEmpty(bot.Step) ? " — " + bot.Step : ""));
-            sb.AppendLine("Tempo de caçada: " + (started ? string.Format("{0}h{1:00}", (int)h, el.Minutes) : "—"));
-            sb.AppendLine("Mobs caçados: " + bot.Kills + (h > 0.01 ? string.Format(ptBR, " · {0:0} mobs/h", bot.Kills / h) : "") + (bot.Kills > 0 ? string.Format(ptBR, " · {0:0} s por mob (com descanso)", el.TotalSeconds / bot.Kills) : ""));
+            sb.AppendLine(StateHtml(st));
+            if (st != RunState.Stopped && !string.IsNullOrEmpty(bot.Step)) sb.AppendLine("<i>▸ " + E(bot.Step) + "</i>");
+            sb.AppendLine();
+            sb.AppendLine("⏱ Tempo de caçada: <b>" + (started ? string.Format("{0}h{1:00}", (int)h, el.Minutes) : "—") + "</b>");
+            sb.AppendLine("⚔️ Mobs caçados: <b>" + bot.Kills + "</b>" + (h > 0.01 ? string.Format(ptBR, " · <b>{0:0} mobs/h</b>", bot.Kills / h) : "") + (bot.Kills > 0 ? string.Format(ptBR, " · {0:0} s por mob (com descanso)", el.TotalSeconds / bot.Kills) : ""));
             string cmp = "";
-            if (h > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / h / avgXpH - 1) * 100); cmp = " (" + (pct >= 0 ? "+" : "−") + Math.Abs(pct) + "% da sua média)"; }
-            sb.AppendLine("EXP feita: " + bot.Xp.ToString("N0", ptBR) + (h > 0.01 && bot.Xp > 0 ? " · " + (bot.Xp / h).ToString("N0", ptBR) + " EXP/h" + cmp : ""));
+            if (h > 0.1 && avgXpH > 0) { int pct = (int)Math.Round((bot.Xp / h / avgXpH - 1) * 100); cmp = " · " + (pct >= 0 ? "📈 <b>+" : "📉 <b>−") + Math.Abs(pct) + "%</b> da sua média"; }
+            sb.AppendLine("✨ EXP feita: <b>" + bot.Xp.ToString("N0", ptBR) + "</b>" + (h > 0.01 && bot.Xp > 0 ? " · <b>" + (bot.Xp / h).ToString("N0", ptBR) + " EXP/h</b>" + cmp : ""));
             double lv = bot.LevelFill;
-            sb.AppendLine("Nível: " + (lv >= 0 ? (int)(lv * 100) + "% · sobe em " + Eta(bot.LevelEtaHours) : "—") + (bot.LevelUps > 0 ? " · subiu " + bot.LevelUps + (bot.LevelUps == 1 ? " nível" : " níveis") : ""));
-            sb.AppendLine("Mortes: " + bot.Deaths + " · Loot: " + History.Money(bot.Copper) + " · " + bot.Items + " itens" + (bot.LootMissed > 0 ? " · " + bot.LootMissed + " corpo(s) sem loot" : "") + (bot.BagFull ? " · BOLSA CHEIA" : ""));
+            sb.AppendLine("📶 Nível: " + (lv >= 0 ? "<b>" + (int)(lv * 100) + "%</b> · sobe em " + E(Eta(bot.LevelEtaHours)) : "—") + (bot.LevelUps > 0 ? " · 🎉 <b>subiu " + bot.LevelUps + (bot.LevelUps == 1 ? " nível" : " níveis") + "</b>" : ""));
+            sb.AppendLine((bot.Deaths > 0 ? "🔴 Mortes: <b>" + bot.Deaths + "</b>" : "💀 Mortes: 0"));
+            sb.AppendLine("💰 Loot: " + E(History.Money(bot.Copper)) + " · " + bot.Items + " itens" + (bot.LootMissed > 0 ? " · ⚠️ " + bot.LootMissed + " corpo(s) sem loot" : "") + (bot.BagFull ? " · 🎒 <b>BOLSA CHEIA</b>" : ""));
             Func<double, string> P = v => v >= 0 ? (int)Math.Round(v * 100) + "%" : "—";
-            if (st != RunState.Stopped) sb.AppendLine("Agora: vida " + P(sn.Hp) + " · mana " + P(sn.Mana) + " · pet " + P(sn.PetHp) + " · alvo " + (sn.TargetHp > 0 ? P(sn.TargetHp) : "nenhum"));
-            int rp = bot.RoutePoint; if (rp >= 0) sb.AppendLine("Rota \"" + (string.IsNullOrEmpty(cfg.RouteName) ? "sem nome" : cfg.RouteName) + "\": ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
-            string ex = bot.ExtraReport(); if (ex != null) sb.AppendLine("Também: " + ex);
-            sb.AppendLine("Nvs Hunting v" + Program.Version);
+            // vida e pet: verde ≥ 60%, amarelo ≥ 35% (vida crítica do Uivo), vermelho abaixo; mana: verde ≥ 50%, amarelo ≥ 25%
+            Func<double, double, double, string> Dot = (v, ok, low) => v < 0 ? "⚪" : v >= ok ? "🟢" : v >= low ? "🟡" : "🔴";
+            if (st != RunState.Stopped)
+                sb.AppendLine(Dot(sn.Hp, 0.60, 0.35) + " vida <b>" + P(sn.Hp) + "</b> · " + Dot(sn.Mana, 0.50, 0.25) + " mana <b>" + P(sn.Mana) + "</b> · "
+                    + Dot(sn.PetHp, 0.60, 0.35) + " pet <b>" + P(sn.PetHp) + "</b> · 🎯 alvo " + (sn.TargetHp > 0 ? "<b>" + P(sn.TargetHp) + "</b>" : "nenhum"));
+            int rp = bot.RoutePoint; if (rp >= 0) sb.AppendLine("🗺 Rota \"" + E(string.IsNullOrEmpty(cfg.RouteName) ? "sem nome" : cfg.RouteName) + "\": ponto " + (rp + 1) + " de " + Bot.ParseRoute(cfg.Route).Count);
+            string ex = bot.ExtraReport(); if (ex != null) sb.AppendLine("➕ Também: " + E(ex));
+            sb.AppendLine("<i>Nvs Hunting v" + Program.Version + "</i>");
             return sb.ToString();
+        }
+        // estado com a bolinha da cor do app e a palavra em negrito ("🟢 <b>Caçando</b> · rota …")
+        string StateHtml(RunState st)
+        {
+            string line = StateLine(st); int i = line.IndexOf(" · ");
+            string word = i < 0 ? line : line.Substring(0, i), rest = i < 0 ? "" : line.Substring(i);
+            return (st == RunState.Running ? "🟢" : st == RunState.Paused ? "🟡" : "🔴") + " <b>" + TgReply.Esc(word) + "</b>" + TgReply.Esc(rest);
         }
         void AppendRecent(System.Text.StringBuilder sb, int n)
         {
             var rl = bot.RecentLog();
             if (rl.Length == 0) return;
             sb.AppendLine();
-            sb.AppendLine("Últimas linhas do Ao vivo:");
-            foreach (var kv in rl.Skip(Math.Max(0, rl.Length - n))) sb.AppendLine("  " + kv.Key);
+            sb.AppendLine("<b>Últimas linhas do Ao vivo:</b>");
+            var lines = new List<string>();
+            foreach (var kv in rl.Skip(Math.Max(0, rl.Length - n)))
+            {
+                string t = kv.Key.Trim(), mark = kv.Value == LogKind.Error ? "❌ " : kv.Value == LogKind.Warn ? "⚠️ " : kv.Value == LogKind.Good ? "✅ " : "";
+                int sp = t.IndexOf(' ');   // "HH:MM:SS  mensagem": hora em fonte fixa
+                lines.Add(sp == 8 ? "<code>" + t.Substring(0, 8) + "</code> " + mark + TgReply.Esc(t.Substring(8).TrimStart()) : mark + TgReply.Esc(t));
+            }
+            sb.AppendLine("<blockquote>" + string.Join("\n", lines.ToArray()) + "</blockquote>");
         }
 
         string TelegramStatus()
@@ -3639,7 +3664,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.31";
+        public const string Version = "4.32";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
