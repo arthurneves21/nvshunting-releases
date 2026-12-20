@@ -13,7 +13,7 @@ corpo_3;0.874;0.758;1;-;s;0;n;1;?;n
 dois_mobs_1;0.775;0.765;1;0.278;n;2;n;2;s;n
 dois_mobs_2;0.860;0.736;1;0.634;n;3;s;2;s;n
 dois_mobs_uivo;0.836;0.522;1;0.049;n;2;s;2;s;n
-erro_fora_alcance;1;0.819;1;1;n;0;n;1;s;?
+erro_fora_alcance;1;0.819;1;1;n;0;n;1;s;s
 erro_nao_pronto;0.832;0.790;1;0.103;n;2;n;1;s;s
 erro_nao_pronto_2;0.888;0.819;1;0.111;n;2;n;1;s;s
 mana_baixa;1;0.600;1;-;n;0;n;0;s;n

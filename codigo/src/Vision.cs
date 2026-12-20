@@ -284,6 +284,9 @@ namespace NvsHunting
                 for (int i = 1; i < boxes.Count; i++) if (boxes[i].X - boxes[i - 1].Right > f.L(8)) { boxes.RemoveRange(i, boxes.Count - i); break; }
                 if (boxes.Count > best.Count) best = boxes;
             }
+            // 4.44: com a imagem escura a borda roxa das maldições cai para (75,23,92) e só o 1º ícone (azul) era achado → "1 debuff" com 3 no
+            // mob. Ícones do tamanho de hoje (≥ 20 px) e as células fixas enxergam mais ícones → valem as células (como sem borda nenhuma).
+            if (best.Count > 0 && best[0].Width >= f.L(20) && DebuffCells(f) > best.Count) best.Clear();
             return best;
         }
 
@@ -291,7 +294,10 @@ namespace NvsHunting
         public static int TargetDebuffCount(Frame f)
         {
             var bx = TargetDebuffBoxes(f);
-            if (bx.Count > 0) return bx.Count;   // 3.53
+            return bx.Count > 0 ? bx.Count : DebuffCells(f);   // 3.53
+        }
+        static int DebuffCells(Frame f)
+        {
             int n = 0;
             for (int k = 0; k < 6; k++)
             {
@@ -479,7 +485,7 @@ namespace NvsHunting
             // 1.96: a barra de vida de um mob longe pode estar na mesma altura do texto (print de 07/12: "O alvo precisa estar
             // à sua frente." do lado da barrinha de um mob). Antes isso fazia o bot ignorar a mensagem inteira; agora só os
             // pixels da barra ficam de fora da conta.
-            var plates = FindNameplates(f).Where(np => np.Cy >= y0 - 8 && np.Cy <= y1 + 8)
+            var plates = FindNameplates(f, false).Where(np => np.Cy >= y0 - 8 && np.Cy <= y1 + 8)
                 .Select(np => Rectangle.FromLTRB(np.X0 - f.L(4), np.Cy - f.L(6), Math.Max(np.X1, 2 * np.FullCx - np.X0) + f.L(4), np.Cy + f.L(6))).ToList();
             int red = 0, rowsWithRed = 0;
             for (int y = y0; y < y1; y++)
@@ -751,7 +757,10 @@ namespace NvsHunting
         }
 
         // Hostile (red) nameplate health bars in the world view, nearest (lowest on screen) first.
-        public static List<Nameplate> FindNameplates(Frame f)
+        public static List<Nameplate> FindNameplates(Frame f) { return FindNameplates(f, true); }
+        // extras = os consertos da 4.44 (moldura do alvo e ícones de debuff). O ErrorText pede sem eles: ele desconta as barras da conta
+        // do vermelho, e com a barra debaixo do "Fora de alcance." achada o próprio aviso seria descontado.
+        static List<Nameplate> FindNameplates(Frame f, bool extras)
         {
             int x0 = f.X(Ref.NpX0, Anchor.Center), x1 = f.X(Ref.NpX1, Anchor.Center);
             int y0 = f.Y(Ref.NpY0), y1 = f.Y(Ref.NpY1);
@@ -839,8 +848,67 @@ namespace NvsHunting
                 }
                 res.Add(np);
             }
+            if (!extras) { res.Sort((a, c) => c.Cy.CompareTo(a.Cy)); return res; }
+            // 4.44: ícone de debuff (vermelho, ~16 px) logo acima de uma barra não é outro mob
+            res.RemoveAll(n => !n.IsTarget && n.X1 - n.X0 + 1 <= f.L(18) && res.Any(p => p != n && p.Cy - n.Cy >= f.L(18) && p.Cy - n.Cy <= f.L(36)
+                && n.X0 >= p.FullCx - full / 2 - f.L(6) && n.X0 <= p.FullCx + full / 2));
+            if (!res.Any(n => n.IsTarget)) { var t = TargetPlateByFrame(f, x0, y0, x1, y1); if (t != null) { res.RemoveAll(n => Math.Abs(n.Cy - t.Cy) <= f.L(8) && n.X0 <= t.FullCx + full / 2 && n.X1 >= t.FullCx - full / 2); res.Add(t); } }
             res.Sort((a, c) => c.Cy.CompareTo(a.Cy));
             return res;
+        }
+
+        // 4.44: o alvo com pouca vida (a parte vazia é transparente: grama e números de dano aparecem por dentro) ou com o aviso vermelho
+        // "Fora de alcance." por cima não passava como barra vermelha. A linha AMARELA de baixo da moldura do alvo continua inteira (a de
+        // cima fica atrás do nome): logo acima dela tem a linha clara da barra, vermelho encostado na esquerda e, por cima, o nome claro.
+        // Só é procurada quando nenhuma barra de alvo foi achada.
+        static Nameplate TargetPlateByFrame(Frame f, int x0, int y0, int x1, int y1)
+        {
+            int full = f.L(Ref.NpWidth), minRun = (int)(full * 0.75), gapMax = f.L(10);
+            for (int y = y1; y >= y0; y--)
+            {
+                int start = -1, last = -1, hits = 0;
+                for (int x = x0; x <= x1 + gapMax + 1; x++)
+                {
+                    bool on = x <= x1 && IsFrameYellow(f.Px[y * f.W + x]);
+                    if (on) { if (start < 0) { start = x; hits = 0; } last = x; hits++; continue; }
+                    if (start < 0 || x - last <= gapMax) continue;
+                    int w = last - start + 1;
+                    if (w >= minRun && hits >= 0.85 * w) { var np = FrameAt(f, start, last, y, full); if (np != null) return np; }
+                    start = -1;
+                }
+            }
+            return null;
+        }
+        static bool IsFrameYellow(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return r > 130 && g > 120 && r - b > 45 && Math.Abs(r - g) < 60;
+        }
+        // y = linha de baixo da moldura, xs..xe = trecho amarelo dela
+        static Nameplate FrameAt(Frame f, int xs, int xe, int y, int full)
+        {
+            int ya = y - f.L(12), yb = y - f.L(3); if (ya < f.L(24)) return null;
+            int rows = 0, red = 0, left = int.MaxValue, right = 0;
+            for (int yy = ya; yy <= yb; yy++)
+            {
+                rows++; int rs = -1, re = -1;
+                for (int x = xs - f.L(2); x <= xs + f.L(8) && rs < 0; x++) if (IsPlateRed(f.Get(x, yy))) rs = x;
+                if (rs < 0) continue;
+                for (int x = rs; x <= rs + full && x - Math.Max(re, rs) <= f.L(3); x++) if (IsPlateRed(f.Get(x, yy))) re = x;
+                if (re - rs + 1 < 2) continue;
+                red++; left = Math.Min(left, rs); right = Math.Max(right, re);
+            }
+            if (red < 0.6 * rows) return null;
+            // o nome do mob em letra clara logo acima (a mesma prova das outras barras)
+            int bright = 0;
+            for (int yy = ya - f.L(17); yy < ya; yy++)
+                for (int x = left; x < left + full; x++)
+                {
+                    int c = f.Get(x, yy);
+                    if (Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c))) > 130) bright++;
+                }
+            if (bright < f.L(40)) return null;
+            return new Nameplate { X0 = left, X1 = Math.Min(right, left + full), Y0 = ya, Y1 = yb, FullCx = left + full / 2, Cy = (ya + yb) / 2, IsTarget = true };
         }
 
         // ---------- icon matching ----------

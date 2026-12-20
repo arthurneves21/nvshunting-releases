@@ -56,6 +56,7 @@ namespace NvsHunting
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
+                    case "massa": Massa(a[4]); break;
                     default: Console.WriteLine("modo?"); return 3;
                 }
             }
@@ -122,6 +123,17 @@ namespace NvsHunting
             foreach (var l in limites) if (!vistos.Contains(l)) Console.WriteLine("  consertado (tire de limites.txt): " + l);
             Console.WriteLine("  limites conhecidos: " + vistos.Count);
             File.WriteAllLines(Path.Combine(saida, "leituras.txt"), dump.ToArray(), Encoding.UTF8);
+        }
+        // uma pasta cheia de quadros (a[4]): só despeja as leituras, para comparar duas versões e olhar as diferenças (ver LEIAME.md)
+        static void Massa(string pasta)
+        {
+            var arqs = Directory.GetFiles(pasta).OrderBy(x => x, StringComparer.Ordinal).ToArray(); var linhas = new string[arqs.Length];
+            System.Threading.Tasks.Parallel.For(0, arqs.Length, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
+            {
+                var f = Abrir(arqs[i]);
+                linhas[i] = Path.GetFileNameWithoutExtension(arqs[i]) + "|" + Txt(Vision.FindNameplates(f)) + "|" + Vision.TargetDebuffCount(f) + "|" + Vision.ErrorText(f) + "|" + Txt(Vision.TargetFramePresent(f) ? Vision.TargetHp(f) : -1);
+            });
+            File.WriteAllLines(Path.Combine(saida, "massa.txt"), linhas, Encoding.UTF8); Ok(linhas.Length > 0, "pasta vazia");
         }
         static void Perto(string n, string oque, string certo, double v)
         {

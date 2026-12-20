@@ -24,3 +24,7 @@ Os quadros ficam só no PC dele (`%APPDATA%\NvsHunting\testes`), porque têm cha
 plantados: régua de 940 px, tecla de abertura trocada e posição da barra do alvo 12 px fora.
 
 **Não pega:** o que depende da resposta do jogo (andar, travar, câmera, tempo das magias, lag), outra zona ou iluminação, luta inteira, Telegram.
+
+**Mexeu em como o bot enxerga?** 35 quadros são poucos: tirar ~2.000 do vídeo (`ffmpeg -i video -vf fps=1/5 -q:v 1 pasta\%05d.jpg`, demora) e rodar
+`Testes.exe massa codigo\testes %APPDATA%\NvsHunting\testes <saida> <pasta>` das duas cópias que o `testar.ps1` deixa em `%TEMP%\nvs-testes-*`
+(com `NVS_TESTE_DADOS` apontando para a pasta `dados` de cada uma); comparar os dois `massa.txt` e olhar cada diferença (feito na 4.44).
