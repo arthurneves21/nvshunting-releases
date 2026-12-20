@@ -757,7 +757,14 @@ namespace NvsHunting
         }
 
         // Hostile (red) nameplate health bars in the world view, nearest (lowest on screen) first.
-        public static List<Nameplate> FindNameplates(Frame f) { return FindNameplates(f, true); }
+        public static List<Nameplate> FindNameplates(Frame f)
+        {
+            var l = FindNameplates(f, true);
+            if (l.Count > 0) LastPlateTick = Environment.TickCount;
+            return l;
+        }
+        // 4.48: quando (Environment.TickCount) apareceu a última barra de mob — o aviso "aperte V" só vale depois de 2 min sem nenhuma
+        public static volatile int LastPlateTick = unchecked(Environment.TickCount - 600000);
         // extras = os consertos da 4.44 (moldura do alvo e ícones de debuff). O ErrorText pede sem eles: ele desconta as barras da conta
         // do vermelho, e com a barra debaixo do "Fora de alcance." achada o próprio aviso seria descontado.
         static List<Nameplate> FindNameplates(Frame f, bool extras)

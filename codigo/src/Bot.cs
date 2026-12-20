@@ -1230,8 +1230,10 @@ namespace NvsHunting
         {
             if (DateTime.Now < nextVCheck) return;
             nextVCheck = DateTime.Now.AddSeconds(20);
-            if (Vision.FindNameplates(f).Count == 0 && Vision.RedNamePixels(f, WinRect(f, Avoid)) > 40)
-                WarnOnce("tecla_v", "Tem mob na tela só com o nome vermelho, sem barra de vida — aperte V no WoW (barras dos inimigos). Sem elas eu não acho os mobs.", 300);
+            // 4.48: saía 145 vezes por dia com as barras LIGADAS (nenhum mob perto e algo vermelho na tela) — e apertar V aí DESLIGA
+            // as barras. Barra desligada = nenhuma barra de mob em lugar nenhum, nem na luta: só avisa depois de 2 min sem ver nenhuma.
+            if (Vision.FindNameplates(f).Count == 0 && unchecked(Environment.TickCount - Vision.LastPlateTick) > 120000 && Vision.RedNamePixels(f, WinRect(f, Avoid)) > 40)
+                WarnOnce("tecla_v", "Faz 2 min que não vejo barra de vida em nenhum mob, só nome vermelho — se as barras dos inimigos estiverem desligadas, aperte V no WoW. Sem elas eu não acho os mobs.", 300);
         }
 
         MapPos? ReadPos(int tries)
@@ -1713,7 +1715,7 @@ namespace NvsHunting
             if (!start.HasValue) return false;
             double tol = routeWalking ? RouteReach : cfg.HomeTolerance;
             if (start.Value.Dist(home.Value) <= tol + (force ? 0 : 0.1)) return false;
-            Step = "Voltando ao ponto inicial (pelo mapa)";
+            Step = HomeIsRoutePoint ? "Indo para o " + HomeName() + " (pelo mapa)" : "Voltando ao ponto inicial (pelo mapa)";
             Log(string.Format("Estou a {0:0.0} do ponto — andando pelas coordenadas do mapa", start.Value.Dist(home.Value)), LogKind.Action);
             int walked = 0, still = 0, misses = 0, stepMs = 800, worse = 0, steps = 0;
             double startDist = start.Value.Dist(home.Value), best = startDist;
@@ -1779,7 +1781,7 @@ namespace NvsHunting
             {
                 Snap.Pos = end.Value.ToString();
                 double d = end.Value.Dist(home.Value);
-                Log(d <= tol + 0.05 ? "No ponto inicial (pelo mapa)" : string.Format("Parei a {0:0.0} do ponto inicial", d), d <= tol + 0.05 ? LogKind.Good : LogKind.Warn);
+                Log(d <= tol + 0.05 ? "No " + HomeName() + " (pelo mapa)" : string.Format("Parei a {0:0.0} do {1}", d, HomeName()), d <= tol + 0.05 ? LogKind.Good : LogKind.Warn);
             }
             return walked > 0;
         }
@@ -1793,8 +1795,9 @@ namespace NvsHunting
             double tol = routeWalking ? RouteReach : Math.Min(cfg.HomeTolerance, 0.08);
             double startDist = p.Dist(home.Value);
             if (startDist <= tol + (force ? 0 : 0.1)) { FaceHome(); return false; }
-            Step = "Voltando ao ponto inicial (farol)";
-            Log(string.Format("Estou a {0:0.00} do ponto inicial — voltando direto pelo farol", startDist), LogKind.Action);
+            bool naRota = HomeIsRoutePoint;
+            Step = naRota ? "Indo para o " + HomeName() + " (farol)" : "Voltando ao ponto inicial (farol)";
+            Log(string.Format(naRota ? "Estou a {0:0.00} do " + HomeName() + " — indo direto pelo farol" : "Estou a {0:0.00} do ponto inicial — voltando direto pelo farol", startDist), LogKind.Action);
             var walkStart = DateTime.Now;
             int walked = 0, still = 0, maxWalk = Math.Min(60000, 6000 + (int)(startDist * 9000)), noGainMs = 0, esc = 0;
             double speed = -1, bestD = startDist, escAt = startDist;   // speed: unidades do mapa por ms (medido)
@@ -1851,7 +1854,7 @@ namespace NvsHunting
             double d = p.Dist(home.Value);
             lastPos = p; Snap.Pos = p.ToString(); Snap.HomeDist = d;
             FaceHome();
-            Log(d <= tol + 0.03 ? string.Format("No ponto inicial pelo farol ({0} = {1})", p, home.Value) : string.Format("Parei a {0:0.00} do ponto inicial", d), d <= tol + 0.03 ? LogKind.Good : LogKind.Warn);
+            Log(d <= tol + 0.03 ? string.Format("No {2} pelo farol ({0} = {1})", p, home.Value, HomeName()) : string.Format("Parei a {0:0.00} do {1}", d, HomeName()), d <= tol + 0.03 ? LogKind.Good : LogKind.Warn);
             return true;
         }
 
@@ -2173,6 +2176,9 @@ namespace NvsHunting
         readonly List<MapPos> routePts = new List<MapPos>();
         int wpIdx, wpDir = 1;
         bool RouteActive { get { return cfg.RouteOn && routePts.Count >= 1 && !cfg.OnlyDefend && HasPos; } }
+        // 4.48: na rota o destino da volta (home) é o ponto da rota, não o ponto inicial — os textos da volta dizem qual ("ponto 3")
+        bool HomeIsRoutePoint { get { return RouteActive && wpIdx >= 0 && wpIdx < routePts.Count; } }
+        string HomeName() { return HomeIsRoutePoint ? "ponto " + (wpIdx + 1) : "ponto inicial"; }
         DateTime wpArrivedAt = DateTime.MinValue;
         DateTime nextArriveCheck = DateTime.MinValue;   // 4.21
         bool routeWalking;   // andando de um ponto da rota para outro
