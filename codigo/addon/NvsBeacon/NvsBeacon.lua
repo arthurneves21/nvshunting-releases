@@ -1,9 +1,11 @@
 -- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = "4.40", errs = {}, step = "inicio" }
+NvsDiag = { v = "4.42", errs = {}, step = "inicio" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. ": " .. tostring(e) end end
 NvsErr = nvsErr
+-- 4.42: evento que este WoW não conhece dá erro e para o arquivo inteiro — registra em pcall
+local function nvsReg(f, ev) local ok, e = pcall(f.RegisterEvent, f, ev); if not ok then nvsErr("evento " .. ev, e) end end
 do
   local prev = geterrorhandler and geterrorhandler()
   if seterrorhandler and prev then
@@ -82,6 +84,129 @@ B:SetScript("OnUpdate", function(self, el)
   put32(sq[9], sq[10], NvsWallet.sell); put32(sq[11], sq[12], NvsWallet.junk)
 end)
 
+local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+-- 3.34: quanto a bolsa vale no vendedor (pedido de 09/12). Quadrinho escuro à esquerda da mochila quando ela está aberta:
+-- total que o NPC paga por tudo + quanto disso é lixo (itens cinza).
+NvsDiag.step = "valor bolsa"
+local V = CreateFrame("Frame", "NvsBagValue", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+V:SetFrameStrata("HIGH"); V:Hide()
+if V.SetBackdrop then V:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } }); V:SetBackdropColor(0, 0, 0, 0.85) end
+local VT = V:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+VT:SetPoint("TOPLEFT", V, "TOPLEFT", 8, -7); VT:SetJustifyH("LEFT")
+local itemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+local function coins(c)
+  if GetCoinTextureString then local ok, s = pcall(GetCoinTextureString, c); if ok and s then return s end end
+  local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  local t = ""
+  if g > 0 then t = g .. "o " end
+  if g > 0 or s > 0 then t = t .. s .. "p " end
+  return t .. k .. "c"
+end
+-- 4.35: cada espaço em pcall — um item estranho não derruba a soma inteira (o 1º erro vai para o NvsDiag)
+local slotErr = false
+local function bagValue()
+  local total, junk, missing = 0, 0, false
+  for bag = 0, 4 do
+    for slot = 1, (numSlots(bag) or 0) do
+      local ok, v, j, miss = pcall(function()
+      local id, count, quality, novalue
+      if C_Container and C_Container.GetContainerItemInfo then
+        local t = C_Container.GetContainerItemInfo(bag, slot)
+        if t then id, count, quality, novalue = t.itemID, t.stackCount, t.quality, t.hasNoValue end
+      else
+        local _, c, _, q, _, _, link, _, nv, iid = GetContainerItemInfo(bag, slot)
+        count, quality, novalue, id = c, q, nv, iid
+        if not id and link then id = tonumber(link:match("item:(%d+)")) end
+      end
+      if id and not novalue then
+        local price = select(11, itemInfo(id))
+        if price == nil and GetItemInfo and itemInfo ~= GetItemInfo then price = select(11, GetItemInfo(id)) end
+        if price == nil then return 0, 0, true end
+        if type(price) == "number" and price > 0 then
+          local v = price * (count or 1)
+          return v, quality == 0 and v or 0, false
+        end
+      end
+      return 0, 0, false
+      end)
+      if ok then total = total + (v or 0); junk = junk + (j or 0); if miss then missing = true end
+      elseif not slotErr then slotErr = true; nvsErr("bolsa " .. bag .. " " .. slot, v) end
+    end
+  end
+  return total, junk, missing
+end
+local function bagText()
+  local total, junk = bagValue()
+  local s = "|cffb48cffNvs|r  Vende no NPC: " .. coins(total)
+  if junk > 0 then s = s .. "\n|cff9d9d9dsó o lixo (cinza):|r " .. coins(junk) end
+  return s
+end
+local vAcc, vDirty, vAnchor = 0, true, nil
+-- 3.35: 1ª versão (3.34) não apareceu no jogo dele: a mochila pode não ter GetID 0 no cliente do Forever.
+-- Agora: mochila (GetBagID/GetID = 0) > qualquer bolsa aberta > mochila aberta sem quadro conhecido (canto de baixo à direita).
+local function bagFrame()
+  if ContainerFrameCombinedBags and ContainerFrameCombinedBags:IsShown() then return ContainerFrameCombinedBags end
+  local any
+  for i = 1, (NUM_CONTAINER_FRAMES or 13) do
+    local f = _G["ContainerFrame" .. i]
+    if f and f:IsShown() then
+      local id = (f.GetBagID and f:GetBagID()) or f:GetID()
+      if id == 0 then return f end
+      any = any or f
+    end
+  end
+  if any then return any end
+  if IsBagOpen and IsBagOpen(0) then return UIParent end
+end
+V.D = CreateFrame("Frame")
+nvsReg(V.D, "BAG_UPDATE"); nvsReg(V.D, "GET_ITEM_INFO_RECEIVED"); nvsReg(V.D, "PLAYER_ENTERING_WORLD")
+local wDirty, wAcc = true, 0
+V.D:SetScript("OnEvent", function() vDirty = true; wDirty = true end)
+-- 4.34: o valor da bolsa vai para o farol (quadradinhos 9–12) mesmo com a bolsa fechada; item que o WoW ainda não
+-- carregou (preço nil) faz recalcular quando GET_ITEM_INFO_RECEIVED chegar
+local function wTick()
+  local total, junk, missing = bagValue()
+  NvsWallet.sell = total; NvsWallet.junk = junk
+  if missing then wDirty = true end
+end
+local vErr = false
+local function vTick()
+  local bf = bagFrame()
+  if not bf then V:Hide(); vAnchor = nil; return end
+  if vAnchor ~= bf then
+    vAnchor = bf; V:ClearAllPoints()
+    if bf == UIParent then V:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -260, 140)
+    else V:SetPoint("TOPRIGHT", bf, "TOPLEFT", -2, -4) end
+  end
+  if vDirty or not V:IsShown() then
+    vDirty = false
+    local ok, s = pcall(bagText)
+    if ok then VT:SetText(s); V:SetSize(VT:GetStringWidth() + 16, VT:GetStringHeight() + 14) else nvsErr("bagText", s) end
+  end
+  V:Show()
+end
+V.D:SetScript("OnUpdate", function(_, el)
+  wAcc = wAcc + el
+  if wDirty and wAcc >= 1 then
+    wAcc = 0; wDirty = false
+    local okw, ew = pcall(wTick)
+    if not okw then nvsErr("carteira", ew) end
+  end
+  vAcc = vAcc + el
+  if vAcc < 0.25 then return end
+  vAcc = 0
+  local ok, e = pcall(vTick)
+  if not ok then nvsErr("bolsa", e) end
+  if not ok and not vErr then vErr = true; print("|cffb48cffNvs Hunting|r: erro no valor da bolsa: " .. tostring(e)) end
+end)
+NvsBagText = bagText
+NvsDiag.step = "fim"
+
+-- 4.42 (20/12): daqui para baixo (lista de magias, ícones, abrir itens da bolsa) NUNCA carregou no WoW Forever: o RegisterEvent de
+-- LEARNED_SPELL_IN_TAB, que não existe nele, parava o arquivo ali (Logs\General.log) — e a bolsa, que vinha depois, junto. A bolsa subiu
+-- para cima; o resto continua desligado como sempre esteve (a lista de magias mexe nas teclas do bot) até ele pedir: NvsExtras = true.
+if not NvsExtras then return end
+
 -- 1.88: lista de magias da classe (nome, grau, descrição, nível) para a janela "Classe e magias" do Nvs Hunting.
 -- Fica em NvsBeaconDB (WTF\...\SavedVariables\NvsBeacon.lua), que o WoW grava ao dar /reload ou sair.
 local BOOK = BOOKTYPE_SPELL or "spell"
@@ -155,7 +280,7 @@ NvsDiag.step = "magias"
 local E = CreateFrame("Frame")
 E:RegisterEvent("PLAYER_LOGIN")
 E:RegisterEvent("SPELLS_CHANGED")
-E:RegisterEvent("LEARNED_SPELL_IN_TAB")
+nvsReg(E, "LEARNED_SPELL_IN_TAB")
 local pend = false
 E:SetScript("OnEvent", function()
   if pend then return end
@@ -237,7 +362,6 @@ local O = CreateFrame("Button", "NvsBeaconOpen", UIParent, "SecureActionButtonTe
 O:SetAttribute("type", "macro"); O:SetAttribute("macrotext", "")
 O:RegisterForClicks("AnyUp", "AnyDown")
 local tip = CreateFrame("GameTooltip", "NvsBeaconTip", nil, "GameTooltipTemplate")
-local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
 local numFree = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
 local function slotInfo(bag, slot)
   if C_Container and C_Container.GetContainerItemInfo then
@@ -296,123 +420,4 @@ K:SetScript("OnEvent", function(_, ev)
   scanPend = true
   C_Timer.After(0.3, function() scanPend = false; local ok, e = pcall(scanBags); if not ok then nvsErr("scanBags", e) end end)
 end)
--- 3.34: quanto a bolsa vale no vendedor (pedido de 09/12). Quadrinho escuro à esquerda da mochila quando ela está aberta:
--- total que o NPC paga por tudo + quanto disso é lixo (itens cinza). /nvs bolsa escreve no chat.
-NvsDiag.step = "valor bolsa"
-local V = CreateFrame("Frame", "NvsBagValue", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-V:SetFrameStrata("HIGH"); V:Hide()
-if V.SetBackdrop then V:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } }); V:SetBackdropColor(0, 0, 0, 0.85) end
-local VT = V:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-VT:SetPoint("TOPLEFT", V, "TOPLEFT", 8, -7); VT:SetJustifyH("LEFT")
-local itemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-local function coins(c)
-  if GetCoinTextureString then local ok, s = pcall(GetCoinTextureString, c); if ok and s then return s end end
-  local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
-  local t = ""
-  if g > 0 then t = g .. "o " end
-  if g > 0 or s > 0 then t = t .. s .. "p " end
-  return t .. k .. "c"
-end
--- 4.35: cada espaço em pcall — um item estranho não derruba a soma inteira (o 1º erro vai para o NvsDiag)
-local slotErr = false
-local function bagValue()
-  local total, junk, missing = 0, 0, false
-  for bag = 0, 4 do
-    for slot = 1, (numSlots(bag) or 0) do
-      local ok, v, j, miss = pcall(function()
-      local id, count, quality, novalue
-      if C_Container and C_Container.GetContainerItemInfo then
-        local t = C_Container.GetContainerItemInfo(bag, slot)
-        if t then id, count, quality, novalue = t.itemID, t.stackCount, t.quality, t.hasNoValue end
-      else
-        local _, c, _, q, _, _, link, _, nv, iid = GetContainerItemInfo(bag, slot)
-        count, quality, novalue, id = c, q, nv, iid
-        if not id and link then id = tonumber(link:match("item:(%d+)")) end
-      end
-      if id and not novalue then
-        local price = select(11, itemInfo(id))
-        if price == nil and GetItemInfo and itemInfo ~= GetItemInfo then price = select(11, GetItemInfo(id)) end
-        if price == nil then return 0, 0, true end
-        if type(price) == "number" and price > 0 then
-          local v = price * (count or 1)
-          return v, quality == 0 and v or 0, false
-        end
-      end
-      return 0, 0, false
-      end)
-      if ok then total = total + (v or 0); junk = junk + (j or 0); if miss then missing = true end
-      elseif not slotErr then slotErr = true; nvsErr("bolsa " .. bag .. " " .. slot, v) end
-    end
-  end
-  return total, junk, missing
-end
-local function bagText()
-  local total, junk = bagValue()
-  local s = "|cffb48cffNvs|r  Vende no NPC: " .. coins(total)
-  if junk > 0 then s = s .. "\n|cff9d9d9dsó o lixo (cinza):|r " .. coins(junk) end
-  return s
-end
-local vAcc, vDirty, vAnchor = 0, true, nil
--- 3.35: 1ª versão (3.34) não apareceu no jogo dele: a mochila pode não ter GetID 0 no cliente do Forever.
--- Agora: mochila (GetBagID/GetID = 0) > qualquer bolsa aberta > mochila aberta sem quadro conhecido (canto de baixo à direita).
-local function bagFrame()
-  if ContainerFrameCombinedBags and ContainerFrameCombinedBags:IsShown() then return ContainerFrameCombinedBags end
-  local any
-  for i = 1, (NUM_CONTAINER_FRAMES or 13) do
-    local f = _G["ContainerFrame" .. i]
-    if f and f:IsShown() then
-      local id = (f.GetBagID and f:GetBagID()) or f:GetID()
-      if id == 0 then return f end
-      any = any or f
-    end
-  end
-  if any then return any end
-  if IsBagOpen and IsBagOpen(0) then return UIParent end
-end
-V.D = CreateFrame("Frame")
-V.D:RegisterEvent("BAG_UPDATE"); V.D:RegisterEvent("GET_ITEM_INFO_RECEIVED"); V.D:RegisterEvent("PLAYER_ENTERING_WORLD")
-local wDirty, wAcc = true, 0
-V.D:SetScript("OnEvent", function() vDirty = true; wDirty = true end)
--- 4.34: o valor da bolsa vai para o farol (quadradinhos 9–12) mesmo com a bolsa fechada; item que o WoW ainda não
--- carregou (preço nil) faz recalcular quando GET_ITEM_INFO_RECEIVED chegar
-local function wTick()
-  local total, junk, missing = bagValue()
-  NvsWallet.sell = total; NvsWallet.junk = junk
-  if missing then wDirty = true end
-end
-local vErr = false
-local function vTick()
-  local bf = bagFrame()
-  if not bf then V:Hide(); vAnchor = nil; return end
-  if vAnchor ~= bf then
-    vAnchor = bf; V:ClearAllPoints()
-    if bf == UIParent then V:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -260, 140)
-    else V:SetPoint("TOPRIGHT", bf, "TOPLEFT", -2, -4) end
-  end
-  if vDirty or not V:IsShown() then
-    vDirty = false
-    local ok, s = pcall(bagText)
-    if ok then VT:SetText(s); V:SetSize(VT:GetStringWidth() + 16, VT:GetStringHeight() + 14) else nvsErr("bagText", s) end
-  end
-  V:Show()
-end
-V.D:SetScript("OnUpdate", function(_, el)
-  wAcc = wAcc + el
-  if wDirty and wAcc >= 1 then
-    wAcc = 0; wDirty = false
-    local okw, ew = pcall(wTick)
-    if not okw then nvsErr("carteira", ew) end
-  end
-  vAcc = vAcc + el
-  if vAcc < 0.25 then return end
-  vAcc = 0
-  local ok, e = pcall(vTick)
-  if not ok then nvsErr("bolsa", e) end
-  if not ok and not vErr then vErr = true; print("|cffb48cffNvs Hunting|r: erro no valor da bolsa: " .. tostring(e)) end
-end)
-local vHello = false
-V.D:HookScript("OnEvent", function(_, ev)
-  if ev == "PLAYER_ENTERING_WORLD" and not vHello then vHello = true; print("|cffb48cffNvs Hunting|r: valor da bolsa ligado (abra a mochila ou digite /nvs bolsa).") end
-end)
-NvsBagText = bagText
 NvsDiag.step = "fim"

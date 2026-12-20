@@ -3141,7 +3141,7 @@ namespace NvsHunting
                 Color gold = Color.FromArgb(245, 205, 95);
                 bool hasG = Beacon.Money >= 0, hasB = Beacon.BagSell >= 0;
                 string[] wl = { "OURO", "BOLSA NO NPC", "TOTAL" };
-                string[] wv = { WalletGold(), WalletBag(), hasG ? GoldShort(Beacon.Money + Math.Max(0, Beacon.BagSell)) : "—" };
+                string[] wv = { WalletGold(), WalletBag(), hasG && hasB ? GoldShort(Beacon.Money + Beacon.BagSell) : "—" };
                 for (int i = 0; i < 3; i++)
                 {
                     float x0 = 16 + i * cw3;
@@ -3291,20 +3291,33 @@ namespace NvsHunting
 
             // números
             string mh = hours > 0.05 && bot.Kills > 0 ? ((int)Math.Round(bot.Kills / hours)).ToString() : "—";
-            string[,] lab = { { "EXP/H", "MOBS/H", "UPA EM", "OURO" }, { "EXP", "MOBS", "BUFF", "BOLSA" } };
+            string[,] lab = { { "EXP/H", "MOBS/H", "UPA EM" }, { "EXP", "MOBS", "BUFF" } };
             string[,] val = {
-                { hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", mh, bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—", WalletGold() },
-                { bot.Xp > 0 ? Short(bot.Xp) : "—", bot.Kills.ToString(), sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—", WalletBag() } };
+                { hours > 0.005 && bot.Xp > 0 ? Short(bot.Xp / hours) : "—", mh, bot.LevelFill >= 0 ? Eta(bot.LevelEtaHours) : "—" },
+                { bot.Xp > 0 ? Short(bot.Xp) : "—", bot.Kills.ToString(), sn.Buff == 1 ? "✓" : sn.Buff == 0 ? "✗" : "—" } };
             Color gold = Color.FromArgb(245, 205, 95);
-            Color[,] vc = { { Color.FromArgb(130, 235, 140), cream, cream, Beacon.Money >= 0 ? gold : dim }, { cream, cream, sn.Buff == 1 ? Color.FromArgb(130, 235, 140) : sn.Buff == 0 ? Color.FromArgb(240, 100, 90) : dim, Beacon.BagSell >= 0 ? gold : dim } };
-            float cw = 54;
+            Color[,] vc = { { Color.FromArgb(130, 235, 140), cream, cream }, { cream, cream, sn.Buff == 1 ? Color.FromArgb(130, 235, 140) : sn.Buff == 0 ? Color.FromArgb(240, 100, 90) : dim } };
+            float cw = 51;
             for (int row = 0; row < 2; row++)
-                for (int c = 0; c < 4; c++)
+                for (int c = 0; c < 3; c++)
                 {
                     float cx0 = x + c * cw, cy0 = 5 + row * 28;
                     Glow(g, lab[row, c], Theme.F(6.25f, FontStyle.Bold), dim, cx0, cy0);
-                    Glow(g, val[row, c], FitNum(g, val[row, c], c < 3 ? cw - 4 : FloatW - 42 - cx0, 9.5f), vc[row, c], cx0, cy0 + 10);
+                    Glow(g, val[row, c], FitNum(g, val[row, c], cw - 4, 9.5f), vc[row, c], cx0, cy0 + 10);
                 }
+            // 4.42: ouro que tenho · o que a bolsa vende no NPC · total ("pra eu ter uma ideia de quanto ouro eu tenho no total")
+            {
+                bool hasG = Beacon.Money >= 0, hasB = Beacon.BagSell >= 0;
+                string[] wl = { "OURO", "BOLSA", "TOTAL" };
+                string[] wv = { WalletGold(), WalletBag(), hasG && hasB ? GoldShort(Beacon.Money + Beacon.BagSell) : "—" };
+                float wx = x + 3 * cw, vx = wx + 30;
+                for (int i = 0; i < 3; i++)
+                {
+                    float wy = 5 + i * 18;
+                    Glow(g, wl[i], Theme.F(6.25f, FontStyle.Bold), dim, wx, wy + 2);
+                    Glow(g, wv[i], FitNum(g, wv[i], FloatW - 38 - vx, 8.5f), (i == 0 ? hasG : i == 1 ? hasB : hasG && hasB) ? gold : dim, vx, wy);
+                }
+            }
             float expX = x;
             // abrir a janela
             var orr = new RectangleF(FloatW - 38, 10, 30, H - 20);
@@ -3737,7 +3750,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.41";
+        public const string Version = "4.42";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
