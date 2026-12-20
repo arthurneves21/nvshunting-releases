@@ -1,0 +1,26 @@
+# Teste automático (Regra 18, 20/12)
+
+`pwsh -NoProfile -File codigo\testes\testar.ps1` — uns 60 s, sai com 0 só se tudo passou. Roda antes de toda publicação.
+
+Ele compila uma cópia do código atual e outra da versão publicada (`origin/main`), em que teclado, mouse, captura da tela, pasta de dados,
+pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: não aperta nada nem mexe no `config.ini` (a cópia vai sem o Telegram).
+
+| Parte | O que confere | Reprova quando |
+|---|---|---|
+| olhos | 35 quadros do vídeo de 17/12 contra `gabarito.csv` (o que está escrito na tela, conferido a olho) | leu errado e o erro não está em `limites.txt` |
+| cenas | o `Idle` do bot assistindo a um trecho; as teclas são anotadas | renova o buff só coberto pelo saque, ou não renova o que acabou |
+| teclas | cópia da configuração dele: abrir, salvar, Iniciar | alguma tecla, magia ou ajuste mudou sozinho |
+| addon | `Beacon.Lua` num WoW simulado (Lua 5.1 do OBS) que dá erro em evento desconhecido | parou no meio, valor errado ou diferente do arquivo em `addon/` |
+| regua | desenha a régua com valores pequenos, enormes e vazios, e a janela | passou de 840 px ou encostou na borda; as imagens são para olhar |
+| comparação | todas as leituras e teclas da nova contra a publicada | qualquer diferença não explicada com `-Mudou campo` |
+
+Os quadros ficam só no PC dele (`%APPDATA%\NvsHunting\testes`), porque têm chat e nomes de outros jogadores. Sem eles o teste reprova;
+`tirar_quadros.ps1` tira de novo do vídeo `2026-12-17 08-25-14.mp4`.
+
+**Erro novo no jogo:** acrescentar o quadro em `quadros.txt`, rodar `tirar_quadros.ps1`, escrever a linha no `gabarito.csv` olhando a imagem
+(`?` = não dá para saber, `-` = sem alvo vivo) e ver o teste falhar antes da correção. Se depende do tempo, fazer uma cena em `Cenas()`.
+
+**Provado em 20/12** com `-Fonte`: reprovou a 4.42 (Armadura renovada à toa) e a 4.41 (addon parando em `LEARNED_SPELL_IN_TAB`), e três erros
+plantados: régua de 940 px, tecla de abertura trocada e posição da barra do alvo 12 px fora.
+
+**Não pega:** o que depende da resposta do jogo (andar, travar, câmera, tempo das magias, lag), outra zona ou iluminação, luta inteira, Telegram.

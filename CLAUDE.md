@@ -43,6 +43,8 @@ Subir `Program.Version` → build → `.exe` na raiz + `version.txt` (só "4.xx"
 commit e push em `main` → conferir no GitHub. O passo a passo está em `.claude/skills/publicar/SKILL.md`.
 Cada versão leva junto no mesmo commit: `codigo/` atualizado + `NvsHunting.exe` + `version.txt`.
 
+Antes de copiar o .exe, rodar `pwsh -NoProfile -File codigo\testes\testar.ps1`: se não terminar em `TUDO CERTO`, não publicar (Regra 18 de 20/12, `codigo/testes/LEIAME.md`).
+
 ## Analisar uma caçada — skill `/analisar-cacada`
 Log + resumo (+ vídeo, se houver) → números, o que aconteceu com horários, e melhorias numeradas para ele escolher.
 

@@ -1,0 +1,16 @@
+# Leituras erradas que o bot JÁ tem hoje (4.43), conferidas a olho no quadro. O teste aceita só estas, com este valor exato; outra qualquer reprova.
+# Quando uma for consertada o testar.ps1 avisa: tire a linha daqui.
+canalizando_2: debuffs 1 (na tela 3)
+vida_ilegivel_1: debuffs 1 (na tela 3)
+# barra do mob quase vazia (menos de ~15% de vida): não é vista
+canalizando_2: barras de mob 0 (na tela 1)
+dois_mobs_uivo: barras de mob 1 (na tela 2)
+erro_nao_pronto: barras de mob 0 (na tela 1)
+erro_nao_pronto_2: barras de mob 0 (na tela 1)
+mob_morrendo_1: barras de mob 0 (na tela 1)
+mob_morrendo_2: barras de mob 0 (na tela 1)
+vida_baixa: barras de mob 1 (na tela 2)
+# o aviso vermelho "Fora de alcance." escrito por cima da barra do mob
+erro_fora_alcance: barras de mob 0 (na tela 1)
+# um ícone de debuff em cima da barra contado como outro mob
+vida_ilegivel_2: barras de mob 2 (na tela 1)
