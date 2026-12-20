@@ -23,6 +23,9 @@
    tela. Regras 8–11 (puxada de 2 mobs, propostas em 18/12): ele não escolheu.
 0b. **Regra 27 (20/12, revisão geral; para depois de quarta 23/12 18h)**: ler as almas (e a Pedra de Vida) pelo addon em vez do número em
    cima do botão do pet — o OCR não lê o "16" no ícone da Súcubo desde 19/12 10:28 (ver a linha da 4.48). Precisa de addon novo + /reload.
+    **Regra 28 (20/12, proposta)**: botão nos Ajustes "Voltar para a versão que deu certo" — baixa o .exe do ramo a-versao-que-deu-certo e para de
+   se atualizar sozinho até ele religar, para um bug numa versão nova não o deixar parado quando estiver sem token (hoje não dá: o app se
+   atualiza ao abrir, e `UpdateRepo` vazio no config.ini volta para o repositório padrão). Novidade: teste na área de trabalho antes.
 1. **Esperando ele escolher** (propostas de 17/12 12:19, com os dados acima):
    - Regra 5 — fila de magias: apertar a próxima ~0,3 s antes da GCD acabar (o WoW Forever tem fila de até 0,4 s);
      abertura 5,4 s → ~4,5 s (~0,9 s por mob).
