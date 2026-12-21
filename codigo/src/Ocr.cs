@@ -20,7 +20,6 @@ namespace NvsHunting
     static class WinOcr
     {
         static bool tried, ok;
-        static object engine;
         static MethodInfo asTask;
         static Type tFile, tMode, tStream, tDecoder, tSoftBmp, tEngine, tResult, tLine;
         static MethodInfo asBuffer, copyFromBuffer; static Type tPixFmt; static volatile bool fastOff; static volatile int fastFails, fastRetryAt;   // 3.16: OCR direto da memória
@@ -63,14 +62,30 @@ namespace NvsHunting
                             if (asBuffer == null || copyFromBuffer == null) fastOff = true;
                         }
                         catch { fastOff = true; }
-                        engine = tEngine.GetMethod("TryCreateFromUserProfileLanguages").Invoke(null, null);
-                        if (engine == null) throw new Exception("nenhum idioma de OCR instalado no Windows");
+                        var first = NewEngine();
+                        if (first == null) throw new Exception("nenhum idioma de OCR instalado no Windows");
+                        engines.Push(first);
                         ok = true;
                     }
                     catch (Exception e) { Error = (e.InnerException ?? e).Message; ok = false; }
                     return ok;
                 }
             }
+        }
+
+        // 4.58 (Regra 50; 9 "Erro passageiro (… em Await)" de 12 a 19/12, 8 deles no meio do loot): depois de cada mob o EXP é lido num fio e o loot em
+        // outro, e o leitor do Windows só faz uma leitura por vez ("Another RecognizeAsync operation is already running!"). A colisão desligava o jeito
+        // rápido por 1 min e, repetida, o erro largava o loot no meio. Agora cada leitura usa um leitor só dela (criar um custa menos de 1 ms).
+        static readonly Stack<object> engines = new Stack<object>();
+        static object NewEngine() { return tEngine.GetMethod("TryCreateFromUserProfileLanguages").Invoke(null, null); }
+        static object Recognize(object softBitmap)
+        {
+            object en = null;
+            lock (engines) if (engines.Count > 0) en = engines.Pop();
+            if (en == null) en = NewEngine();
+            var res = Await(tEngine.GetMethod("RecognizeAsync").Invoke(en, new[] { softBitmap }), tResult);
+            lock (engines) engines.Push(en);   // com erro ou demora ele não volta: o próximo usa outro
+            return res;
         }
 
         static object Await(object op, Type result)
@@ -98,7 +113,7 @@ namespace NvsHunting
                     bmp.UnlockBits(data);
                     var buf = asBuffer.Invoke(null, new object[] { bytes });
                     var sbm = copyFromBuffer.Invoke(null, new[] { buf, Enum.ToObject(tPixFmt, 87), bmp.Width, bmp.Height });   // Bgra8
-                    var res0 = Await(tEngine.GetMethod("RecognizeAsync").Invoke(engine, new[] { sbm }), tResult);
+                    var res0 = Recognize(sbm);
                     foreach (var l in (IEnumerable)tResult.GetProperty("Lines").GetValue(res0, null)) lines.Add((string)tLine.GetProperty("Text").GetValue(l, null));
                     var dd = sbm as IDisposable; if (dd != null) dd.Dispose();
                     fastFails = 0;
@@ -115,7 +130,7 @@ namespace NvsHunting
                 stream = Await(tFile.GetMethod("OpenAsync", new[] { tMode }).Invoke(file, new[] { Enum.ToObject(tMode, 0) }), tStream);
                 var dec = Await(tDecoder.GetMethod("CreateAsync", new[] { tStream }).Invoke(null, new[] { stream }), tDecoder);
                 var sb = Await(tDecoder.GetMethod("GetSoftwareBitmapAsync", Type.EmptyTypes).Invoke(dec, null), tSoftBmp);
-                var res = Await(tEngine.GetMethod("RecognizeAsync").Invoke(engine, new[] { sb }), tResult);
+                var res = Recognize(sb);
                 var ls = (IEnumerable)tResult.GetProperty("Lines").GetValue(res, null);
                 foreach (var l in ls) lines.Add((string)tLine.GetProperty("Text").GetValue(l, null));
                 var d = sb as IDisposable; if (d != null) d.Dispose();

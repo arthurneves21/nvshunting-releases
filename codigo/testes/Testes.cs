@@ -58,6 +58,7 @@ namespace NvsHunting
                     case "cenas3": Cenas3(); break;
                     case "luta": Luta(true); break;
                     case "luta2": Luta(false); break;
+                    case "descanso": Descanso(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -447,6 +448,94 @@ namespace NvsHunting
             var outro = Alvo(1.0);
             q = luta(s => s < 1.5 || Palco.Apertou(((Config)Campo(b, "cfg")).LastTargetKey) ? vivo20 : outro, 6);
             Ok(!acabou && b.Kills == 0 && log.Any(x => x.StartsWith("De volta ao mob com ")), "o alvo trocou de verdade e não voltou ao machucado: " + q);
+            Palco.Fonte = null;
+        }
+
+        // ---------- descanso: Conversão de Vida, pausa e a leitura de texto por dois fios ----------
+        static Frame Eu(double vida, double mana, Frame fundo = null)   // as minhas barras repintadas num quadro parado, sem mob (ou em outro quadro)
+        {
+            using (var bm = fundo != null ? fundo.Crop(0, 0, fundo.W, fundo.H) : new Bitmap(Path.Combine(dados, "quadros", "sem_mob_parado.png"))) using (var g = Graphics.FromImage(bm))
+            {
+                var f = Frame.FromBitmap(bm, 0, 0); int x0 = f.X(Ref.PlayerBarLeft, Anchor.Center), x1 = f.X(Ref.PlayerBarRight, Anchor.Center), h = f.L(6);
+                Action<int, Color, double> barra = (y, cor, v) =>
+                {
+                    using (var br = new SolidBrush(Color.FromArgb(26, 20, 18))) g.FillRectangle(br, x0 - 3, y - h, x1 - x0 + 7, 2 * h + 1);
+                    using (var br = new SolidBrush(cor)) g.FillRectangle(br, x0, y - h, (int)Math.Round((x1 - x0 + 1) * v), 2 * h + 1);
+                };
+                barra(f.Y(Ref.PlayerBarY), Color.FromArgb(30, 150, 20), vida); barra(f.Y(Ref.PlayerManaY), Color.FromArgb(20, 60, 200), mana);
+                return Frame.FromBitmap(bm, 0, 0);
+            }
+        }
+        static void Descanso()
+        {
+            List<string> log = null; Bot b = null;
+            var antes = Eu(0.95, 0.60); var depois = Eu(0.80, 0.75); var soMana = Eu(0.95, 0.75);
+            Ok(Math.Abs(Vision.PlayerHp(antes) - 0.95) < 0.03 && Math.Abs(Vision.PlayerMana(antes) - 0.60) < 0.03 && Math.Abs(Vision.PlayerHp(depois) - 0.80) < 0.03, "descanso: os quadros do teste não servem (" + Txt(Vision.PlayerHp(antes)) + ", " + Txt(Vision.PlayerMana(antes)) + ")");
+
+            // 4.58 (Regra 51): a Conversão de Vida com o efeito atrasado vale; sem efeito nenhum, ou com a vida lida que nunca cai, continua parando
+            var mTap = typeof(Bot).GetMethod("LifeTap", BF);
+            Func<Func<double, Frame>, double> conversao = tela =>   // por quantos segundos ele fica sem usar a Conversão
+            {
+                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); var cf = (Config)Campo(b, "cfg"); cf.KeyLifeTap = "5"; cf.LifeTapMaxMana = 80; cf.LifeTapMinHp = 50;
+                var ini = DateTime.Now; Palco.Fonte = () => tela((DateTime.Now - ini).TotalSeconds);
+                mTap.Invoke(b, new object[] { antes });
+                return ((DateTime)Campo(b, "lifeTapNext") - DateTime.Now).TotalSeconds;
+            };
+            double p = conversao(s => s < 0.9 ? antes : depois);
+            Ok(p < 3 && log.Any(x => x.StartsWith("Conversão de Vida: vida")), "Conversão com o efeito 0,9 s depois: ficou " + p.ToString("0", Inv) + " s sem usar (" + log.Last() + ")");
+            p = conversao(s => s < 0.2 ? antes : s < 0.7 ? soMana : depois);
+            Ok(p < 3 && log.Any(x => x.StartsWith("Conversão de Vida: vida")), "Conversão com a vida caindo 0,5 s depois da mana: ficou " + p.ToString("0", Inv) + " s sem usar (" + log.Last() + ")");
+            p = conversao(s => antes); Ok(p > 50 && p < 70, "Conversão que não fez nada: ficou " + p.ToString("0", Inv) + " s sem usar");
+            p = conversao(s => s < 0.2 ? antes : soMana); Ok(p > 170, "Conversão com a vida lida errada (a mana subiu e ela não caiu): ficou " + p.ToString("0", Inv) + " s sem usar");
+
+            // 4.58 (Regra 52): o tempo pausado (ou com o WoW atrás de outra janela) não conta como descanso nem como tempo no ponto da rota
+            var mWait = typeof(Bot).GetMethod("Wait", BF); Palco.Fonte = () => antes;
+            foreach (bool pausa in new[] { true, false })
+            {
+                b = BotParado(out log); var chegou = DateTime.Now.AddMinutes(-1); Por(b, "resting", true); Por(b, "wpArrivedAt", chegou);
+                mWait.Invoke(b, new object[] { 60 });
+                Ok((bool)Campo(b, "resting") && (DateTime)Campo(b, "wpArrivedAt") == chegou, "descanso: a conta recomeçou sem ninguém pausar");
+                var bb = b; if (pausa) b.Pause(); else Palco.NaFrente = false;
+                var fio = new Thread(() => { try { mWait.Invoke(bb, new object[] { 60 }); } catch { } }) { IsBackground = true }; fio.Start(); Thread.Sleep(700);
+                if (pausa) b.Resume(); else Palco.NaFrente = true;
+                fio.Join(3000); double andou = ((DateTime)Campo(b, "wpArrivedAt") - chegou).TotalSeconds; string q = pausa ? "pausado" : "com o WoW atrás de outra janela";
+                Ok(!(bool)Campo(b, "resting"), "descanso: o tempo " + q + " contou como descanso"); Ok(andou > 0.5 && andou < 2, "rota: o tempo " + q + " contou como tempo no ponto (" + Txt(andou) + ")");
+            }
+
+            // 4.58 (Regra 53): o WoW seleciona quem me bate um instante antes de a minha vida cair na leitura → bate nele, sem ESC; mob que não briga com a gente é solto
+            var mSel = typeof(Bot).GetMethod("FightSelected", BF);
+            if (mSel == null) Ok(false, "alvo selecionado sozinho: esta versão solta o mob com ESC antes de ver se está apanhando");
+            else
+            {
+                var mobCheio = Alvo(1.0); var inteiro = Eu(0.97, 0.90, mobCheio); var apanhei = Eu(0.92, 0.90, mobCheio);
+                foreach (bool apanha in new[] { true, false })
+                {
+                    b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); Por(b, "ownActionAt", DateTime.Now.AddMinutes(-5)); lock (Palco.Teclas) Palco.Teclas.Clear();
+                    Palco.Fonte = () => inteiro; var mCap = typeof(Bot).GetMethod("Cap", BF); for (int i = 0; i < 4; i++) mCap.Invoke(b, null);
+                    var ini = DateTime.Now; bool ap = apanha; Palco.Fonte = () => ap && (DateTime.Now - ini).TotalSeconds > 0.05 ? apanhei : inteiro;
+                    var bb = b; bool brigou = false, fim2 = false;
+                    var fio = new Thread(() => { try { brigou = (bool)mSel.Invoke(bb, new object[] { inteiro }); fim2 = true; } catch { } }) { IsBackground = true }; fio.Start();
+                    if (apanha)
+                    {
+                        for (int i = 0; i < 60 && !Palco.Apertou("4"); i++) Thread.Sleep(50);
+                        Ok(Palco.Apertou("4") && !Palco.Apertou("ESC"), "o WoW selecionou quem me bate: " + (Palco.Apertou("ESC") ? "soltou o mob com ESC" : "não atacou") + " [" + string.Join(" | ", log.ToArray()) + "]");
+                    }
+                    else { fio.Join(3000); Ok(fim2 && !brigou && Palco.Apertou("ESC") && !Palco.Apertou("4"), "mob selecionado que não briga comigo: era para soltar com ESC [" + string.Join(" | ", log.ToArray()) + "]"); }
+                    Por(b, "state", RunState.Stopped); fio.Join(3000);
+                }
+            }
+
+            // 4.58 (Regra 50): o EXP e o loot são lidos por fios diferentes ao mesmo tempo — nenhuma leitura pode dar erro nem desligar o jeito rápido
+            if (WinOcr.Available)
+            {
+                var q = Abrir(Path.Combine(dados, "quadros", "corpo_1.png")); int erros = 0, leituras = 0, vazias = 0; var fim = DateTime.Now.AddSeconds(2); string erro = "";
+                var fios = Enumerable.Range(0, 3).Select(k => new Thread(() =>
+                {
+                    while (DateTime.Now < fim) try { if (GameText.ReadFloatXp(q) != 170) Interlocked.Increment(ref vazias); Interlocked.Increment(ref leituras); } catch (Exception e) { Interlocked.Increment(ref erros); erro = e.Message; }
+                }) { IsBackground = true }).ToArray();
+                foreach (var x in fios) x.Start(); foreach (var x in fios) x.Join();
+                Ok(leituras > 5 && erros == 0 && vazias == 0 && (int)typeof(WinOcr).GetField("fastFails", BF).GetValue(null) == 0, "leitura de texto por 3 fios juntos: " + leituras + " leituras, " + erros + " erros, " + vazias + " erradas " + erro);
+            }
             Palco.Fonte = null;
         }
 

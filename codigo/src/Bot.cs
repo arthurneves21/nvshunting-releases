@@ -522,7 +522,7 @@ namespace NvsHunting
         void Gate()
         {
             if (state == RunState.Stopped) throw new StopSignal();
-            ushort[] heldBefore = null; IntPtr h;
+            ushort[] heldBefore = null; IntPtr h; var stoppedAt = DateTime.MinValue;
             // 4.56 (Regra 44): pausa e janela do WoW são conferidas juntas, até as duas estarem certas. Antes, pausando pelo botão do app (o WoW sai
             // da frente), ele só esperava o WoW voltar: ao clicar no jogo AINDA pausado escapava uma tecla (uma magia ou o W) antes de parar.
             while (true)
@@ -530,6 +530,7 @@ namespace NvsHunting
                 if (state == RunState.Paused)
                 {
                     if (heldBefore == null) heldBefore = Input.Held();
+                    if (stoppedAt == DateTime.MinValue) stoppedAt = DateTime.Now;
                     Input.ReleaseAll();
                     string was = Step; Step = "Pausado";
                     while (state == RunState.Paused) Thread.Sleep(50);
@@ -539,6 +540,7 @@ namespace NvsHunting
                 h = Wow.ForegroundWow();
                 if (h != IntPtr.Zero) break;
                 if (heldBefore == null) heldBefore = Input.Held();
+                if (stoppedAt == DateTime.MinValue) stoppedAt = DateTime.Now;
                 Input.ReleaseAll();
                 string before = Step; Step = "Aguardando o WoW em primeiro plano";
                 var s = Snap; s.WowFocused = false;
@@ -574,6 +576,13 @@ namespace NvsHunting
                 Thread.Sleep(250);
             }
             wowHwnd = h;
+            if (stoppedAt != DateTime.MinValue)
+            {
+                // 4.58 (Regra 52; 20/12 14:53:39: pausou 84 s no descanso e, ao continuar, "a vida ficou em 85% por 45 s sem subir"; e 3 vezes "Fiquei 3 min no
+                // ponto" logo depois da pausa, largando o mob que ia atacar): o tempo parado não é descanso nem tempo no ponto. O descanso recomeça a conta.
+                resting = false; travelWaitSince = DateTime.MinValue;
+                if (wpArrivedAt != DateTime.MinValue) wpArrivedAt += DateTime.Now - stoppedAt;
+            }
             if (heldBefore != null && heldBefore.Length > 0) Input.PressAgain(heldBefore);   // a walk/turn interrupted by pause continues
         }
 
@@ -1000,12 +1009,7 @@ namespace NvsHunting
                     }
                     if (HostileAlive(f))
                     {
-                        // só ataca o alvo selecionado se ele está brigando com a gente
-                        // (vida caindo só conta se fomos nós — senão é outro jogador matando)
-                        // "Só se defender" com o alvo de vida cheia: só se a minha vida caiu de verdade ou o pet apanha
-                        bool fullHp = Vision.TargetHp(f) >= 0.995;
-                        if ((!fullHp && RecentlyOurs) || (cfg.OnlyDefend && fullHp ? MeHitForSure || PetAttacked : MeAttacked || PetAttacked)) { AttackCurrent(); continue; }
-                        ClearTarget();
+                        if (FightSelected(ref f)) continue;
                     }
                     if (MeHitForSure || PetAttacked || DamagedPlate(f) != null) { AcquireAttacker(); continue; }
                     // 2.07: na rota, briga por perto (mob machucado perto, eu/pet em combate) vem antes de andar — bug de 07/12:
@@ -2602,13 +2606,34 @@ namespace NvsHunting
         }
 
 
+        // O alvo selecionado está brigando com a gente? (vida caindo só conta se fomos nós — senão é outro jogador matando;
+        // "Só se defender" com o alvo de vida cheia: só se a minha vida caiu de verdade ou o pet apanha)
+        bool TargetIsOurs(Frame f)
+        {
+            if (!HostileAlive(f)) return false;
+            bool fullHp = Vision.TargetHp(f) >= 0.995;
+            return (!fullHp && RecentlyOurs) || (cfg.OnlyDefend && fullHp ? MeHitForSure || PetAttacked : MeAttacked || PetAttacked);
+        }
+        // Mob selecionado fora de uma luta: bate nele se está brigando com a gente, senão solta.
+        // 4.58 (Regra 53; em 243 das 245 vezes que o bot disse "Já tenho um mob selecionado", de 14 a 21/12, o alvo sumiu 0,1 s depois): o WoW seleciona
+        // sozinho quem me bate, um instante antes de a queda da minha vida ser confirmada (são 2 leituras seguidas). O bot soltava esse mob com ESC e
+        // meio segundo depois clicava nele de novo. Agora olha mais 3 vezes (0,3 s) antes de soltar.
+        bool FightSelected(ref Frame f)
+        {
+            for (int i = 0; i < 3 && HostileAlive(f) && !TargetIsOurs(f); i++) { Wait(100); f = Cap(); }
+            if (TargetIsOurs(f)) { AttackCurrent(); return true; }
+            if (HostileAlive(f)) ClearTarget();
+            return false;
+        }
+
+        DateTime targetDroppedAt = DateTime.MinValue;
         // ESC only when a target exists: with nothing selected ESC would open the game menu.
         void ClearTarget()
         {
             var f = Cap();
             // 3.42: "quadro do alvo" só vale com a barra (verde ou a vazia escura do alvo morto) — o capim do Planalto Arathi
             // passava na faixa do nome e o ESC sem alvo abria o Menu do jogo
-            if (Vision.TargetHp(f) > 0 || Vision.TargetFrameReal(f) || Vision.TargetCorpseFrame(f)) Key("ESC");
+            if (Vision.TargetHp(f) > 0 || Vision.TargetFrameReal(f) || Vision.TargetCorpseFrame(f)) { Key("ESC"); targetDroppedAt = DateTime.Now; }
         }
 
         // 3.81 (pedido de 12/12 17:41 "a leitura de pegar target tá muito fraca"; print 17:39:38: mob selecionado, barra 92%, mas na
@@ -2642,6 +2667,7 @@ namespace NvsHunting
             Step = MeAttacked ? "Você está sendo atacado — pegando o alvo" : "O pet está sendo atacado — pegando o alvo";
             // the mob fighting the pet already lost life: click its bar directly (faster than TAB)
             var f0 = Cap();
+            if ((DateTime.Now - targetDroppedAt).TotalMilliseconds < 300 && Vision.TargetHp(f0) > 0) { Wait(150); f0 = Cap(); }   // 4.58 (Regra 53): o alvo que acabei de soltar ainda está na tela
             var hurt = DamagedPlate(f0);
             // 3.41 (morte de 23:10: o TAB escolheu o Rastejante lá de trás e o bot andou até ele, com o Andarilho batendo
             // colado): primeiro clica no mob MAIS PERTO de mim (plaquinha na parte de baixo da tela); o TAB fica de reserva.
@@ -4394,6 +4420,13 @@ namespace NvsHunting
             Wait(400);
             var g = Cap();
             double hp2 = Vision.PlayerHp(g), mana2 = Vision.PlayerMana(g);
+            // 4.58 (Regra 51; de 13 a 21/12, 24 das 25 Conversões "sem efeito" que dá para conferir no log tinham valido): com o servidor lento o efeito
+            // chega depois desses 0,4 s, e a barra da vida às vezes cai ~0,2 s depois de a mana subir. O bot olhava uma vez só e ficava de 1 a 3 min
+            // sem usar a Conversão. Agora espera as duas barras mudarem, até ~1,5 s do aperto.
+            for (int i = 0; i < 10 && hp2 >= 0 && mana2 >= 0 && (hp2 > hp - 0.01 || mana2 <= mana + 0.005); i++)
+            {
+                Wait(100); g = Cap(); hp2 = Vision.PlayerHp(g); mana2 = Vision.PlayerMana(g);
+            }
             selfDmgUntil = DateTime.Now.AddSeconds(1.5);
             if (hp2 >= 0 && mana2 >= 0 && hp2 > hp - 0.005 && mana2 <= mana + 0.005)
             {
