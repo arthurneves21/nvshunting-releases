@@ -29,7 +29,7 @@ function Build-Copy([string]$nome, [string]$origem) {
     Edit-Once "$s\Config.cs" 'Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NvsHunting")' 'Environment.GetEnvironmentVariable("NVS_TESTE_DADOS")'
     Edit-Once "$s\Native.cs" 'Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT)));' 'Palco.Tecla(i);' 2
     Edit-Once "$s\Native.cs" '            Native.SetCursorPos(x, y);' ''
-    Edit-Once "$s\Native.cs" "public static IntPtr ForegroundWow()`n        {" "public static IntPtr ForegroundWow()`n        {`n            if (Palco.Teclas != null) return (IntPtr)1;"
+    Edit-Once "$s\Native.cs" "public static IntPtr ForegroundWow()`n        {" "public static IntPtr ForegroundWow()`n        {`n            if (Palco.Teclas != null) return Palco.NaFrente ? (IntPtr)1 : IntPtr.Zero;"
     Edit-Once "$s\Native.cs" "public static Frame Capture(IntPtr h)`n        {" "public static Frame Capture(IntPtr h)`n        {`n            if (Palco.Teclas != null) return Palco.Tela();"
     Edit-Once "$s\Beacon.cs" "static string[] WowDirs()`n        {" "static string[] WowDirs()`n        {`n            if (Palco.Teclas != null) return new string[0];"
     Edit-Once "$s\MainForm.cs" 'Background("Atualização", CheckUpdate);   // procura' '// procura'

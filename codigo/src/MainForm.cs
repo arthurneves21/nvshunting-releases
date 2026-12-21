@@ -3704,6 +3704,7 @@ namespace NvsHunting
             overWow = null;   // 3.52: régua sempre fixada — reavalia o "por cima do WoW" na próxima checagem
             if (on)
             {
+                SetNoActivate(true);   // 4.56 (Regra 47): aberta a partir de Rota/Classe/Ajustes, clicar nela (pausar, arrastar) tirava o foco do WoW e o bot ficava esperando
                 normalBounds = Bounds;
                 foreach (Control c in Controls) c.Visible = false;
                 // 3.77: régua em cima, centralizada, até antes dos buffs (Ref.CompactX1); números em 2 linhas para caber mais estreita
@@ -3961,7 +3962,7 @@ namespace NvsHunting
             }
             // 1.78: clicar no app NÃO tira o foco do WoW (antes o bot ficava "Aguardando o WoW em primeiro plano" a cada clique).
             // Só as abas com caixas de tecla pegam o foco (para digitar teclas nas caixinhas).
-            if (m.Msg == 0x21 && tab == 0) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE → MA_NOACTIVATE
+            if (m.Msg == 0x21 && (tab == 0 || compact)) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE → MA_NOACTIVATE (4.56: a régua também)
             base.WndProc(ref m);
             // 4.25: a janela andou, mudou de tamanho, de lugar na pilha, apareceu ou sumiu → o fundo vai junto
             if (m.Msg == 0x47 && backdrop != null && m.LParam != IntPtr.Zero)
@@ -4006,7 +4007,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.55";
+        public const string Version = "4.56";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

@@ -320,6 +320,26 @@ namespace NvsHunting
             cfg.SpellBinds = string.Join("¦", all.ToArray());
         }
 
+        // 4.56 (Regra 45): a classe tem alguma magia com papel e tecla?
+        public static bool HasKeys(Config cfg, string token) { return Binds(cfg, token).Values.Any(v => v.Key != SpellRole.None && v.Value.Length > 0); }
+
+        // 4.56 (Regra 45): classe aberta na caixa de magias, ou tecla posta numa magia dela. Clicar numa classe sem nenhuma tecla, só
+        // para olhar, apagava na hora as teclas que o bot usa (Drenar Vida, pet, pedra, conversão), até no meio da caçada. Agora a
+        // classe em uso só dá lugar a outra que tenha tecla. Devolve o que ficou valendo; null = só olhando, nada mudou.
+        public static string UseClass(Config cfg, string token, ClassData data)
+        {
+            string now = string.IsNullOrEmpty(cfg.ClassSel) ? "WARLOCK" : cfg.ClassSel;
+            if (token != now && !HasKeys(cfg, token) && HasKeys(cfg, now)) return null;
+            if (token != now)
+            {
+                string order; openerOf[now] = cfg.KeyOpener;
+                if (openerOf.TryGetValue(token, out order)) cfg.KeyOpener = order;
+            }
+            cfg.ClassSel = token;
+            return data == null ? "" : Apply(cfg, token, data);
+        }
+        static readonly Dictionary<string, string> openerOf = new Dictionary<string, string>();   // foi para outra classe e voltou: a ordem do ataque volta como era
+
         // 4.29: tecla trocada na aba Classe (loop, buff, Uivo) → troca também na magia da lista que tinha a tecla antiga.
         // Só as ligações daquele papel; nada com a tecla antiga na lista = nada muda nela.
         public static void KeyTyped(Config cfg, SpellRole role, string oldKey, string newKey)

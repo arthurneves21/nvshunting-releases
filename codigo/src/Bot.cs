@@ -522,26 +522,29 @@ namespace NvsHunting
         void Gate()
         {
             if (state == RunState.Stopped) throw new StopSignal();
-            ushort[] heldBefore = null;
-            if (state == RunState.Paused)
+            ushort[] heldBefore = null; IntPtr h;
+            // 4.56 (Regra 44): pausa e janela do WoW são conferidas juntas, até as duas estarem certas. Antes, pausando pelo botão do app (o WoW sai
+            // da frente), ele só esperava o WoW voltar: ao clicar no jogo AINDA pausado escapava uma tecla (uma magia ou o W) antes de parar.
+            while (true)
             {
-                heldBefore = Input.Held();
-                Input.ReleaseAll();
-                string before = Step; Step = "Pausado";
-                while (state == RunState.Paused) Thread.Sleep(50);
+                if (state == RunState.Paused)
+                {
+                    if (heldBefore == null) heldBefore = Input.Held();
+                    Input.ReleaseAll();
+                    string was = Step; Step = "Pausado";
+                    while (state == RunState.Paused) Thread.Sleep(50);
+                    Step = was;
+                }
                 if (state == RunState.Stopped) throw new StopSignal();
-                Step = before;
-            }
-            var h = Wow.ForegroundWow();
-            if (h == IntPtr.Zero)
-            {
+                h = Wow.ForegroundWow();
+                if (h != IntPtr.Zero) break;
                 if (heldBefore == null) heldBefore = Input.Held();
                 Input.ReleaseAll();
                 string before = Step; Step = "Aguardando o WoW em primeiro plano";
                 var s = Snap; s.WowFocused = false;
                 var since = DateTime.Now; bool told = false;
                 var lastWowSeen = DateTime.Now; var nextProcCheck = DateTime.MinValue;
-                while ((h = Wow.ForegroundWow()) == IntPtr.Zero)
+                while (state != RunState.Paused && (h = Wow.ForegroundWow()) == IntPtr.Zero)
                 {
                     if (state == RunState.Stopped) throw new StopSignal();
                     if (DateTime.Now >= nextProcCheck)
@@ -564,7 +567,9 @@ namespace NvsHunting
                     }
                     Thread.Sleep(150);
                 }
-                Step = before; Snap.WowFocused = true;
+                Step = before;
+                if (state == RunState.Paused) continue;
+                Snap.WowFocused = true;
                 if (told) Log("WoW em primeiro plano de novo — continuando", LogKind.Good);   // 1.75: sem isso o Ao vivo ficava parado em "Esperando o WoW"
                 Thread.Sleep(250);
             }
@@ -890,6 +895,7 @@ namespace NvsHunting
         {
             if (!cfg.SitRest || string.IsNullOrEmpty(cfg.KeySit) || InCombat || UnderAttack || HardCc) return;
             if (sitAt != DateTime.MinValue && standAt < sitAt) return;   // já sentou e nada o levantou
+            if (state != RunState.Running || Wow.ForegroundWow() == IntPtr.Zero) return;   // 4.56: pausado ou outra janela na frente — senta na próxima volta
             Input.Down(cfg.KeySit); Thread.Sleep(45); Input.Up(cfg.KeySit);
             sitAt = DateTime.Now;
             if (!sitLogged) { sitLogged = true; Log("Descansando sentado (tecla " + cfg.KeySit + ") — recupera mais rápido. Se ele não sentar, confira a tecla Sentar/Levantar do WoW em Ajustes → Descanso.", LogKind.Action); }

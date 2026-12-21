@@ -8,11 +8,11 @@ pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: 
 | Parte | O que confere | Reprova quando |
 |---|---|---|
 | olhos | 35 quadros do vídeo de 17/12 contra `gabarito.csv` (o que está escrito na tela, conferido a olho) | leu errado e o erro não está em `limites.txt` |
-| cenas (3 partes ao mesmo tempo) | o bot de verdade diante de telas gravadas ou pintadas; as teclas são anotadas | renova o buff só coberto pelo saque ou não renova o que acabou; almas (máximo 16, vida perto do limite); pedra pelo número do ALT+7; canal recusado apertado de novo; nível novo falso |
+| cenas (3 partes ao mesmo tempo) | o bot de verdade diante de telas gravadas ou pintadas; as teclas são anotadas | renova o buff só coberto pelo saque ou não renova o que acabou; almas (máximo 16, vida perto do limite); pedra pelo número do ALT+7; canal recusado apertado de novo; nível novo falso; tecla apertada com o bot pausado |
 | teclas | cópia da configuração dele: abrir, salvar, Iniciar; EXP por nível aprendida | alguma tecla, magia ou ajuste mudou sozinho; valor de EXP impossível guardado |
 | addon | `Beacon.Lua` num WoW simulado (Lua 5.1 do OBS) que dá erro em evento desconhecido | parou no meio, valor errado ou diferente do arquivo em `addon/` |
 | regua | desenha a régua com valores pequenos, enormes e vazios, e a janela | passou de 840 px ou encostou na borda; as imagens são para olhar |
-| janela | a janela de verdade numa área de trabalho escondida do Windows (não aparece nem tira o foco do WoW): F11 com ela minimizada, desenho guardado × desenho direto, memória com os números mudando, erro num botão e o clique no X | a régua não aparece ou a janela volta fora do lugar; o desenho guardado sai diferente; a memória cresce; o erro não vira linha no Ao vivo; fechar dá erro |
+| janela | a janela de verdade numa área de trabalho escondida do Windows (não aparece nem tira o foco do WoW): F11 com ela minimizada, desenho guardado × desenho direto, memória com os números mudando, erro num botão, clique na régua, olhar e trocar de classe na caixa de magias, e o clique no X | a régua não aparece ou a janela volta fora do lugar; o desenho guardado sai diferente; a memória cresce; o erro não vira linha no Ao vivo; clicar na régua tira o foco do WoW; só olhar outra classe muda alguma tecla; fechar dá erro |
 | comparação | todas as leituras e teclas da nova contra a publicada | qualquer diferença não explicada com `-Mudou campo` |
 
 Os quadros ficam só no PC dele (`%APPDATA%\NvsHunting\testes`), porque têm chat e nomes de outros jogadores. Sem eles o teste reprova;

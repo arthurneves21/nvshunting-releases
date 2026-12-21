@@ -17,6 +17,7 @@ namespace NvsHunting
     static class Palco   // o "WoW" de mentira: de onde vem a tela e para onde vão as teclas
     {
         public static Func<Frame> Fonte;
+        public static volatile bool NaFrente = true;   // o WoW de mentira está na frente? (falso = ele clicou em outra janela)
         public static readonly List<ushort> Teclas = new List<ushort>();
         public static Frame Tela() { return Fonte == null ? null : Fonte(); }
         public static void Tecla(Native.INPUT i)
@@ -361,6 +362,20 @@ namespace NvsHunting
                 Ok(niveis(new[] { cheia, zerada, cheia, cheia }) == 0, "uma leitura errada da barra de EXP virou nível novo");
                 Ok(niveis(new[] { cheia, zerada, zerada, zerada }) == 1, "subiu de nível de verdade e não contou 1 vez");
             }
+
+            // 4.56 (Regra 44): "Pausado — nenhuma tecla é enviada até continuar". Pausar pelo botão do app tira o WoW da frente; clicar no jogo ainda
+            // pausado não pode soltar tecla nenhuma. Continuou: a tecla sai, e só com o WoW na frente.
+            {
+                var bp = BotParado(out log); var mKey = typeof(Bot).GetMethod("Key", BF);
+                Func<int> apertos = () => { lock (Palco.Teclas) return Palco.Teclas.Count; };
+                Func<Thread> aperta4 = () => { lock (Palco.Teclas) Palco.Teclas.Clear(); var fio = new Thread(() => { try { mKey.Invoke(bp, new object[] { "4", 45 }); } catch { } }) { IsBackground = true }; fio.Start(); return fio; };
+                Palco.NaFrente = false; var t = aperta4(); Thread.Sleep(300); bp.Pause(); Thread.Sleep(100); Palco.NaFrente = true; Thread.Sleep(900);
+                Ok(apertos() == 0, "pausado pelo botão do app: ao voltar para o jogo ainda pausado apertou uma tecla");
+                bp.Resume(); t.Join(3000); Ok(Palco.Apertou("4") && apertos() == 1, "continuou e não apertou a tecla que faltava (" + apertos() + ")");
+                bp.Pause(); t = aperta4(); Thread.Sleep(200); Palco.NaFrente = false; Thread.Sleep(100); bp.Resume(); Thread.Sleep(600);
+                Ok(apertos() == 0, "continuou com outra janela na frente e a tecla foi para ela");
+                Palco.NaFrente = true; t.Join(3000); Ok(apertos() == 1, "o WoW voltou para a frente e a tecla não saiu");
+            }
         }
 
         // ---------- 3. teclas e ajustes ----------
@@ -533,6 +548,16 @@ namespace NvsHunting
             f11.Invoke(m, new object[] { false }); Espera(60);
             Ok(m.Bounds == lugar, "F11 com a janela minimizada: a janela não voltou para o lugar (" + m.Bounds + ", era " + lugar + ")");
 
+            // 4.56 (Regra 47): régua aberta com os Ajustes abertos: clicar nela não tira o foco do WoW (WM_MOUSEACTIVATE: 3 = não ativa);
+            // de volta à janela, os Ajustes pegam o foco, para dar para digitar as teclas
+            var abas = m.GetType().GetMethod("UpdateTabs", BF); Func<int> clique = () => (int)Native.SendMessage(m.Handle, 0x21, m.Handle, (IntPtr)0x02010001);
+            Por(m, "tab", 1); abas.Invoke(m, null); Espera(60); f11.Invoke(m, new object[] { true }); Espera(60);
+            Ok(clique() == 3 && (Native.GetWindowLong(m.Handle, -20) & 0x08000000) != 0, "régua aberta com os Ajustes abertos: clicar nela tira o foco do WoW (" + clique() + ")");
+            f11.Invoke(m, new object[] { false }); Espera(60);
+            Ok(clique() != 3 && (Native.GetWindowLong(m.Handle, -20) & 0x08000000) == 0, "Ajustes: a janela não pega o foco, não dá para digitar as teclas (" + clique() + ")");
+            Por(m, "tab", 0); abas.Invoke(m, null); Espera(60);
+            Ok(clique() == 3, "de volta à Caçada, clicar na janela tira o foco do WoW (" + clique() + ")"); m.Location = lugar.Location;   // os Ajustes são mais altos que a tela: a janela sobe
+
             // o desenho guardado é igual ao direto, e nada novo é guardado enquanto a tela não muda (senão a memória cresceria)
             var guardados = (IDictionary)Campo2(typeof(Theme), "stamps").GetValue(null); var quebrou = Campo2(typeof(Theme), "stampBroken");
             foreach (bool regua in new[] { false, true })
@@ -554,6 +579,27 @@ namespace NvsHunting
             var fila = (IList)Campo(m, "pending"); lock (fila) fila.Clear();
             for (int i = 0; i < 3; i++) m.GetType().GetMethod("UiError", BF).Invoke(m, new object[] { new InvalidOperationException("teste") });
             lock (fila) Ok(fila.Count == 1 && fila[0].ToString().Contains("InvalidOperationException"), "erro na janela: esperava 1 linha no Ao vivo, vieram " + fila.Count);
+
+            // 4.56 (Regra 45): na caixa de magias, clicar em outra classe só para olhar não mexe nas teclas em uso; pôr uma tecla lá passa a
+            // usar a classe, e clicar de volta na dele devolve tudo
+            m.GetType().GetMethod("OpenSpells", BF).Invoke(m, null); Espera(300);
+            var cx = (System.Windows.Forms.Form)Campo(m, "spellsForm");
+            Action<string> clica = classe =>
+            {
+                var r = ((Rectangle[])Campo(cx, "classRects"))[Array.IndexOf((string[])Campo(cx, "classOrder"), classe)]; var p = (IntPtr)(((r.Y + 8) << 16) | (r.X + 60));
+                Native.SendMessage(cx.Handle, 0x201, (IntPtr)1, p); Native.SendMessage(cx.Handle, 0x202, IntPtr.Zero, p); Espera(150);
+            };
+            var dele = Foto(cfg);
+            clica("MAGE"); Ok((string)Campo(cx, "sel") == "MAGE", "caixa de magias: o clique no Mago não abriu a lista dele (" + Campo(cx, "sel") + ")");
+            Iguais("só olhar o Mago na caixa de magias", dele, Foto(cfg));
+            using (var bm = new Bitmap(cx.Width, cx.Height)) { cx.DrawToBitmap(bm, new Rectangle(0, 0, cx.Width, cx.Height)); bm.Save(Path.Combine(saida, "magias.png")); }
+            var linhas = ((System.Windows.Forms.Control)Campo(cx, "list")).Controls.Cast<System.Windows.Forms.Control>().ToList(); var papel = linhas[0].GetType().GetProperty("ChipRect", BF);
+            Ok(linhas.Count > 10 && linhas.All(k => ((System.Windows.Forms.Control)Campo(k, "key")).Left >= ((Rectangle)papel.GetValue(k, null)).Right), "caixa de magias: a caixinha da tecla cobre o papel da magia");
+            var linha = linhas.First(k => Campo(k, "role").ToString() == "Attack");
+            ((System.Windows.Forms.Control)Campo(linha, "key")).Text = "9"; Espera(60);
+            Ok(cfg.ClassSel == "MAGE" && cfg.KeyOpener == "9", "caixa de magias: a tecla posta no Mago não passou a valer (classe " + cfg.ClassSel + ", ataques " + cfg.KeyOpener + ")");
+            clica("WARLOCK"); dele.Remove("SpellBinds"); Iguais("voltar para o Bruxo na caixa de magias", dele, Foto(cfg));
+            cx.Close();
 
             // fechar no X não dá erro
             float z = (float)m.GetType().GetProperty("CurZ", BF).GetValue(m, null); int x = (int)((m.Width / z - 20) * z), y = (int)(20 * z);

@@ -97,14 +97,15 @@ namespace NvsHunting
         void UpdateSeq(ClassData cd)
         {
             var items = new List<SequenceBar.Item>();
-            foreach (var k in SpellBook.SplitKeys(cfg.KeyOpener))
+            bool inUse = sel == cfg.ClassSel;   // 4.56 (Regra 45): só olhando outra classe, a ordem da classe em uso não aparece (nem se arrasta) aqui
+            foreach (var k in inUse ? SpellBook.SplitKeys(cfg.KeyOpener) : new List<string>())
             {
                 SpellRole r; var e = SpellBook.ByKey(cfg, sel, cd, k, out r);
                 if (e != null && r != SpellRole.Debuff && r != SpellRole.Attack) e = null;
                 items.Add(new SequenceBar.Item { Key = k, Spell = e, Role = e != null ? r : SpellRole.Debuff });
             }
             SpellRole lr; var loop = SpellBook.ByKey(cfg, sel, cd, cfg.KeyLoop, out lr);
-            seq.SetItems(items, new SequenceBar.Item { Key = cfg.KeyLoop, Spell = lr == SpellRole.Loop ? loop : null, Role = SpellRole.Loop });
+            seq.SetItems(items, inUse ? new SequenceBar.Item { Key = cfg.KeyLoop, Spell = lr == SpellRole.Loop ? loop : null, Role = SpellRole.Loop } : null);
             int top = Hdr + 90 + seq.Height + 6;
             list.Bounds = new Rectangle(list.Left, top, list.Width, Ht - top - 54);
             list.Arrange();
@@ -124,6 +125,9 @@ namespace NvsHunting
             data = Catalog.Merge(game);
             FillList();
         }
+
+        // 4.56 (Regra 45)
+        string Looking() { return "Só olhando " + SpellBook.NameOf(sel) + " — o bot continua com as teclas de " + SpellBook.NameOf(cfg.ClassSel) + ". Ele só troca de classe se você puser uma tecla numa magia daqui."; }
 
         List<string> Favs { get { return (cfg.FavClasses ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList(); } }
 
@@ -153,12 +157,12 @@ namespace NvsHunting
                     row.BindChanged += (spell, role, key) =>
                     {
                         SpellBook.SetBind(cfg, sel, spell, role, key);
-                        string applied = SpellBook.Apply(cfg, sel, cd);
+                        string applied = SpellBook.UseClass(cfg, sel, cd);
                         cfg.Save();
-                        status = "Usando: " + applied;
+                        status = applied != null ? "Usando: " + applied : Looking();
                         UpdateSeq(cd);
                         Invalidate(new Rectangle(0, Ht - 54, Wd, 54));
-                        var h = Changed; if (h != null) h();
+                        var h = Changed; if (applied != null && h != null) h();
                     };
                     list.Controls.Add(row);
                     y += SpellRow.H;
@@ -252,7 +256,7 @@ namespace NvsHunting
             string foot = status.Length > 0 ? status
 : noIcons ? "Sem internet para buscar os ícones no site — dê /reload no WoW com o app aberto que eu pego da tela (ou /nvs icones)."
                 : "Clique na etiqueta para escolher o papel e digite a tecla. Mouse no ícone = descrição de todos os graus.";
-            using (var f = Theme.F(8f)) using (var b = new SolidBrush(status.StartsWith("Usando") || status.StartsWith("Guardei") ? Theme.Fel : noIcons && status.Length == 0 ? Theme.Amber : Theme.Muted))
+            using (var f = Theme.F(8f)) using (var b = new SolidBrush(status.StartsWith("Usando") || status.StartsWith("Guardei") ? Theme.Fel : status.StartsWith("Só olhando") || noIcons && status.Length == 0 ? Theme.Amber : Theme.Muted))
                 g.DrawString(foot, f, b, new RectangleF(rx, Ht - 44, Wd - rx - 14, 36));
         }
 
@@ -289,10 +293,12 @@ namespace NvsHunting
                 }
                 if (classRects[i].Contains(e.Location))
                 {
-                    sel = classOrder[i]; cfg.ClassSel = sel; cfg.Save(); status = ""; search.Text = "";
+                    sel = classOrder[i]; search.Text = "";
                     ClassData cd; data.TryGetValue(sel, out cd);
-                    if (cd != null) SpellBook.Apply(cfg, sel, cd);
-                    FillList(); var h = Changed; if (h != null) h(); return;
+                    bool use = SpellBook.UseClass(cfg, sel, cd) != null;   // 4.56 (Regra 45): classe sem tecla = só olhar, as teclas em uso ficam
+                    if (use) cfg.Save();
+                    status = use ? "" : Looking();
+                    FillList(); var h = Changed; if (use && h != null) h(); return;
                 }
             }
             if (e.Y < Hdr) { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
@@ -401,7 +407,7 @@ namespace NvsHunting
             this.sp = sp; this.role = role; this.tip = tip; this.guessed = guessed;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Panel;
-            key.Font = Theme.F(9f, FontStyle.Bold); key.Text = k;
+            key.Font = Theme.F(9f, FontStyle.Bold); key.Width = key.MinW; key.Text = k;   // 4.56 (Regra 46): sem tecla ela ficava com 100 px e cobria o papel da magia
             key.TextChanged += (s, e) => { PlaceKey(); Fire(); };
             Controls.Add(key);
         }
