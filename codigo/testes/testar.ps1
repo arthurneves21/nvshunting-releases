@@ -1,7 +1,7 @@
 # Testa o código atual ANTES de publicar (Regra 18). Sai com 0 só se tudo passou.
 #   pwsh -NoProfile -File codigo\testes\testar.ps1 [-Mudou campo1,campo2]
 # 1 olhos do bot (quadros reais x gabarito) · 2 mesma leitura que a versão publicada · 3 teclas e ajustes dele · 4 addon · 5 régua e janela,
-# e as cenas (o bot assiste a um trecho e as teclas que ele apertaria são anotadas).
+# 6 janela viva (numa área de trabalho escondida) · e as cenas (o bot assiste a um trecho e as teclas que ele apertaria são anotadas).
 # -Mudou: campos cuja diferença para a versão publicada é proposital (o nome aparece na lista de diferenças).
 # -Fonte: outra pasta codigo\ para testar no lugar desta (ex.: uma versão antiga, para provar que o teste pega o bug dela).
 # Trabalha numa CÓPIA do código em que teclado, mouse, tela, pasta de dados e pasta do WoW são trocados: não toca no WoW nem no config.ini.
@@ -80,7 +80,7 @@ $cp = Build-Copy 'publicada' (Join-Path $pubDir 'codigo')
 $novo = Wait-Copy $cn; $pub = Wait-Copy $cp
 
 $rodando = [ordered]@{}
-foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'teclas', 'addon', 'regua') { $rodando[$m] = Start-Mode $novo $m }
+foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'teclas', 'addon', 'regua', 'janela') { $rodando[$m] = Start-Mode $novo $m }
 $rodandoPub = foreach ($m in 'olhos', 'teclas') { Start-Mode $pub $m }
 foreach ($m in $rodando.Keys) {
     $r = Wait-Prog $rodando[$m]

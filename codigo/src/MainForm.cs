@@ -200,6 +200,7 @@ namespace NvsHunting
         // LIMPO — sem o contorno de 8 lados, que engrossava a letra e enchia o "a"/"e" por dentro; só uma sombra fina de 1 px.
         // O contorno fica só onde o texto está direto em cima do jogo (régua, ou "Fundo da janela: sem fundo").
         public static bool Clean;
+        const float Eps = 0.01f;   // 4.55: um tiquinho para dentro do pixel — a conta dava 171,99999 e a letra (ou um lado do contorno) saía 1 px fora do lugar
         public static void Crisp(Graphics g, string s, Font f0, Color c, RectangleF r, StringFormat sf, bool point)
         {
             if (string.IsNullOrEmpty(s)) return;
@@ -208,6 +209,7 @@ namespace NvsHunting
             // 4.26: posição e deslocamentos em pixels inteiros DA TELA. Com a escala 1,25 o arredondamento antigo (em unidades
             // de desenho) caía no meio do pixel em 3 de cada 4 linhas, e o contorno/sombra ficavam 1,25 px para o lado — borrado.
             float x = (float)Math.Round(r.X), y = (float)Math.Round(r.Y), px = 1, py = 1;
+            bool done = false;
             try
             {
                 using (var m = g.Transform)
@@ -215,13 +217,105 @@ namespace NvsHunting
                     var e = m.Elements;
                     if (Math.Abs(e[1]) < 1e-4f && Math.Abs(e[2]) < 1e-4f && e[0] > 0.01f && e[3] > 0.01f)
                     {
-                        x = ((float)Math.Round(r.X * e[0] + e[4]) - e[4]) / e[0];
-                        y = ((float)Math.Round(r.Y * e[3] + e[5]) - e[5]) / e[3];
+                        float X = (float)Math.Round(r.X * e[0] + e[4]), Y = (float)Math.Round(r.Y * e[3] + e[5]);
+                        x = (X + Eps - e[4]) / e[0]; y = (Y + Eps - e[5]) / e[3];
                         px = 1f / e[0]; py = 1f / e[3];
+                        if (Fast) done = CrispStamp(g, s, f, c, r, sf, point, (int)X, (int)Y, e[0], e[3]);
                     }
                 }
             }
             catch { }
+            if (!done) CrispDraw(g, s, f, c, new RectangleF(x, y, r.Width, r.Height), sf, point, px, py);
+            g.TextRenderingHint = th;
+        }
+
+        // 4.55 (Regra 42): o app ocupava UM núcleo inteiro do processador só redesenhando a janela (medido em 21/12 com a caçada rodando:
+        // 93% na parte da janela, 22 ms por quadro). Cada texto custa de 2 a 10 desenhos (contorno, sombra, letra) e quase nada muda
+        // de um quadro para o outro: o desenho pronto fica guardado e, enquanto for o mesmo, só é colado (os mesmos pixels).
+        // Vale só para a Caçada flutuante e a régua (Fast); se der qualquer erro, volta a desenhar direto, como antes.
+        sealed class Stamp { public Bitmap Bmp; public int Dx, Dy, Used; }
+        static readonly Dictionary<string, Stamp> stamps = new Dictionary<string, Stamp>();
+        public static bool Fast; static bool stampBroken; static int stampFrame;
+        public static bool Fine;   // o desenho vai por cima de outro (vidro e número do frasco, número do anel): cola com a mistura fina, igual ao desenho direto
+        // cola em (X, Y) da tela o desenho da chave k. Se ainda não existe: area = o que ele ocupa em volta de (X, Y), em pixels da tela;
+        // paint = desenha num Graphics igual ao g, sem escala, com (X, Y) em (0, 0)
+        static bool PasteStamp(Graphics g, string k, int X, int Y, Func<Rectangle> area, Action<Graphics> paint)
+        {
+            if (stampBroken) return false;
+            try
+            {
+                Stamp st;
+                if (!stamps.TryGetValue(k, out st))
+                {
+                    var a = area();
+                    if (a.Width <= 0 || a.Height <= 0 || a.Width > 2400 || a.Height > 1200) return false;
+                    var bmp = new Bitmap(a.Width, a.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    bmp.SetResolution(g.DpiX, g.DpiY);
+                    using (var q = Graphics.FromImage(bmp))
+                    {
+                        q.SmoothingMode = g.SmoothingMode; q.PixelOffsetMode = g.PixelOffsetMode; q.CompositingQuality = g.CompositingQuality;
+                        q.InterpolationMode = g.InterpolationMode; q.TextRenderingHint = g.TextRenderingHint; q.TextContrast = g.TextContrast;
+                        q.TranslateTransform(-a.X, -a.Y);
+                        paint(q);
+                    }
+                    stamps[k] = st = new Stamp { Bmp = bmp, Dx = a.X, Dy = a.Y };
+                }
+                st.Used = stampFrame;
+                var keep = g.Save();
+                g.ResetTransform(); if (!Fine) g.CompositingQuality = CompositingQuality.HighSpeed; g.InterpolationMode = InterpolationMode.NearestNeighbor; g.PixelOffsetMode = PixelOffsetMode.None;
+                g.DrawImageUnscaled(st.Bmp, X + st.Dx, Y + st.Dy);
+                g.Restore(keep);
+                return true;
+            }
+            catch { stampBroken = true; return false; }
+        }
+        // fim de um quadro: joga fora o que não apareceu nos últimos ~10 s (relógio, "+EXP", linhas antigas do Ao vivo)
+        public static void FrameDone()
+        {
+            Fast = Fine = false;
+            if (++stampFrame % 300 != 0 && stamps.Count < 1500) return;
+            foreach (var k in stamps.Where(x => stampFrame - x.Value.Used > 300 || stamps.Count >= 1500 && x.Value.Used < stampFrame - 1).Select(x => x.Key).ToList())
+            { stamps[k].Bmp.Dispose(); stamps.Remove(k); }
+        }
+        static bool CrispStamp(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf, bool point, int X, int Y, float zx, float zy)
+        {
+            string k = "t|" + s + "|" + f.Name + "|" + f.SizeInPoints + "|" + (int)f.Style + "|" + c.ToArgb() + "|" + (point ? "p" : r.Width + "x" + r.Height) + "|" + (int)sf.FormatFlags
+                + "|" + (int)sf.Alignment + "|" + (int)sf.LineAlignment + "|" + (int)sf.Trimming + "|" + (Clean ? 1 : 0) + "|" + zx + "|" + zy + "|" + g.DpiX;
+            return PasteStamp(g, k, X, Y, () =>
+            {
+                // o texto pode passar do retângulo (sem quebra de linha): vale o maior dos dois, com folga para a cauda da letra e o contorno
+                bool wrap = !point && (sf.FormatFlags & StringFormatFlags.NoWrap) == 0;
+                var sz = wrap ? g.MeasureString(s, f, new SizeF(r.Width, 10000), sf) : g.MeasureString(s, f, PointF.Empty, sf);
+                float w = point ? 0 : r.Width, h = point ? 0 : r.Height, tw = wrap ? r.Width : sz.Width;
+                float x0 = sf.Alignment == StringAlignment.Center ? (w - tw) / 2 : sf.Alignment == StringAlignment.Far ? w - tw : 0;
+                float y0 = sf.LineAlignment == StringAlignment.Center ? (h - sz.Height) / 2 : sf.LineAlignment == StringAlignment.Far ? h - sz.Height : 0;
+                int pad = (int)Math.Ceiling(f.SizeInPoints * g.DpiY / 72f * zy * 0.5f) + 4;
+                return Rectangle.FromLTRB((int)Math.Floor(Math.Min(0, x0) * zx) - pad, (int)Math.Floor(Math.Min(0, y0) * zy) - pad,
+                    (int)Math.Ceiling(Math.Max(w, x0 + tw) * zx) + pad, (int)Math.Ceiling(Math.Max(h, y0 + sz.Height) * zy) + pad);
+            }, q => { q.ScaleTransform(zx, zy); CrispDraw(q, s, f, c, new RectangleF(Eps / zx, Eps / zy, r.Width, r.Height), sf, point, 1 / zx, 1 / zy); });
+        }
+        // o mesmo para um desenho que se repete (ícone, frasco, anel): area = tudo o que o paint pinta, em unidades do desenho; key = tudo o que muda o desenho
+        public static void Stamped(Graphics g, string key, RectangleF area, Action<Graphics> paint)
+        {
+            bool done = false;
+            if (Fast)
+                using (var m = g.Transform)
+                {
+                    var e = m.Elements;
+                    if (Math.Abs(e[1]) < 1e-4f && Math.Abs(e[2]) < 1e-4f && e[0] > 0.01f && e[3] > 0.01f)
+                    {
+                        float dx = area.X * e[0] + e[4], dy = area.Y * e[3] + e[5]; int X = (int)Math.Floor(dx), Y = (int)Math.Floor(dy);
+                        // a parte quebrada da posição entra na chave: o anti-serrilhado depende dela
+                        string k = key + "|" + area.Width + "x" + area.Height + "|" + (dx - X).ToString("0.000") + "|" + (dy - Y).ToString("0.000") + "|" + e[0] + "|" + e[3] + "|" + (int)g.TextRenderingHint;
+                        done = PasteStamp(g, k, X, Y, () => new Rectangle(0, 0, (int)Math.Ceiling(area.Width * e[0]) + 2, (int)Math.Ceiling(area.Height * e[3]) + 2),
+                            q => { using (var t = new Matrix(e[0], 0, 0, e[3], e[4] - X, e[5] - Y)) q.Transform = t; paint(q); });
+                    }
+                }
+            if (!done) paint(g);
+        }
+        static void CrispDraw(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf, bool point, float px, float py)
+        {
+            float x = r.X, y = r.Y;
             Action<Brush, float, float> draw = (b, ox, oy) =>
             {
                 if (point) g.DrawString(s, f, b, x + ox, y + oy, sf); else g.DrawString(s, f, b, new RectangleF(x + ox, y + oy, r.Width, r.Height), sf);
@@ -235,7 +329,6 @@ namespace NvsHunting
                     foreach (var o in outline) draw(ob, o.X * px, o.Y * py);   // contorno de 1 px da tela (não 1,25)
             }
             using (var b = new SolidBrush(c)) draw(b, 0, 0);
-            g.TextRenderingHint = th;
         }
         public static void HaloText(Graphics g, string s, Font f, Color c, RectangleF r, StringFormat sf)
         {
@@ -642,6 +735,7 @@ namespace NvsHunting
     sealed class LogLine
     {
         public string Time, Msg; public LogKind Kind; public int Cat;   // Cat: 1 luta, 2 rota, 4 aviso
+        public float High, HighW = -1;   // altura do texto já medida, e para qual largura
         public string Full { get { return Time + "  " + Msg; } }
         static readonly string[] fight = { "luta", "Luta", "mob", "Mob", "alvo", "Alvo", "Drenar", "aque", "EXP", "taque", "varinha", "Pedra", "morr", "Matando", "Puxando", "puxo", "debuff", "Corrup", "Funil", "Convers", "pet", "Pet", "Perigo", "Saque", "loot", "Loot", "alma" };
         static readonly string[] route = { "ponto", "Ponto", "Rota", "rota", "caminho", "Indo ", "osição", "coleira", "Voltando", "volto", "mapa" };
@@ -1941,48 +2035,63 @@ namespace NvsHunting
         }
 
         // desenha a régua num bitmap com transparência e entrega pronto ao Windows (sem WM_PAINT)
-        Bitmap layerBmp;
+        // 4.55 (Regra 42): desenha direto na imagem que o Windows mostra (como o fundo já fazia) — antes copiava a janela inteira a cada quadro
+        Bitmap layerBmp; IntPtr layerDc, layerDib;
+        void FreeLayer()
+        {
+            if (layerBmp != null) { layerBmp.Dispose(); layerBmp = null; }
+            if (layerDc != IntPtr.Zero) { Native.DeleteDC(layerDc); layerDc = IntPtr.Zero; }
+            if (layerDib != IntPtr.Zero) { Native.DeleteObject(layerDib); layerDib = IntPtr.Zero; }
+        }
+        bool MakeLayer(int w, int h)
+        {
+            FreeLayer();
+            IntPtr screen = Native.GetDC(IntPtr.Zero), bits;
+            try
+            {
+                layerDc = Native.CreateCompatibleDC(screen);
+                var bi = new Native.BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };   // de cima para baixo
+                layerDib = Native.CreateDIBSection(screen, ref bi, 0, out bits, IntPtr.Zero, 0);
+                if (layerDc == IntPtr.Zero || layerDib == IntPtr.Zero || bits == IntPtr.Zero) { FreeLayer(); return false; }
+                Native.SelectObject(layerDc, layerDib);
+                layerBmp = new Bitmap(w, h, w * 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, bits);
+                layerBmp.SetResolution(96, 96);
+                return true;
+            }
+            finally { Native.ReleaseDC(IntPtr.Zero, screen); }
+        }
+        protected override void Dispose(bool disposing) { base.Dispose(disposing); if (disposing) FreeLayer(); }
         void RenderLayered()
         {
-            if (!layered || Width <= 0 || Height <= 0) return;
-            if (layerBmp == null || layerBmp.Width != Width || layerBmp.Height != Height)
-            {
-                if (layerBmp != null) layerBmp.Dispose();
-                layerBmp = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            }
+            if (!layered || IsDisposed || Disposing || !IsHandleCreated || Width <= 0 || Height <= 0) return;   // 4.55 (Regra 43): fechou no X = não há mais janela para desenhar
+            if ((layerBmp == null || layerBmp.Width != Width || layerBmp.Height != Height) && !MakeLayer(Width, Height)) return;
             using (var g = Graphics.FromImage(layerBmp))
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.CompositingQuality = CompositingQuality.HighQuality;
                 { float zr = CurZ; g.ScaleTransform(zr, zr); }   // 4.18/4.20: desenha na escala da tela (régua: Sb)
-                layerBmp.SetResolution(96, 96);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;   // poções vêm em 3x e descem para o tamanho certo
-                try { if (compact) PaintCompact(g, true); else PaintFloatFull(g); }
+                try { Theme.Fast = true; if (compact) PaintCompact(g, true); else PaintFloatFull(g); }
                 catch (Exception ex) { if (floatErr == null) { floatErr = "desenho: " + ex.GetType().Name + ": " + ex.Message; AddLog("Visual flutuante: erro no desenho — " + floatErr, LogKind.Warn); } }
+                finally { Theme.FrameDone(); }
+                g.Flush(FlushIntention.Sync);
             }
-            IntPtr screen = Native.GetDC(IntPtr.Zero), mem = Native.CreateCompatibleDC(screen), hbmp = IntPtr.Zero, oldBmp = IntPtr.Zero;
+            IntPtr screen = Native.GetDC(IntPtr.Zero);
             try
             {
-                hbmp = layerBmp.GetHbitmap(Color.FromArgb(0));
-                oldBmp = Native.SelectObject(mem, hbmp);
                 var size = new Native.SIZE { cx = Width, cy = Height };
                 var src = new Native.POINT();
                 var dst = new Native.POINT { X = Left, Y = Top };
                 var blend = new Native.BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
-                Native.UpdateLayeredWindow(Handle, screen, ref dst, ref size, mem, ref src, 0, ref blend, 2);   // ULW_ALPHA
+                Native.UpdateLayeredWindow(Handle, screen, ref dst, ref size, layerDc, ref src, 0, ref blend, 2);   // ULW_ALPHA
             }
-            finally
-            {
-                Native.ReleaseDC(IntPtr.Zero, screen);
-                if (hbmp != IntPtr.Zero) { Native.SelectObject(mem, oldBmp); Native.DeleteObject(hbmp); }
-                Native.DeleteDC(mem);
-            }
+            finally { Native.ReleaseDC(IntPtr.Zero, screen); }
         }
 
 
         // ---------------- 4.25: fundo ametista animado (janela de baixo, ver Backdrop.cs) ----------------
-        Backdrop backdrop; Bitmap bdBase; int bdPct = -1; Bitmap[] bdClouds; bool bdErr, bdSyncing, bdBroken, bdBlurTold;
+        Backdrop backdrop; Bitmap bdBase; int bdPct = -1; Bitmap[] bdClouds, bdBig; int bdBigW; bool bdErr, bdSyncing, bdBroken, bdBlurTold;
         // 4.26: "Efeitos de transparência" desligados no Windows (ou economia de bateria) = sem desfoque
         static bool WinTransparencyOff()
         {
@@ -2077,6 +2186,7 @@ namespace NvsHunting
         {
             if (bdBase != null) bdBase.Dispose();
             bdBase = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); bdPct = pct;
+            bdBase.SetResolution(96, 96);   // 4.55: igual à da janela do fundo — em tela com escala do Windows (125%…) o fundo saía encolhido
             int a = (int)Math.Round(255 * pct / 100.0);
             using (var g = Graphics.FromImage(bdBase))
             {
@@ -2137,12 +2247,23 @@ namespace NvsHunting
             if (bdBase == null || bdBase.Width != w || bdBase.Height != h || bdPct != pct) BuildBackdropBase(w, h, pct, z);
             g.DrawImageUnscaled(bdBase, 0, 0);
             if (bdClouds == null) bdClouds = MakeClouds();
+            // 4.55 (Regra 42): esticar as 3 nuvens a cada quadro custava 59 ms (12× por segundo); agora são esticadas uma vez e só coladas no lugar
+            if (bdBig == null || bdBigW != w)
+            {
+                if (bdBig != null) foreach (var o in bdBig) if (o != null) o.Dispose();
+                bdBig = new Bitmap[3]; bdBigW = w;
+                for (int i = 0; i < 3; i++)
+                {
+                    float d = w * (1.05f + 0.25f * i); int n = (int)Math.Ceiling(d);
+                    bdBig[i] = new Bitmap(n, n, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); bdBig[i].SetResolution(96, 96);
+                    using (var q = Graphics.FromImage(bdBig[i])) { q.InterpolationMode = InterpolationMode.Bilinear; q.PixelOffsetMode = PixelOffsetMode.Half; q.DrawImage(bdClouds[i], new RectangleF(0, 0, d, d)); }
+                }
+            }
             double t = Anim.T / 1000.0;
             var r = new RectangleF(3 * z, 3 * z, w - 6 * z, h - 6 * z);
             using (var clip = RoundRect(r, 15 * z))
             {
                 g.SetClip(clip);
-                g.InterpolationMode = InterpolationMode.Bilinear; g.PixelOffsetMode = PixelOffsetMode.Half;
                 // nuvens ametista bem suaves, passeando devagar (períodos de 50–80 s) — a cor muda, a leitura não
                 double[] px = { 57, 71, 83 }, py = { 66, 52, 77 };
                 for (int i = 0; i < 3; i++)
@@ -2150,7 +2271,7 @@ namespace NvsHunting
                     float d = w * (1.05f + 0.25f * i);
                     float cx = w * (0.5f + 0.42f * (float)Math.Sin(t * 2 * Math.PI / px[i] + i * 2.1));
                     float cy = h * (0.5f + 0.40f * (float)Math.Sin(t * 2 * Math.PI / py[i] + i * 1.3 + 0.7));
-                    g.DrawImage(bdClouds[i], new RectangleF(cx - d / 2, cy - d / 2, d, d));
+                    g.DrawImageUnscaled(bdBig[i], (int)Math.Round(cx - d / 2), (int)Math.Round(cy - d / 2));
                 }
                 g.ResetClip();
             }
@@ -2616,7 +2737,7 @@ namespace NvsHunting
         {
             double t = Environment.TickCount / 1000.0;
             var back = Theme.Img("potion_back.png"); var front = Theme.Img("potion_front.png");
-            if (back != null) g.DrawImage(back, x0, y0, 44, 56);
+            if (back != null) Theme.Stamped(g, "frasco", new RectangleF(x0 - 1, y0 - 1, 46, 58), q => q.DrawImage(back, x0, y0, 44, 56));
             float cx = x0 + PCX, cy = y0 + PCY;
             var bulb = new RectangleF(cx - PR, cy - PR, 2 * PR, 2 * PR);
             if (v > 0)
@@ -2700,10 +2821,12 @@ namespace NvsHunting
                 }
                 g.Clip = old;
             }
-            if (front != null) g.DrawImage(front, x0, y0, 44, 56);
+            Theme.Fine = true;
+            if (front != null) Theme.Stamped(g, "vidro", new RectangleF(x0 - 1, y0 - 1, 46, 58), q => q.DrawImage(front, x0, y0, 44, 56));
             string tx = v >= 0 ? ((int)Math.Round(v * 100)).ToString() : "—";
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             using (var f = Theme.Num(fontPt)) Shadowed(g, tx, f, Color.FromArgb(255, 250, 244), new RectangleF(cx - 20, cy - 9, 40, 20), sf);
+            Theme.Fine = false;
         }
 
         // 4.02: orbe de vidro com aro dourado — o "líquido" desce conforme a porcentagem (régua)
@@ -2766,6 +2889,7 @@ namespace NvsHunting
         // Pedido de 16/12 20:05: "não quero bordas, não quero fundo, letras nítidas, raios com vida, nada quadradão".
         // Nada de blocos: só texto (com halo escuro suave, como os números do WoW), as poções e os raios com brilho de verdade
         // (a régua tem transparência por pixel, então o brilho pode ir sumindo aos poucos por cima do jogo).
+        static readonly Dictionary<string, string> cuts = new Dictionary<string, string>();
         static void Glow(Graphics g, string s, FontRef fr, Color c, float x, float y, float maxW = 0)
         {
             if (string.IsNullOrEmpty(s)) return;
@@ -2773,11 +2897,22 @@ namespace NvsHunting
             float em = f.SizeInPoints * 96f / 72f;
             // 4.16: texto que não cabe termina em "…" numa palavra inteira (antes era cortado no meio da letra)
             f = Theme.CrispFont(f);
-            if (maxW > 0 && g.MeasureString(s, f, 4000, StringFormat.GenericTypographic).Width > maxW)
+            if (maxW > 0)
             {
-                string t = s;
-                while (t.Length > 1 && g.MeasureString(t + "…", f, 4000, StringFormat.GenericTypographic).Width > maxW) t = t.Substring(0, t.Length - 1);
-                s = t.TrimEnd(' ', '·', '—', ',') + "…";
+                string k = s + "|" + f.Name + "|" + f.SizeInPoints + "|" + (int)f.Style + "|" + maxW, cut;   // 4.55 (Regra 42): a conta do corte (letra por letra) é feita uma vez só
+                if (!cuts.TryGetValue(k, out cut))
+                {
+                    cut = s;
+                    if (g.MeasureString(s, f, 4000, StringFormat.GenericTypographic).Width > maxW)
+                    {
+                        string t = s;
+                        while (t.Length > 1 && g.MeasureString(t + "…", f, 4000, StringFormat.GenericTypographic).Width > maxW) t = t.Substring(0, t.Length - 1);
+                        cut = t.TrimEnd(' ', '·', '—', ',') + "…";
+                    }
+                    if (cuts.Count > 1000) cuts.Clear();
+                    cuts[k] = cut;
+                }
+                s = cut;
             }
             var sf = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip };
             Theme.Crisp(g, s, f, c, maxW > 0 ? new RectangleF(x, y, maxW + 4, em * 1.6f) : new RectangleF(x, y, 0, 0), sf, maxW <= 0);
@@ -3020,7 +3155,9 @@ namespace NvsHunting
         {
             var rr = Rectangle.Round(r);
             floatHits.Add(new KeyValuePair<Rectangle, Action>(rr, a));
+            var cq = g.CompositingQuality; g.CompositingQuality = CompositingQuality.HighSpeed;   // 4.55: véu invisível não precisa da mistura fina (lenta)
             using (var hb = new SolidBrush(Color.FromArgb(2, 0, 0, 0))) g.FillRectangle(hb, rr);   // segura o clique (invisível)
+            g.CompositingQuality = cq;
         }
         bool Over(RectangleF r) { return r.Contains(mouseAt); }
         static void GlowWrap(Graphics g, string s, FontRef fr, Color c, RectangleF r)
@@ -3031,6 +3168,10 @@ namespace NvsHunting
             g.Clip = old;
         }
         static void IconGlow(Graphics g, string glyph, float pt, Color c, RectangleF r, bool hot)
+        {
+            Theme.Stamped(g, "i|" + glyph + "|" + pt + "|" + c.ToArgb() + "|" + (hot ? 1 : 0), RectangleF.Inflate(r, 8, 8), q => IconGlowDraw(q, glyph, pt, c, r, hot));
+        }
+        static void IconGlowDraw(Graphics g, string glyph, float pt, Color c, RectangleF r, bool hot)
         {
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             using (var f = Theme.Icons(pt))
@@ -3044,11 +3185,15 @@ namespace NvsHunting
         void SpellBtn(Graphics g, string glyph, string text, Color c, RectangleF r, bool enabled, Action a)
         {
             bool hot = enabled && Over(r);
-            using (var gp = new GraphicsPath())
-            {
-                gp.AddEllipse(r.X - 6, r.Y - 2, r.Width + 12, r.Height + 4);
-                using (var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(enabled ? (hot ? 110 : 55) : 0, c), SurroundColors = new[] { Color.FromArgb(0, c) } }) g.FillPath(pb, gp);
-            }
+            if (enabled)
+                Theme.Stamped(g, "b|" + (hot ? 110 : 55) + "|" + c.ToArgb(), RectangleF.Inflate(r, 8, 4), q =>
+                {
+                    using (var gp = new GraphicsPath())
+                    {
+                        gp.AddEllipse(r.X - 6, r.Y - 2, r.Width + 12, r.Height + 4);
+                        using (var pb = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(hot ? 110 : 55, c), SurroundColors = new[] { Color.FromArgb(0, c) } }) q.FillPath(pb, gp);
+                    }
+                });
             Color fc = enabled ? (hot ? Color.FromArgb(255, 255, 250, 240) : c) : Color.FromArgb(150, 150, 146, 160);
             float tw; using (var f = Theme.F(9.5f, FontStyle.Bold)) tw = g.MeasureString(text, f, 400, StringFormat.GenericTypographic).Width;
             float x0 = r.X + (r.Width - tw - 20) / 2;
@@ -3062,7 +3207,7 @@ namespace NvsHunting
             // ---- título + ícones ----
             Hit(g, new RectangleF(8, 4, Wd - 150, 34), () => { Native.ReleaseCapture(); Native.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); });
             floatHits.RemoveAt(floatHits.Count - 1);   // o título só arrasta (cai no "arrastar" do clique)
-            DrawLogo(g, 12, 10, 22);
+            Theme.Stamped(g, "logo|" + Theme.Purple.ToArgb() + "|" + Theme.Fel.ToArgb(), new RectangleF(10, 8, 26, 26), q => DrawLogo(q, 12, 10, 22));
             Glow(g, "Nvs Hunting", Theme.Serif(15f), cream, 40, 8);
             float vx; using (var f = Theme.Serif(15f)) vx = 40 + g.MeasureString("Nvs Hunting", f, 400, StringFormat.GenericTypographic).Width + 6;
             Glow(g, "v" + Program.Version + (Program.Teste ? " TESTE" : ""), Theme.Serif(8f, FontStyle.Regular), dim, vx, 17);
@@ -3081,12 +3226,16 @@ namespace NvsHunting
                 var r = new RectangleF(tx - 6, 42, w + 12, 26);
                 bool sel = ti[i] == tab, hot = Over(r);
                 Glow(g, tn[i], Theme.Serif(10.5f), sel ? cream : hot ? soft : dim, tx, 46);
+                float ax = tx;
                 if (sel)
-                    using (var lb = new LinearGradientBrush(new RectangleF(tx - 4, 66, w + 8, 2), Color.FromArgb(0, violet), violet, 0f))
+                    Theme.Stamped(g, "aba|" + violet.ToArgb(), new RectangleF(ax - 6, 64, w + 12, 6), q =>
                     {
-                        var cb = new ColorBlend { Colors = new[] { Color.FromArgb(0, violet), violet, Color.FromArgb(0, violet) }, Positions = new[] { 0f, 0.5f, 1f } };
-                        lb.InterpolationColors = cb; g.FillRectangle(lb, tx - 4, 66, w + 8, 2);
-                    }
+                        using (var lb = new LinearGradientBrush(new RectangleF(ax - 4, 66, w + 8, 2), Color.FromArgb(0, violet), violet, 0f))
+                        {
+                            var cb = new ColorBlend { Colors = new[] { Color.FromArgb(0, violet), violet, Color.FromArgb(0, violet) }, Positions = new[] { 0f, 0.5f, 1f } };
+                            lb.InterpolationColors = cb; q.FillRectangle(lb, ax - 4, 66, w + 8, 2);
+                        }
+                    });
                 int idx = ti[i]; Hit(g, r, () => { tab = idx; UpdateTabs(); });
                 tx += w + 26;
             }
@@ -3266,7 +3415,8 @@ namespace NvsHunting
                     var hs = new List<float>(); int first = last; float tot = 0;
                     for (int i = last; i >= 0; i--)
                     {
-                        float h = Math.Min(62, g.MeasureString(items[i].Msg, f, (int)textW).Height) + 5;
+                        var li = items[i]; if (li.HighW != textW) { li.High = g.MeasureString(li.Msg, f, (int)textW).Height; li.HighW = textW; }   // 4.55: mede cada linha uma vez só
+                        float h = Math.Min(62, li.High) + 5;
                         if (tot + h > ly1 - ly0) break;
                         tot += h; hs.Insert(0, h); first = i;
                     }
@@ -3290,8 +3440,7 @@ namespace NvsHunting
             float fw; using (var f = Theme.F(6.75f)) fw = g.MeasureString(foot, f, 600, StringFormat.GenericTypographic).Width;
             Glow(g, foot, Theme.F(6.75f), Color.FromArgb(190, 170, 160, 180), Math.Max(6, (Wd - fw) / 2), Hh - 16, Wd - 12);   // 4.16: cabia cortado
         }
-        // anel flutuante: trilho escuro translúcido, arco com brilho, número com halo
-        static void FloatRing(Graphics g, float cx, float cy, float size, double v, Color col)
+        static void FloatRingDraw(Graphics g, float cx, float cy, float size, double v, Color col)
         {
             float r = size / 2 - 4; var rc = new RectangleF(cx - r, cy - r, 2 * r, 2 * r);
             using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillEllipse(b, rc);
@@ -3304,9 +3453,14 @@ namespace NvsHunting
                 using (var pen = new Pen(col, 5f) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, rc, -90, sw);
                 using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 1.2f)) g.DrawArc(pen, RectangleF.Inflate(rc, -1.2f, -1.2f), -90, sw);
             }
+        }
+        // anel flutuante: trilho escuro translúcido, arco com brilho, número com halo
+        static void FloatRing(Graphics g, float cx, float cy, float size, double v, Color col)
+        {
+            Theme.Stamped(g, "a|" + v.ToString("0.000") + "|" + col.ToArgb(), new RectangleF(cx - size / 2 - 4, cy - size / 2 - 4, size + 8, size + 8), q => FloatRingDraw(q, cx, cy, size, v, col));
             string t = v >= 0 ? ((int)Math.Round(v * 100)).ToString() : "—";
             float tw; using (var f = Theme.Num(11f)) tw = g.MeasureString(t, f, 200, StringFormat.GenericTypographic).Width;
-            Glow(g, t, Theme.Num(11f), Color.FromArgb(250, 244, 230), cx - tw / 2, cy - 9);
+            Theme.Fine = true; Glow(g, t, Theme.Num(11f), Color.FromArgb(250, 244, 230), cx - tw / 2, cy - 9); Theme.Fine = false;
         }
 
         void PaintFloat(Graphics g)
@@ -3528,10 +3682,24 @@ namespace NvsHunting
             try { ChipBolts(g); } catch { }
         }
 
+        // 4.55 (Regra 43): erro que escapou de um botão ou do desenho. Antes abria a janela de erro do .NET por cima do jogo: tirava o foco do WoW e
+        // a caçada ficava parada até alguém clicar. Agora sai no Ao vivo (uma vez cada erro) e o app segue.
+        readonly HashSet<string> uiErrors = new HashSet<string>();
+        public void UiError(Exception ex)
+        {
+            string at = (ex.StackTrace ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Contains("NvsHunting.")) ?? "";
+            if (uiErrors.Count > 20 || !uiErrors.Add(ex.GetType().Name + at)) return;
+            AddLog("Erro na janela do app (o bot continua) — " + ex.GetType().Name + ": " + ex.Message + " " + at + " — me manda um print disso", LogKind.Error);
+        }
+
         void SetCompact(bool on)
         {
             if (on) Theme.Clean = false;   // 4.26: a régua fica em cima do jogo — texto com contorno
             if (on == compact) return;
+            // 4.55 (Regra 43): F11 com a janela minimizada (no "—" ou escondida atrás de outro programa): a régua "abria" minimizada — nada
+            // aparecia — e o lugar da janela era guardado errado. Primeiro volta ao tamanho normal, sem tirar o foco do WoW.
+            if (WindowState == FormWindowState.Minimized) Native.ShowWindow(Handle, 4);   // SW_SHOWNOACTIVATE
+            hiddenForOther = false;
             compact = on;
             overWow = null;   // 3.52: régua sempre fixada — reavalia o "por cima do WoW" na próxima checagem
             if (on)
@@ -3624,8 +3792,8 @@ namespace NvsHunting
         {
             if (WindowState == FormWindowState.Minimized) return;
             BackdropTick();   // 4.25
-            if (compact) { if (layered) RenderLayered(); else Invalidate(); return; }
-            if (layered) { if ((++floatTick & 1) == 0) RenderLayered(); return; }
+            if (layered) { if ((++floatTick & 1) == 0) RenderLayered(); return; }   // 4.55 (Regra 42): a régua no mesmo passo da janela (~33 quadros/s)
+            if (compact) { Invalidate(); return; }
             // 4.11: a Caçada deveria estar flutuante e não está (print de 20:47) — tenta de novo algumas vezes e avisa o motivo
             if (FloatLive && !layered && IsHandleCreated && Visible && floatTick % 60 == 0)
             {
@@ -3838,7 +4006,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.54";
+        public const string Version = "4.55";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]
@@ -3867,7 +4035,9 @@ namespace NvsHunting
                     var ex = e.ExceptionObject as Exception;
                     TelegramLink.SendCrash(cfg, "🛑 O app fechou com erro em " + DateTime.Now.ToString("dd/MM HH:mm:ss") + " (v" + Version + ").\n\n" + (ex != null ? ex.ToString() : "" + e.ExceptionObject));
                 };
-                Application.Run(new MainForm(cfg));
+                var main = new MainForm(cfg);
+                Application.ThreadException += (s, e) => main.UiError(e.Exception);   // 4.55 (Regra 43)
+                Application.Run(main);
             }
         }
     }

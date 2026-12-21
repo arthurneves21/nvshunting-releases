@@ -58,6 +58,7 @@ namespace NvsHunting
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
+                    case "janela": Janela(); break;
                     case "massa": Massa(a[4]); break;
                     default: Console.WriteLine("modo?"); return 3;
                 }
@@ -491,6 +492,78 @@ namespace NvsHunting
         }
 
         // ---------- 5. régua e janela ----------
+        // ---------- 6. a janela viva (4.55, Regras 42 e 43) ----------
+        // Roda numa área de trabalho ESCONDIDA do Windows: nada aparece na tela dele, nada tira o foco do WoW nem ouve o teclado.
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateDesktop(string nome, IntPtr a, IntPtr b, int f, uint acesso, IntPtr sa);
+        [DllImport("user32.dll")] static extern bool SetThreadDesktop(IntPtr h);
+        static void Janela()
+        {
+            Exception erro = null;
+            var th = new Thread(() => { try { Janela2(); } catch (Exception e) { erro = e; } });   // a área só pode ser trocada antes da 1ª janela da linha
+            th.Start(); th.Join();
+            if (erro != null) throw erro;
+        }
+        static void Espera(int ms) { var fim = DateTime.Now.AddMilliseconds(ms); while (DateTime.Now < fim) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(2); } }
+        static byte[] Pixels(object janela)
+        {
+            var b = (Bitmap)Campo(janela, "layerBmp");
+            var d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            var r = new byte[d.Stride * d.Height]; Marshal.Copy(d.Scan0, r, 0, r.Length); b.UnlockBits(d); return r;
+        }
+        static void Janela2()
+        {
+            var area = CreateDesktop("nvs-teste-" + System.Diagnostics.Process.GetCurrentProcess().Id, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
+            if (area == IntPtr.Zero || !SetThreadDesktop(area)) { Ok(false, "não consegui abrir a área de trabalho escondida (erro " + Marshal.GetLastWin32Error() + ")"); return; }
+            Native.SetProcessDPIAware();
+            var erros = new List<string>(); System.Windows.Forms.Application.ThreadException += (s, e) => erros.Add(e.Exception.GetType().Name + ": " + e.Exception.Message);
+            var cfg = Config.Load(); Por(cfg, "noSave", true); cfg.AutoUpdate = false; cfg.WindowX = 40; cfg.WindowY = 60;
+            var m = new MainForm(cfg); var bot = (Bot)Campo(m, "bot");
+            Por(bot, "huntStart", DateTime.Now.AddHours(-1.3)); bot.Xp = 32000; bot.Kills = 157; Beacon.Money = 565081; Beacon.BagSell = 32050;
+            var snap = Campo(bot, "Snap"); foreach (var n in new[] { "Hp", "Mana", "PetHp", "TargetHp" }) Por(snap, n, 0.63); Por(bot, "Snap", snap);
+            m.Show(); Espera(600);
+            Ok((bool)Campo(m, "layered"), "a Caçada não abriu flutuante");
+            var lugar = m.Bounds; var desenha = m.GetType().GetMethod("RenderLayered", BF);
+            foreach (var t in new[] { "anim", "tick" }) ((System.Windows.Forms.Timer)Campo(m, t)).Stop();
+
+            // F11 com a janela minimizada: a régua aparece, e a janela volta depois para o lugar dela
+            var f11 = m.GetType().GetMethod("SetCompact", BF);
+            m.WindowState = System.Windows.Forms.FormWindowState.Minimized; Espera(60);
+            f11.Invoke(m, new object[] { true }); Espera(60);
+            Ok(m.WindowState == System.Windows.Forms.FormWindowState.Normal && m.Width > 700 && m.Height < 200, "F11 com a janela minimizada: a régua não apareceu (" + m.WindowState + " " + m.Bounds + ")");
+            f11.Invoke(m, new object[] { false }); Espera(60);
+            Ok(m.Bounds == lugar, "F11 com a janela minimizada: a janela não voltou para o lugar (" + m.Bounds + ", era " + lugar + ")");
+
+            // o desenho guardado é igual ao direto, e nada novo é guardado enquanto a tela não muda (senão a memória cresceria)
+            var guardados = (IDictionary)Campo2(typeof(Theme), "stamps").GetValue(null); var quebrou = Campo2(typeof(Theme), "stampBroken");
+            foreach (bool regua in new[] { false, true })
+            {
+                string qual = regua ? "régua" : "janela"; f11.Invoke(m, new object[] { regua });
+                for (int i = 0; i < 40; i++) desenha.Invoke(m, null);
+                int n0 = guardados.Count; for (int i = 0; i < 20; i++) desenha.Invoke(m, null);
+                Ok(n0 > 20 && !(bool)quebrou.GetValue(null), qual + ": os desenhos guardados não estão valendo (" + n0 + ", erro " + quebrou.GetValue(null) + ")");
+                Ok(guardados.Count <= n0 + 3, qual + ": guarda desenho novo a cada quadro (" + n0 + " → " + guardados.Count + ")");
+                var a = Pixels(m); quebrou.SetValue(null, true); desenha.Invoke(m, null); var b = Pixels(m); quebrou.SetValue(null, false);
+                int dif = 0, tinta = 0; for (int i = 0; i < a.Length; i += 4) { int d = 0; for (int c = 0; c < 4; c++) d = Math.Max(d, Math.Abs(a[i + c] - b[i + c])); if (d > 24) dif++; if (b[i + 3] > 40) tinta++; }
+                Ok(tinta > 5000 && dif * 50 < tinta, qual + ": o desenho guardado ficou diferente do direto em " + dif + " de " + tinta + " pixels");
+            }
+            for (int i = 0; i < 700; i++) { bot.Xp += 137; if (i % 7 == 0) bot.Kills++; desenha.Invoke(m, null); }   // números mudando: os velhos têm de sair da memória
+            Ok(guardados.Count < 1500, "os desenhos velhos não saem da memória (" + guardados.Count + ")");
+            f11.Invoke(m, new object[] { false }); desenha.Invoke(m, null);
+
+            // erro num botão: uma linha no Ao vivo por erro, sem a janela de erro do .NET
+            var fila = (IList)Campo(m, "pending"); lock (fila) fila.Clear();
+            for (int i = 0; i < 3; i++) m.GetType().GetMethod("UiError", BF).Invoke(m, new object[] { new InvalidOperationException("teste") });
+            lock (fila) Ok(fila.Count == 1 && fila[0].ToString().Contains("InvalidOperationException"), "erro na janela: esperava 1 linha no Ao vivo, vieram " + fila.Count);
+
+            // fechar no X não dá erro
+            float z = (float)m.GetType().GetProperty("CurZ", BF).GetValue(m, null); int x = (int)((m.Width / z - 20) * z), y = (int)(20 * z);
+            Ok(erros.Count == 0, "erro com a janela aberta: " + string.Join(" / ", erros.ToArray()));
+            Native.SendMessage(m.Handle, 0x201, (IntPtr)1, (IntPtr)((y << 16) | x));
+            Ok(m.IsDisposed, "cliquei no X e a janela não fechou");
+            Ok(erros.Count == 0, "fechar no X deu erro: " + string.Join(" / ", erros.ToArray()));
+        }
+        static FieldInfo Campo2(Type t, string n) { var f = t.GetField(n, BF); if (f == null) throw new Exception("campo " + n + " não existe mais"); return f; }
+
         static void Regua()
         {
             Native.SetProcessDPIAware();

@@ -12,6 +12,7 @@ pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: 
 | teclas | cópia da configuração dele: abrir, salvar, Iniciar; EXP por nível aprendida | alguma tecla, magia ou ajuste mudou sozinho; valor de EXP impossível guardado |
 | addon | `Beacon.Lua` num WoW simulado (Lua 5.1 do OBS) que dá erro em evento desconhecido | parou no meio, valor errado ou diferente do arquivo em `addon/` |
 | regua | desenha a régua com valores pequenos, enormes e vazios, e a janela | passou de 840 px ou encostou na borda; as imagens são para olhar |
+| janela | a janela de verdade numa área de trabalho escondida do Windows (não aparece nem tira o foco do WoW): F11 com ela minimizada, desenho guardado × desenho direto, memória com os números mudando, erro num botão e o clique no X | a régua não aparece ou a janela volta fora do lugar; o desenho guardado sai diferente; a memória cresce; o erro não vira linha no Ao vivo; fechar dá erro |
 | comparação | todas as leituras e teclas da nova contra a publicada | qualquer diferença não explicada com `-Mudou campo` |
 
 Os quadros ficam só no PC dele (`%APPDATA%\NvsHunting\testes`), porque têm chat e nomes de outros jogadores. Sem eles o teste reprova;
