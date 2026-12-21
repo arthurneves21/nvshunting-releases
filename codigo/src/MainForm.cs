@@ -3824,6 +3824,7 @@ namespace NvsHunting
         {
             try { if (backdrop != null && !backdrop.IsDisposed) backdrop.Close(); } catch { }   // 4.25
             bot.Stop();
+            bot.WaitEnd(4000);   // 4.53: deixa o bot escrever o fim do log, o resumo e o histórico antes de fechar
             if (telegram != null) telegram.Stop();
             bot.SaveResume();   // 3.29: o próximo Iniciar (em até 20 min) continua esta caçada
             Input.ReleaseAll();
@@ -3837,7 +3838,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.52";
+        public const string Version = "4.53";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

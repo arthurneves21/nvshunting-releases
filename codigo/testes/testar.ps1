@@ -39,15 +39,31 @@ function Build-Copy([string]$nome, [string]$origem) {
     Copy-Item (Join-Path $origem 'addon\NvsBeacon\NvsBeacon.lua') $saida
     Copy-Item (Join-Path $PSScriptRoot 'addon\wow_simulado.lua') $saida
     $res = 'buff.png', 'frame_win.png', 'frame_bar.png', 'potion_back.png', 'potion_front.png' | ForEach-Object { "/resource:$origem\assets\$_,$_" }
-    $o = & $csc /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /warn:0 /main:NvsHunting.Testes "/out:$d\Testes.exe" $res /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll "$s\*.cs" (Join-Path $PSScriptRoot 'Testes.cs')
-    if ($LASTEXITCODE -ne 0) { $o | Select-String 'error' | Select-Object -First 8 | Out-Host; throw "não compilou: $nome" }
-    $d
+    $c = Start-Prog $csc (@('/nologo', '/target:exe', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:0', '/main:NvsHunting.Testes', "/out:$d\Testes.exe") + $res + @('/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', "$s\*.cs", (Join-Path $PSScriptRoot 'Testes.cs')))
+    [pscustomobject]@{ Nome = $nome; Pasta = $d; Csc = $c }
+}
+function Wait-Copy($c) {
+    $r = Wait-Prog $c.Csc
+    if ($r.Codigo -ne 0) { $r.Texto -split "`n" | Select-String 'error' | Select-Object -First 8 | Out-Host; throw "não compilou: $($c.Nome)" }
+    $c.Pasta
 }
 
-function Invoke-Mode([string]$d, [string]$modo) {
-    $env:NVS_TESTE_DADOS = Join-Path $d 'dados'
-    $o = & "$d\Testes.exe" $modo $PSScriptRoot $quadros (Join-Path $d 'saida') 2>&1
-    [pscustomobject]@{ Codigo = $LASTEXITCODE; Texto = $o }
+# As partes não dependem uma da outra: rodam ao mesmo tempo, cada uma com a SUA cópia dos dados, em prioridade baixa (o jogo dele pode estar aberto).
+function Start-Prog([string]$exe, [string[]]$argumentos, [string]$dados = '') {
+    $si = [Diagnostics.ProcessStartInfo]::new($exe)
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $si.RedirectStandardOutput = $true; $si.RedirectStandardError = $true
+    if ($dados) { $si.Environment['NVS_TESTE_DADOS'] = $dados; $si.StandardOutputEncoding = [Text.Encoding]::UTF8 }
+    foreach ($x in $argumentos) { $si.ArgumentList.Add($x) }
+    $p = [Diagnostics.Process]::Start($si); try { $p.PriorityClass = 'BelowNormal' } catch { }
+    [pscustomobject]@{ P = $p; Saida = $p.StandardOutput.ReadToEndAsync(); Erro = $p.StandardError.ReadToEndAsync() }
+}
+function Wait-Prog($x) {
+    $x.P.WaitForExit()
+    [pscustomobject]@{ Codigo = $x.P.ExitCode; Texto = ($x.Saida.Result + $x.Erro.Result).TrimEnd() }
+}
+function Start-Mode([string]$d, [string]$modo) {
+    $dados = Join-Path $d "dados-$modo"; Copy-Item (Join-Path $d 'dados') $dados -Recurse
+    Start-Prog "$d\Testes.exe" @($modo, $PSScriptRoot, $quadros, (Join-Path $d 'saida')) $dados
 }
 
 # as cópias de testes antigos (mais de 1 dia) saem daqui
@@ -59,18 +75,22 @@ $zip = Join-Path $tmp 'pub.zip'; $pubDir = Join-Path $tmp 'pub-fonte'
 git -C $raiz archive --format=zip -o $zip $Contra codigo/src codigo/assets codigo/addon
 if ($LASTEXITCODE -ne 0) { throw "não achei $Contra" }
 Expand-Archive $zip $pubDir
-$novo = Build-Copy 'novo' $Fonte
-$pub = Build-Copy 'publicada' (Join-Path $pubDir 'codigo')
+$cn = Build-Copy 'novo' $Fonte
+$cp = Build-Copy 'publicada' (Join-Path $pubDir 'codigo')
+$novo = Wait-Copy $cn; $pub = Wait-Copy $cp
 
-foreach ($m in 'olhos', 'cenas', 'teclas', 'addon', 'regua') {
-    Write-Host "== $m"
-    $r = Invoke-Mode $novo $m; $r.Texto | Out-Host
+$rodando = [ordered]@{}
+foreach ($m in 'olhos', 'cenas', 'teclas', 'addon', 'regua') { $rodando[$m] = Start-Mode $novo $m }
+$rodandoPub = foreach ($m in 'olhos', 'teclas') { Start-Mode $pub $m }
+foreach ($m in $rodando.Keys) {
+    $r = Wait-Prog $rodando[$m]
+    Write-Host "== $m"; Write-Host $r.Texto
     if ($r.Codigo -ne 0) { $ruim += $m }
 }
+$rodandoPub | ForEach-Object { $null = Wait-Prog $_ }
 
 Write-Host "== comparação com a versão publicada ($Contra)"
 foreach ($par in @('olhos', 'leituras.txt'), @('teclas', 'teclas.txt')) {
-    $null = Invoke-Mode $pub $par[0]
     $a = "$pub\saida\$($par[1])"; $b = "$novo\saida\$($par[1])"
     if (-not (Test-Path $a) -or -not (Test-Path $b)) { Write-Host "  FALHOU: não deu para comparar $($par[1])"; $ruim += 'comparação'; continue }
     $velho = @{}; Get-Content $a -Encoding utf8 | ForEach-Object { $p = $_ -split '\|', 3; $velho["$($p[0])|$($p[1])"] = $p[2] }

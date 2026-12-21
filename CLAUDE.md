@@ -67,6 +67,8 @@ Log + resumo (+ vídeo, se houver) → números, o que aconteceu com horários, 
 - Uivo do Terror (REGRA de 17/12 11:49, 4.22): só mobs COLADOS contam (≤ 0,17 da tela; o Uivo pega 10 m). 3+ mobs em mim →
   Uivo na hora; com 2 → só em perigo (vida ≤ 50% ou o bot calcula que eu caio antes do principal). Não uivar com o principal
   < 20%, a não ser com vida ≤ 35%. "Não está pronto" sem Uivo há 41 s = GCD → tenta de novo em 1,5 s.
+- Pedra de Vida (REGRA de 21/12, 4.53): ALT+6 CRIA, ALT+7 USA (não cria). Quem diz se tem pedra é o número em cima do botão ALT+7:
+  1 = tem (não criar outra), 0 = não tem → criar uma, parado e fora de luta. "Criada" só quando aparecer no botão.
 - Debuffs (REGRA de 17/12, 4.22): nunca julgar "não pegou" antes da GCD do aperto acabar; antes de apertar de novo,
   conferir se o ícone já está no mob. O Atirar também espera a GCD (no WoW Forever cada tiro da varinha tem 0,5 s de conjuração).
 - Pet: ele pediu para REMOVER o pet atacar primeiro (CTRL+1): não recolocar sem ele pedir. Exceções: depois do Medo no 2º

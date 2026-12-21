@@ -147,6 +147,27 @@ namespace NvsHunting
                 Ok(Vision.TargetDebuffCount(fa) == 3, "debuffs_areia: debuffs " + Vision.TargetDebuffCount(fa) + " (na tela 3)");
                 Ok(bxa.Count == 3 && bxa[0].X == 1186 && bxa[1].X == 1210 && bxa[2].X == 1234, "debuffs_areia: ícones em " + string.Join(" ", bxa.Select(r => r.X.ToString()).ToArray()) + " (na tela 1186 1210 1234)");
             }
+            // 4.53: no deserto a areia tem a cor da moldura dos botões — a fileira de cima (F1–F4, ALT+1–8) era achada em cima da de baixo e o
+            // número da Pedra de Vida (ALT+7) era lido no botão errado. Prints de 21/12: 16:50 sem pedra (0) e 16:55 com pedra (1)
+            {
+                var guarda = new[] { Ref.TopRowX, Ref.TopRowY, Ref.MainRowX, Ref.MainRowY, Ref.SlotPitch, Ref.IconSize, Ref.TopCount };
+                var mNum = typeof(Vision).GetMethods(BF).FirstOrDefault(x => x.Name == "SlotDigit" && x.GetParameters().Length == 3);   // a versão publicada (comparação) ainda não tem
+                foreach (var t in new[] { new { n = "pedra_zero", certo = 0 }, new { n = "pedra_um", certo = 1 }, new { n = "debuffs_areia", certo = 1 }, new { n = "pet_nivel50", certo = 1 } })
+                {
+                    var pp = Path.Combine(pasta, t.n + ".png");
+                    if (!File.Exists(pp)) { Ok(false, "falta o quadro " + t.n + " (print de 21/12)"); continue; }
+                    var fp = Abrir(pp); Vision.LocateBars(fp);
+                    if (mNum == null) continue;
+                    Ok(Math.Abs(Ref.MainRowY - Ref.MeasMainY) <= 3 && Math.Abs(Ref.TopRowY - Ref.MeasTopY) <= 3, t.n + ": fileiras em y " + Ref.TopRowY + " e " + Ref.MainRowY + " (certo: " + Ref.MeasTopY + " e " + Ref.MeasMainY + ")");
+                    int num = (int)mNum.Invoke(null, new object[] { fp, true, 10 }); Ok(num == t.certo, t.n + ": número da pedra (ALT+7) = " + num + " (na tela " + t.certo + ")");
+                    for (int i = 0; i < 12; i++) foreach (bool cima in new[] { true, false })
+                        if (!(cima && i == 10) && !(!cima && i == 0)) { int o = (int)mNum.Invoke(null, new object[] { fp, cima, i }); Ok(o == -1, t.n + ": o botão " + (cima ? "de cima " : "de baixo ") + (i + 1) + " não tem 0 nem 1 e deu " + o); }
+                }
+                Ref.TopRowX = guarda[0]; Ref.TopRowY = guarda[1]; Ref.MainRowX = guarda[2]; Ref.MainRowY = guarda[3]; Ref.SlotPitch = guarda[4]; Ref.IconSize = guarda[5]; Ref.TopCount = guarda[6];
+                var ps = Path.Combine(pasta, "areia_sem_alvo.png");
+                if (!File.Exists(ps)) Ok(false, "falta o quadro areia_sem_alvo (print de 21/12)");
+                else if (mNum != null) Ok(!Vision.TargetFramePresent(Abrir(ps)), "areia_sem_alvo: a areia virou quadro do alvo");
+            }
             foreach (var l in limites) if (!vistos.Contains(l)) Console.WriteLine("  consertado (tire de limites.txt): " + l);
             Console.WriteLine("  limites conhecidos: " + vistos.Count);
             File.WriteAllLines(Path.Combine(saida, "leituras.txt"), dump.ToArray(), Encoding.UTF8);
@@ -241,6 +262,27 @@ namespace NvsHunting
                 Ok(b.Shards == max - 1, "almas: uma queda de " + (max - 1) + " para " + baixo + " de repente valeu na hora (" + b.Shards + ")");
                 Ok(!drena(farol(-2)), "almas: addon antigo e o número do pet ilegível — e mesmo assim ia drenar");
                 Ok(!drena(farol(-1)), "almas: o addon não sabe (255) — e mesmo assim ia drenar");
+            }
+
+            // 4.53 (REGRA dele de 21/12: "ALT+7 é para usar a pedra, não para criar; se você tem pedra, ela aparece lá; se não tem, tem que
+            // fazer uma"): com 1 no botão não cria, mesmo achando que não tem; com 0 cria (ALT+6) e só diz "criada" quando ela aparece no botão
+            if (typeof(Vision).GetMethods(BF).Any(x => x.Name == "SlotDigit"))
+            {
+                var com = Abrir(Path.Combine(dados, "quadros", "pedra_um.png")); var semP = Abrir(Path.Combine(dados, "quadros", "pedra_zero.png"));
+                Vision.LocateBars(semP);
+                Func<Frame, Frame, bool, bool> cria = (antes, depois, acha) =>
+                {
+                    b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.KeyMakeStone = "ALT+6"; cf.KeyStone = "ALT+7";
+                    Por(b, "stoneHave", acha); Por(b, "deadSince", DateTime.MaxValue); var ini = DateTime.Now;
+                    Palco.Fonte = () => (DateTime.Now - ini).TotalSeconds < 2.5 ? antes : depois;
+                    lock (Palco.Teclas) Palco.Teclas.Clear();
+                    b.GetType().GetMethod("MakeStone", BF).Invoke(b, new object[] { antes });
+                    return Palco.Apertou("6");
+                };
+                Ok(!cria(com, com, false) && (bool)Campo(b, "stoneHave"), "pedra: o botão mostra 1 e mesmo assim ia criar outra");
+                Ok(cria(semP, com, true) && (bool)Campo(b, "stoneHave") && log.Any(x => x.StartsWith("Pedra de Vida criada")), "pedra: o botão mostra 0 e não criou (" + string.Join(" | ", log.ToArray()) + ")");
+                Ok(cria(semP, semP, false) && !(bool)Campo(b, "stoneHave"), "pedra: não apareceu no botão e contou como criada (" + string.Join(" | ", log.ToArray()) + ")");
+                Palco.Fonte = null;
             }
         }
 

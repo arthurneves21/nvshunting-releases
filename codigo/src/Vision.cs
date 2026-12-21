@@ -121,6 +121,8 @@ namespace NvsHunting
         // Canto do rótulo da tecla (ex. "6", "a-2") a partir do centro do botão, em px de um botão de 37 (print de 07/12):
         // x de -3 a +18, y de -15 a -4.
         public const int LabelX0 = 3, LabelX1 = 18, LabelY0 = 15, LabelY1 = 4;
+        // 4.53: canto do número de itens (7x9 px) a partir do centro do botão — print de 21/12: "1" do ALT+7 em x 1111–1117, y 759–767, botão em 1104,754.
+        public const int CountDx = 7, CountDy = 5;
         // 1.96: personagem na tela (centro do corpo) e distância da plaquinha até o corpo de um mob perto (print de 07/12:
         // personagem em 958,555; plaquinha do mob colado nele em 1048,478 e o corpo dele em ~1048,555).
         public const int CharX = 960, CharY = 555, PlateBodyDy = 75;
@@ -776,7 +778,10 @@ namespace NvsHunting
                 {
                     int c = f.Get(x, y); n++;
                     int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-                    if (r >= 45 && r >= 1.4 * g && r >= 2 * b) hit++;   // 3.72: 3×B → 2×B (neblina clara: a faixa sai rosada; ao vivo 0,53–0,56 com 3×B, perto do limite)
+                    // 3.72: 3×B → 2×B (neblina clara: a faixa sai rosada; ao vivo 0,53–0,56 com 3×B, perto do limite)
+                    // 4.53: a areia do deserto (197,142,95: R = 1,39×G e 2,06×B) passava nas duas e virava "quadro do alvo" sem alvo nenhum.
+                    // A faixa de verdade é bem mais vermelha (≥ 1,55×G) ou quase sem azul (≥ 2,6×B): igual à regra antiga em 485 imagens.
+                    if (r >= 45 && r >= 1.4 * g && r >= 2 * b && (r >= 1.55 * g || r >= 2.6 * b)) hit++;
                 }
             return n > 0 && hit / (double)n > 0.35;
         }
@@ -1137,14 +1142,19 @@ namespace NvsHunting
                 Ref.TopRowX = 824; Ref.TopRowY = 681; Ref.MainRowX = 770; Ref.MainRowY = 721; Ref.SlotPitch = 33; Ref.IconSize = 30; Ref.TopCount = 7;
                 return null;
             }
+            // 4.53: no deserto a areia tem a cor da moldura dos botões e a MESMA barra era achada 2–3 vezes (cy 797,0 · 796,5 · 794,0 no
+            // print de 21/12 16:50); a "fileira de cima" virava a de baixo de novo e a tecla ALT+7 (pedra) era lida no botão do "-".
+            // Fileira de verdade = pelo menos 0,7 de um botão acima da anterior; a de cima é a vizinha da principal.
             var main = bars[0];
+            Bar? topBar = null;
+            foreach (var b in bars) { double up = (main.Cy - b.Cy) / main.Pitch; if (up >= 0.7 && up <= 1.6) { topBar = b; break; } }
             Ref.MainRowX = (int)Math.Round(f.RefX((int)Math.Round(main.Cx), Anchor.Center));
             Ref.MainRowY = (int)Math.Round(f.RefY((int)Math.Round(main.Cy)));
             Ref.SlotPitch = (int)Math.Round(main.Pitch / f.S);
             Ref.IconSize = (int)Math.Round(main.Size / f.S);
-            if (bars.Count > 1)
+            if (topBar.HasValue)
             {
-                var top = bars[1];
+                var top = topBar.Value;
                 Ref.TopRowX = (int)Math.Round(f.RefX((int)Math.Round(top.Cx), Anchor.Center));
                 Ref.TopRowY = (int)Math.Round(f.RefY((int)Math.Round(top.Cy)));
                 Ref.TopCount = 12;
@@ -1156,8 +1166,8 @@ namespace NvsHunting
                 Ref.TopRowY = Ref.MainRowY - Ref.SlotPitch;
                 Ref.TopCount = 0;
             }
-            return string.Format("Barras de ação achadas: {0} barra(s), principal em {1},{2}, ícones de {3} px.",
-                bars.Count, Ref.MainRowX, Ref.MainRowY, Ref.IconSize);
+            return string.Format("Barras de ação achadas: {0} barra(s), principal em {1},{2}, ícones de {3} px, fileira de cima em {4},{5}.",
+                bars.Count, Ref.MainRowX, Ref.MainRowY, Ref.IconSize, Ref.TopRowX, Ref.TopRowY);
         }
 
         // Quanto a cena mudou entre dois quadros (média da diferença de brilho numa grade do meio da tela,
@@ -1215,6 +1225,59 @@ namespace NvsHunting
                     if (r > 150 && g < 70 && Math.Abs(g - b) <= 10 && r > 3 * g + 60) red++;
                 }
             return red;
+        }
+
+        // 4.53 (21/12): número pequeno em cima do botão (quantos daquele item restam). O OCR do Windows não lê UM algarismo sozinho
+        // (0 de 38 prints com "1"), e sem o número o bot adivinhava pelo brilho se tinha a Pedra de Vida. Aqui a comparação é com o
+        // desenho do "0" e do "1" medido nos prints dele (botão ALT+7, 1920x1080, 7x9 pixels, brilho em 16 níveis).
+        // Devolve 0, 1 ou -1 (outro número, nada escrito ou não deu para ler).
+        static readonly string[] SlotDigits =
+        {
+            "0ACD700" + "0C00E00" + "6800A00" + "8600900" + "9600960" + "8600900" + "6800B00" + "0D00E00" + "08EE000",
+            "00000E0" + "0000EF0" + "000B0E0" + "00000E0" + "00000E0" + "00000E0" + "00000E0" + "00000E0" + "00000E0"
+        };
+        public static int SlotDigit(Frame f, bool topRow, int index) { double s0, s1; return SlotDigit(f, topRow, index, out s0, out s1); }
+        internal static int SlotDigit(Frame f, bool topRow, int index, out double s0, out double s1)
+        {
+            var c = SlotCenter(f, topRow, index);
+            var best = new double[] { -1, -1 };
+            var at = new int[2];
+            var px = new double[63];
+            for (int dy = Ref.CountDy - 2; dy <= Ref.CountDy + 2; dy++)
+                for (int dx = Ref.CountDx - 2; dx <= Ref.CountDx + 3; dx++)
+                {
+                    double mean = 0;
+                    for (int i = 0; i < 63; i++)
+                    {
+                        int p = f.Get(c.X + (int)Math.Round((dx + i % 7) * f.S), c.Y + (int)Math.Round((dy + i / 7) * f.S));
+                        px[i] = Math.Min(Frame.R(p), Math.Min(Frame.G(p), Frame.B(p))); if (px[i] < 96) px[i] = 0;   // abaixo disso é o desenho do ícone, não o número branco
+                        mean += px[i];
+                    }
+                    mean /= 63;
+                    double var = 0; for (int i = 0; i < 63; i++) var += (px[i] - mean) * (px[i] - mean);
+                    if (var < 63 * 30 * 30) continue;   // liso: não tem número aqui
+                    for (int d = 0; d < 2; d++)
+                    {
+                        double tm = 0, tv = 0, cov = 0;
+                        for (int i = 0; i < 63; i++) tm += Convert.ToInt32(SlotDigits[d][i].ToString(), 16);
+                        tm /= 63;
+                        for (int i = 0; i < 63; i++) { double t = Convert.ToInt32(SlotDigits[d][i].ToString(), 16) - tm; tv += t * t; cov += t * (px[i] - mean); }
+                        double sc = cov / Math.Sqrt(var * tv);
+                        if (sc > best[d]) { best[d] = sc; at[d] = dx * 100 + dy; }
+                    }
+                }
+            s0 = best[0]; s1 = best[1];
+            int win = s0 >= s1 ? 0 : 1;
+            if (best[win] < 0.88 || best[win] - best[1 - win] < 0.10) return -1;
+            // outro algarismo à esquerda ("10", "20", "11") = não é 0 nem 1
+            int left = 0;
+            for (int y = 0; y < 9; y++)
+                for (int x = -7; x <= -2; x++)
+                {
+                    int p = f.Get(c.X + (int)Math.Round((at[win] / 100 + x) * f.S), c.Y + (int)Math.Round((at[win] % 100 + y) * f.S));
+                    if (Math.Min(Frame.R(p), Math.Min(Frame.G(p), Frame.B(p))) >= 170) left++;
+                }
+            return left >= 4 ? -1 : win;
         }
 
         public static Point SlotCenter(Frame f, bool topRow, int index)

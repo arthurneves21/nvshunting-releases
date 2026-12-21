@@ -55,6 +55,7 @@ namespace NvsHunting
         bool lootConfirmed;
         readonly object bagGate = new object();
         public bool BagFull;           // o WoW disse que a bolsa está cheia → para de lotear
+        DateTime bagFullAt = DateTime.MinValue; bool bagTold;   // 4.53: hora do aviso, e aviso no celular só 1 vez por caçada
         DateTime huntStart; DateTime nextHistorySave;
         public volatile string Step = "Parado";
         public volatile Sensors Snap = new Sensors();
@@ -195,6 +196,7 @@ namespace NvsHunting
             Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN; labelBase.Clear(); labelSeenRed = false; nextLabelBase = DateTime.MinValue; rangeKeySlot = -1;
             home = null; lifeTaps = 0; StonesUsed = 0; StonesMade = 0; stoneHave = true; makeStoneNext = DateTime.MinValue; FunnelsUsed = 0; SoulsDrained = 0; killsSinceSoul = 0;
             clock.Reset(); clock.Start(); clockBase = TimeSpan.Zero;
+            Vision.LastPlateTick = Environment.TickCount;   // 4.53: "2 min sem ver barra de mob" conta a partir do Iniciar (avisava 1 s depois)
             LoadResume();   // 3.29: continua a caçada de antes se o app foi fechado/atualizado há pouco
             state = RunState.Running;
             worker = new Thread(Run) { IsBackground = true, Name = "NvsHuntingBot" };
@@ -295,6 +297,13 @@ namespace NvsHunting
         {
             if (state == RunState.Stopped) return;
             state = RunState.Stopped; clock.Stop(); Input.ReleaseAll();
+        }
+        // 4.53: fechar/atualizar o app com a caçada rodando matava o fio antes do "Parado…", do resumo e do histórico (4 caçadas de 20 e 21/12
+        // ficaram sem _resumo.txt). O fio termina sozinho em menos de 1 s; espera por ele, com limite.
+        public void WaitEnd(int ms)
+        {
+            var w = worker;
+            try { if (w != null && w.IsAlive && w != Thread.CurrentThread) w.Join(ms); } catch { }
         }
 
         readonly List<KeyValuePair<string, LogKind>> recent = new List<KeyValuePair<string, LogKind>>();
@@ -1225,7 +1234,9 @@ namespace NvsHunting
             if (HasPos && !home.HasValue) Log("Checagem: não consegui ler as coordenadas embaixo do minimapa — a volta pelo mapa fica desligada.", LogKind.Warn);
             else if (home.HasValue) ok.Add("coordenadas");
             int plates = Vision.FindNameplates(f).Count;
-            if (plates == 0 && Vision.RedNamePixels(f, WinRect(f, Avoid)) > 40) { bad++; Log("Checagem: tem mob na tela só com o nome vermelho, sem barra de vida — aperte V no WoW para ligar as barras dos inimigos.", LogKind.Warn); }
+            // 4.53: mob longe aparece só com o nome mesmo com as barras LIGADAS (21/12 16:50:42: aviso, e 5 s depois já via a barra) — e
+            // apertar V aí desliga. Aqui só informa; quem manda apertar é o CheckPlatesOff, depois de 2 min sem ver barra nenhuma.
+            if (plates == 0 && Vision.RedNamePixels(f, WinRect(f, Avoid)) > 40) Log("Checagem: por enquanto só vejo nome vermelho, sem barra de vida (mob longe é assim mesmo). Se perto dos mobs as barras não aparecerem, aperte V no WoW.", LogKind.Info);
             else if (plates > 0) ok.Add(plates + " mob(s) à vista");
             Log("Checagem: " + (ok.Count > 0 ? string.Join(" · ", ok.ToArray()) + " — ok" : "nada lido") + (bad > 0 ? " (veja os avisos acima)" : ""), bad > 0 ? LogKind.Warn : LogKind.Good);
         }
@@ -3738,6 +3749,9 @@ namespace NvsHunting
         {
             Step = "Matando o mob";
             var start = DateTime.Now;
+            // 4.53 (21/12 13:59:59 e 14:41:13): atacado no meio do descanso, a conta "45 s sem subir" seguia com a vida/mana de ANTES da
+            // luta e avisava leitura errada à toa (com mana/pet, ignorava a barra por 5 min). A luta encerra o descanso; depois começa outro.
+            resting = false; travelWaitSince = DateTime.MinValue;
             double lastHp = 2; var lastChange = DateTime.Now;
             int restarts = 0, goneCount = 0;
             DateTime sliverSince = DateTime.MaxValue; bool sliverXpChecked = false;   // 3.83: mob vivo com a barra quase vazia
@@ -3868,7 +3882,8 @@ namespace NvsHunting
                             long x0 = Xp; ReadXp();
                             if (Xp > x0) { xpRead = true; break; }
                         }
-                        if (LoopOn != true) { loopActiveAt = DateTime.MinValue; EnsureLoopOn(); }
+                        // 4.53: com o Drenar Vida/Alma ainda na tela, o próximo tique termina o mob — o 1 aqui só cortava o canal
+                        if (LoopOn != true && Vision.ChannelBar(f) < 0) { loopActiveAt = DateTime.MinValue; EnsureLoopOn(); }
                         goneCount = 1;
                         Wait(120);
                         continue;
@@ -4173,6 +4188,9 @@ namespace NvsHunting
         {
             if (DateTime.Now >= nextStoneRead && !InCombat) { nextStoneRead = DateTime.Now.AddSeconds(20); CheckStone(f, true); }
             if (string.IsNullOrEmpty(cfg.KeyMakeStone) || stoneHave || DateTime.Now < makeStoneNext || InCombat || UnderAttack) return false;
+            // 4.53 (REGRA dele de 21/12: "ALT+7 é para usar a pedra, e não para criar; se você tem pedra, ela aparece lá; se não tem, ela
+            // não aparece — e isso quer dizer que tem que fazer uma"): quem decide é o número em cima do botão da pedra
+            if (StoneCount(f) > 0) { stoneHave = true; stoneSlotWrong = false; return false; }
             if (DateTime.Now >= nextShardRead) { nextShardRead = DateTime.Now.AddSeconds(10); ReadShards(f); }
             if (Shards == 0) { WarnOnce("noshard", "Sem fragmento de alma para criar a Pedra de Vida — use Drenar Alma no fim dos mobs (papel \"Fim do mob\").", 300); return false; }
             Step = "Criando a Pedra de Vida";
@@ -4182,22 +4200,26 @@ namespace NvsHunting
             Key(cfg.KeyMakeStone); lastSpellAt = DateTime.Now;
             int cast = CastMs(cfg.KeyMakeStone);
             var end = DateTime.Now.AddMilliseconds(Math.Max(3500, cast + 800));
+            bool shown = false;
             while (DateTime.Now < end)
             {
                 Wait(250);
                 var g = Cap();
                 if (UnderAttack) { Log("Atacado criando a pedra — luto primeiro", LogKind.Warn); makeStoneNext = DateTime.Now.AddSeconds(5); return true; }
+                if (StoneCount(g) > 0) { shown = true; break; }   // 4.53: a pedra apareceu no botão = criada
+                if (Vision.Casting(g)) continue;                  // 4.53: está conjurando — um aviso de antes ainda na tela não quer dizer nada
                 if (Vision.ErrorText(g))
                 {
                     string m = WinOcr.Available ? GameText.ReadErrorText(g).ToLowerInvariant() : "";
                     // "você já tem" / "não pode carregar mais" = já tem pedra; sem reagente = sem alma
                     if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg"))
                     {
-                        stoneHave = true;
+                        int have = StoneCount(g);
+                        stoneHave = have != 0;   // 4.53: com o botão em 0 não conta com ela na emergência (a tecla não usa a pedra da bolsa)
                         // 3.84 (print de 14/12 20:55, nível 41): o WoW diz "já tem", mas o botão da pedra mostra 0/apagado e eu não usei
                         // pedra — a pedra da bolsa é OUTRA (a criação subiu de nível e virou "Pedra de Vida Maior"); o botão ainda
                         // aponta para a antiga. Antes: "em recarga" → espera → "não tenho" → cria → "já tem" → espera… parado.
-                        if ((DateTime.Now - stoneUsedAt).TotalMinutes > 2.5 && (StoneCount(g) == 0 || StoneCooling(g)))
+                        if (have == 0 || have < 0 && (DateTime.Now - stoneUsedAt).TotalMinutes > 2.5 && StoneCooling(g))
                         {
                             stoneSlotWrong = true; stoneCdUntil = DateTime.MinValue; makeStoneNext = DateTime.Now.AddMinutes(10);
                             WarnOnce("stoneslot", "O WoW diz que já tenho Pedra de Vida, mas o botão " + cfg.KeyStone + " mostra 0 — a pedra da bolsa é de outro nível. No WoW: arraste a Pedra de Vida da bolsa para o botão " + cfg.KeyStone + ". Até lá não espero pela pedra (sigo caçando).", 600);
@@ -4210,16 +4232,39 @@ namespace NvsHunting
                     // 3.58: 11/12 10:38 "sem mana suficiente" era contado como "já tenho a pedra" → ficou esperando a recarga de uma
                     // pedra que não existia. Sem mana = continua sem pedra; tenta de novo em 20 s (o descanso enche a mana).
                     if (m.Contains("mana")) { makeStoneNext = DateTime.Now.AddSeconds(20); Log("Sem mana para criar a Pedra de Vida — tento de novo quando a mana subir", LogKind.Info); return true; }
+                    // 4.53 (21/12 16:50:44): "você não pode fazer isso em movimento" virava "conto como se já tivesse uma" e ele caçou 4 min
+                    // sem pedra, achando que tinha. Movimento = tenta de novo parado; outro erro com o botão em 0 = continua sem pedra.
+                    bool moving = m.Contains("movimento");
+                    if ((DateTime.Now - lastSpellAt).TotalSeconds > 1 && (moving || StoneCount(g) == 0))
+                    {
+                        int again = ++stoneFails >= 3 ? 120 : moving ? 3 : 15;
+                        makeStoneNext = DateTime.Now.AddSeconds(again);
+                        Log("O WoW não deixou criar a pedra" + (m.Trim().Length > 0 ? ": \"" + m.Trim() + "\"" : "") + " — continuo sem pedra e tento de novo em " + again + " s", LogKind.Info);
+                        return true;
+                    }
                     // 3.22: outro erro (o OCR não leu o "já tem"): o mais comum é já ter a pedra — conta como tendo, confere em 10 min
                     if ((DateTime.Now - lastSpellAt).TotalSeconds > 1) { stoneHave = true; makeStoneNext = DateTime.Now.AddMinutes(10); Log("O WoW não deixou criar a pedra" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " — conto como se já tivesse uma", LogKind.Info); return true; }
                 }
             }
-            stoneHave = true; StonesMade++;
+            // 4.53: só vale "criada" se ela aparecer no botão (ou se não der para ler o número)
+            if (!shown && StoneCount(Cap()) == 0)
+            {
+                Wait(400);
+                if (StoneCount(Cap()) == 0)
+                {
+                    int again = ++stoneFails >= 3 ? 120 : 5;
+                    makeStoneNext = DateTime.Now.AddSeconds(again);
+                    Log("Apertei " + cfg.KeyMakeStone + " mas a Pedra de Vida não apareceu no botão " + cfg.KeyStone + " — tento de novo em " + again + " s", LogKind.Warn);
+                    return true;
+                }
+            }
+            stoneHave = true; stoneSlotWrong = false; stoneFails = 0; StonesMade++;
             ReadShards(Cap());
             Log("Pedra de Vida criada" + (Shards >= 0 ? " (" + Shards + " almas)" : ""), LogKind.Good);
             return true;
         }
         public int StonesMade;
+        int stoneFails;   // 4.53: tentativas seguidas de criar a pedra que não deram certo
 
         // 3.24 (morte de 09/12, 18:30): ao dar Iniciar ele ACHAVA que tinha pedra (o botão ALT+7 mostrava 0) — nunca criou
         // e, na hora H, apertou 3 vezes uma pedra que não existia. Agora lê o número em cima do botão da pedra (como as almas).
@@ -4228,6 +4273,8 @@ namespace NvsHunting
         {
             bool top; int idx;
             if (f == null || string.IsNullOrEmpty(cfg.KeyStone) || !Vision.KeySlot(cfg.KeyStone, out top, out idx)) return -1;
+            int d = Vision.SlotDigit(f, top, idx);   // 4.53: a pedra é 0 ou 1, e o OCR do Windows não lê um algarismo sozinho
+            if (d >= 0) return d;
             var sc = Vision.SlotCenter(f, top, idx);
             return GameText.ReadButtonCount(f, f.RefX(sc.X, Anchor.Center), f.RefY(sc.Y));
         }
@@ -4287,7 +4334,8 @@ namespace NvsHunting
         public int StonesUsed, FunnelsUsed, SoulsDrained;
 
         // Conversão de Vida (Life Tap): parado e fora de luta, vida sobrando e mana baixa → troca vida por mana (bruxo descansa menos).
-        // Nunca deixa a vida cair abaixo de "Caça com vida" + 5%, senão ele ia descansar a vida que acabou de gastar.
+        // Só com a vida acima de "Caça com vida" + 5%. Medido em 4 caçadas (4.53): custa ~15% da vida e dá ~11% de mana; descansando a vida
+        // sobe ~0,5%/s e a mana ~0,58%/s, então com a vida cheia ela corta o descanso quase pela metade (29 s → 12 s com 63% de mana).
         bool LifeTap(Frame f)
         {
             if (string.IsNullOrEmpty(cfg.KeyLifeTap) || DateTime.Now < lifeTapNext || InCombat || UnderAttack) return false;
@@ -4322,6 +4370,9 @@ namespace NvsHunting
                 return true;
             }
             Log(string.Format("Conversão de Vida: vida {0:0}% → mana {1:0}%", hp2 * 100, mana2 * 100), LogKind.Action);
+            // 4.53: a vida acabou de cair de propósito — o "45 s sem subir" do descanso recomeça daqui
+            restRise[0].Reset(hp2); travelRise[0].Reset(hp2); restRise[1].Reset(mana2); travelRise[1].Reset(mana2);
+            if (resting && restStart != null) { restStart = new[] { hp2, mana2, restStart[2] }; restSince = DateTime.Now; }
             return true;
         }
 
@@ -4343,7 +4394,7 @@ namespace NvsHunting
         // recarga e o bot entrou na briga contando com ela). Duas provas de recarga: (1) o WoW disse que o item não está pronto
         // (vale 60 s); (2) o botão da pedra escurecido pela sombra da recarga (como o 1 "girando"): brilho abaixo de 62% do
         // mais claro já visto nesse botão.
-        double stoneBright = double.NaN; DateTime stoneCdUntil = DateTime.MinValue;
+        double stoneBright = double.NaN; DateTime stoneCdUntil = DateTime.MinValue, stoneDarkSince = DateTime.MinValue;
         bool stoneSlotWrong;   // 3.84: a pedra da bolsa não é a do botão (outro nível) — não espera recarga nem tenta criar a toda hora
         bool StoneCooling(Frame f)
         {
@@ -4352,7 +4403,13 @@ namespace NvsHunting
             if (f == null || string.IsNullOrEmpty(cfg.KeyStone) || !Vision.KeySlot(cfg.KeyStone, out top, out idx)) return false;
             double b, rg; Vision.IconLook(f, (top ? Ref.TopRowX : Ref.MainRowX) + idx * Ref.SlotPitch, top ? Ref.TopRowY : Ref.MainRowY, out b, out rg);
             if (double.IsNaN(stoneBright) || b > stoneBright) stoneBright = b;
-            return b < stoneBright * 0.62;
+            if (b >= stoneBright * 0.62) { stoneDarkSince = DateTime.MinValue; return false; }
+            // 4.53 (21/12: 14 vezes "apagado… crio outra" logo depois da Conversão de Vida): depois de QUALQUER magia a sombra da recarga
+            // global (1,5 s) passa em todos os botões. Usei a pedra há pouco = recarga dela; senão só conta escuro por 2 s fora dessa sombra.
+            if ((DateTime.Now - stoneUsedAt).TotalMinutes < 2.5) return true;
+            if ((DateTime.Now - lastSpellAt).TotalMilliseconds < GcdMs + 300) { stoneDarkSince = DateTime.MinValue; return false; }
+            if (stoneDarkSince == DateTime.MinValue) stoneDarkSince = DateTime.Now;
+            return (DateTime.Now - stoneDarkSince).TotalSeconds >= 2;
         }
         int attackers; DateTime attackersAt = DateTime.MinValue;
         static double RatePerSec(List<KeyValuePair<DateTime, double>> h)
@@ -4767,6 +4824,14 @@ namespace NvsHunting
         // pedra/poção é item: vale mesmo silenciado (atordoado não)
         bool UseStoneIfLow(double me)
         {
+            // 4.53: botão em 0 = não tem pedra — não gasta 3 s da emergência apertando um botão vazio (como na morte de 09/12, 18:30)
+            if (!string.IsNullOrEmpty(cfg.KeyStone) && !string.IsNullOrEmpty(cfg.KeyMakeStone) && stoneHave && me >= 0 && DateTime.Now >= stoneNext
+                && me < Math.Max(cfg.StoneHp, dangerNow ? cfg.DangerHp : 0) / 100.0 && StoneCount(Cap()) == 0)
+            {
+                stoneHave = false; if (!stoneSlotWrong) makeStoneNext = DateTime.MinValue;
+                WarnOnce("stonezero", "Vida baixa e sem Pedra de Vida (o botão " + cfg.KeyStone + " mostra 0) — sigo com a cura e crio uma depois da luta", 60);
+                return false;
+            }
             if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc
                 && StoneCooling(Cap())) { WarnOnce("stonecd", "Vida baixa e a Pedra de Vida está em recarga — não aperto (o WoW não deixa); sigo com Drenar Vida/Medo", 20); return false; }
             if (!string.IsNullOrEmpty(cfg.KeyStone) && me >= 0 && (me < cfg.StoneHp / 100.0 || (dangerNow && me < cfg.DangerHp / 100.0)) && DateTime.Now >= stoneNext && (stoneHave || string.IsNullOrEmpty(cfg.KeyMakeStone)) && !HardCc)
@@ -5188,6 +5253,7 @@ namespace NvsHunting
             // (o botão fica escuro com 0) → cria outra em vez de esperar para sempre (11/12 10:38–10:41).
             if ((DateTime.Now - stoneUsedAt).TotalMinutes > 2.5 && DateTime.Now >= stoneCdUntil)
             {
+                if (StoneCount(f) > 0) { stoneWaitSince = DateTime.MinValue; return false; }   // 4.53: o número manda, não o brilho
                 stoneHave = false; makeStoneNext = DateTime.MinValue; stoneWaitSince = DateTime.MinValue;
                 Log("O botão da Pedra de Vida está apagado e não usei pedra nos últimos 2 min — não tenho pedra: crio outra", LogKind.Warn);
                 return false;
@@ -5740,6 +5806,13 @@ namespace NvsHunting
         // e para de lotear se o WoW disser que a bolsa está cheia.
         void Loot(Point? plate)
         {
+            // 4.53: "Bolsa cheia" valia até Parar/Iniciar, mesmo depois de ele esvaziar a bolsa. O addon conta os espaços livres: abriu lugar
+            // (e faz mais de 1 min do aviso, para não ficar indo e voltando) = pega loot de novo.
+            if (BagFull && Beacon.BagFree > 0 && (DateTime.Now - Beacon.BagSlotsAt).TotalSeconds < 60 && (DateTime.Now - bagFullAt).TotalSeconds > 60)
+            {
+                BagFull = false;
+                Log("A bolsa tem " + Beacon.BagFree + " espaço(s) livre(s) — volto a pegar loot", LogKind.Good);
+            }
             if (BagFull) return;
             // 3.42 (morte de 09/12 23:48): com 8–10% de vida e 14% de mana ele andou até o corpo e o 4º mob veio. Quase morto
             // ou sem mana, não anda até o corpo: fica, se recupera e deixa esse loot.
@@ -5805,11 +5878,11 @@ namespace NvsHunting
                         {
                             // 4.33 (pedido de 20/12: "1 aviso se bolsa cheia"): só na 1ª vez da caçada — dois fios de loot ao mesmo tempo
                             // podiam ler o erro juntos e avisar duas vezes
-                            bool first; lock (bagGate) { first = !BagFull; BagFull = true; }
+                            bool first, told; lock (bagGate) { first = !BagFull; BagFull = true; bagFullAt = DateTime.Now; told = bagTold; bagTold = true; }
                             if (first)
                             {
                                 Log("Bolsa cheia! Parei de pegar loot — a caçada segue só pela EXP.", LogKind.Warn);
-                                RaiseAlert("Bolsa cheia no WoW — o bot parou de pegar loot.");
+                                if (!told) RaiseAlert("Bolsa cheia no WoW — o bot parou de pegar loot.");
                             }
                         }
                     }
