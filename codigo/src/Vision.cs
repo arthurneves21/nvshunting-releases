@@ -615,7 +615,16 @@ namespace NvsHunting
             double run = Math.Max(0.0, Math.Min(1.0, (last - x0 + 1) / (double)(x1 - x0 + 1)));
             return Math.Min(old, run);   // nunca lê MAIS vida que antes — só corta a grama que inflava a leitura
         }
-        public static double TargetHp(Frame f) { return BarFill(f, Ref.TargetBarLeft, Ref.TargetBarRight, Ref.TargetBarY); }
+        public static double TargetHp(Frame f)
+        {
+            double v = BarFill(f, Ref.TargetBarLeft, Ref.TargetBarRight, Ref.TargetBarY);
+            // 4.57 (Regra 48): o começo da barra é procurado com 2 px de folga para a ESQUERDA dela. Com o mob morto (barra vazia) ou sem alvo, o capim
+            // ao lado do quadro caía nessa folga e a leitura dava "1% de vida" sem nada verde dentro da barra.
+            int x0 = f.X(Ref.TargetBarLeft, Anchor.Center), x1 = f.X(Ref.TargetBarRight, Anchor.Center), y = f.Y(Ref.TargetBarY), dy = Math.Max(2, f.L(5));
+            if (v < 0 || v > 1.5 / (x1 - x0 + 1)) return v;
+            for (int yy = y - dy; yy <= y + dy; yy++) if (IsBarGreen(f.Get(x0, yy))) return v;
+            return -1;
+        }
         // 3.31: está canalizando? -1 = sem barra verde de canal; senão quanto falta (1 = começou, 0 = acabando).
         // O canal encolhe da direita para a esquerda e, se o mob bate, pula para a frente — por isso o bot olha a barra.
         static bool IsChannelGreen(int c) { int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c); return g >= 80 && g > b + 40 && g > r * 1.3; }

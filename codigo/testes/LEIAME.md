@@ -9,6 +9,7 @@ pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: 
 |---|---|---|
 | olhos | 35 quadros do vídeo de 17/12 contra `gabarito.csv` (o que está escrito na tela, conferido a olho) | leu errado e o erro não está em `limites.txt` |
 | cenas (3 partes ao mesmo tempo) | o bot de verdade diante de telas gravadas ou pintadas; as teclas são anotadas | renova o buff só coberto pelo saque ou não renova o que acabou; almas (máximo 16, vida perto do limite); pedra pelo número do ALT+7; canal recusado apertado de novo; nível novo falso; tecla apertada com o bot pausado |
+| luta (2 partes ao mesmo tempo) | a luta inteira (`Fight`) com o quadro do alvo repintado num quadro real | mob morto lido como vivo (a luta não acabava), mob morto com o WoW já em outro (não contava e apertava TAB); troca de alvo de verdade volta ao machucado; faixa do nome que pisca; alvo que virou o pet |
 | teclas | cópia da configuração dele: abrir, salvar, Iniciar; EXP por nível aprendida | alguma tecla, magia ou ajuste mudou sozinho; valor de EXP impossível guardado |
 | addon | `Beacon.Lua` num WoW simulado (Lua 5.1 do OBS) que dá erro em evento desconhecido | parou no meio, valor errado ou diferente do arquivo em `addon/` |
 | regua | desenha a régua com valores pequenos, enormes e vazios, e a janela | passou de 840 px ou encostou na borda; as imagens são para olhar |

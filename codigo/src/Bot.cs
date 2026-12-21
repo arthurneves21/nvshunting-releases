@@ -3773,7 +3773,8 @@ namespace NvsHunting
             // 4.53 (21/12 13:59:59 e 14:41:13): atacado no meio do descanso, a conta "45 s sem subir" seguia com a vida/mana de ANTES da
             // luta e avisava leitura errada à toa (com mana/pet, ignorava a barra por 5 min). A luta encerra o descanso; depois começa outro.
             resting = false; travelWaitSince = DateTime.MinValue;
-            double lastHp = 2; var lastChange = DateTime.Now;
+            double lastHp = 2; var lastChange = DateTime.Now; var lastDrop = DateTime.Now; bool swapped = false;
+            int noBand = 0; var noBandSince = DateTime.MinValue;   // 4.57: leituras seguidas com "vida" na barra do alvo e sem a faixa do nome de inimigo
             int restarts = 0, goneCount = 0;
             DateTime sliverSince = DateTime.MaxValue; bool sliverXpChecked = false;   // 3.83: mob vivo com a barra quase vazia
             bool frameSeen = false;
@@ -3802,6 +3803,13 @@ namespace NvsHunting
                     targetLatch = false; Key("ESC"); Wait(150);
                     return;
                 }
+                // 4.57 (Regra 48; 20/12 15:21:13–15:23:28: 2 min 15 s parado no meio da luta, sem apertar nada e sem uma linha no log): o mob morreu no
+                // Drenar Vida e o cenário no lugar da barra vazia era lido como "1% de vida". Não era "vivo" para apertar magia nem "sumiu" para contar
+                // como morto, e essa volta não passa pelo limite de 150 s. Vida há mais de 1 s sem a faixa do nome de inimigo, que não cai há 4 s ou
+                // que pulou para cima = o alvo sumiu (segue a conferência de sempre: EXP → conta o mob e pega o loot).
+                bool enemy = hp > 0 && HostileAlive(f);
+                if (enemy || hp <= 0) noBand = 0; else if (noBand++ == 0) noBandSince = DateTime.Now;
+                if (frameSeen && noBand >= 3 && (DateTime.Now - noBandSince).TotalSeconds > 1 && ((DateTime.Now - lastDrop).TotalSeconds > 4 || hp > lastHp + 0.15)) hp = -1;
                 // 2.11: a plaquinha só precisa ser procurada de 3 em 3 leituras (é a parte mais pesada da tela)
                 if (iter++ % 3 == 0) { var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget); if (tp != null) plate = new Point(tp.FullCx, tp.Cy); }
                 if (hp > 0)
@@ -3811,17 +3819,21 @@ namespace NvsHunting
                     // uma vez — se a vida do alvo PULA para cima, o alvo mudou (Medo/Sedução no 2º, clique, TAB do WoW).
                     // Volta ao mob machucado com o "último alvo" (G) e confere; se não der, segue no que está.
                     // 3.39: +15% (era +25%: 66% → 88% às 21:50 passou batido) e volta pelo ReturnToMain (G, plaquinha, TAB)
-                    if (lastHp <= 1.0 && hp > lastHp + 0.15 && DateTime.Now >= swapCheckNext)
+                    if (enemy && lastHp <= 1.0 && hp > lastHp + 0.15 && DateTime.Now >= swapCheckNext)
                     {
                         swapCheckNext = DateTime.Now.AddSeconds(3);
+                        // 4.57 (Regra 49; 5 das 8 trocas de 15 a 21/12): o mob tinha MORRIDO e o WoW já tinha selecionado o outro que batia em mim. O bot
+                        // procurava o morto com G e 5 TABs (~2 s; o TAB pode pegar um mob que não estava na luta), não contava o mob nem o EXP e o
+                        // corpo ficava para trás. Entrou EXP = morreu: conta e vai no que está batendo.
+                        if (XpCameIn()) { xpRead = true; swapped = true; Log("O mob morreu e o WoW já selecionou outro — conto esse e vou no que está batendo", LogKind.Info); break; }
                         Log(string.Format("O alvo mudou no meio da luta (mob com {0:0}% virou {1:0}%) — volto ao machucado", lastHp * 100, hp * 100), LogKind.Warn);
-                        if (ReturnToMain(lastHp, null)) { double back = Vision.TargetHp(Cap()); Log(string.Format("De volta ao mob com {0:0}%", back * 100), LogKind.Good); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); lastChange = DateTime.Now; continue; }
+                        if (ReturnToMain(lastHp, null)) { double back = Vision.TargetHp(Cap()); Log(string.Format("De volta ao mob com {0:0}%", back * 100), LogKind.Good); loopActiveAt = DateTime.MinValue; EnsureLoopOn(); lastChange = lastDrop = DateTime.Now; continue; }
                         Log("Não consegui voltar ao mob machucado — sigo neste", LogKind.Warn);
                         double nowT = Vision.TargetHp(Cap());
-                        lastHp = nowT > 0 ? nowT : hp; lastChange = DateTime.Now; reapplies = 0; drainOnly = false;
+                        lastHp = nowT > 0 ? nowT : hp; lastChange = lastDrop = DateTime.Now; reapplies = 0; drainOnly = false;
                         continue;
                     }
-                    if (hp < lastHp - 0.004) { lastHp = hp; lastChange = DateTime.Now; }
+                    if (hp < lastHp - 0.004) { lastHp = hp; lastChange = lastDrop = DateTime.Now; }
                     DeathRisk(f, hp);
                     WatchLoop(f);
                     // 1.93: atordoado/silenciado: não adianta reaplicar nem virar; silenciado = só o 1 (varinha)
@@ -3932,6 +3944,16 @@ namespace NvsHunting
             petHist.Clear(); lastPetHit = DateTime.MinValue; meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue;   // a vida que o pet perdeu nessa luta não conta como "atacado de novo"
             if (!alreadyRead) ReadXpAsync();   // 3.14b: em paralelo com o loot
             ownActionAt = DateTime.MinValue;   // o nosso morreu: mob machucado agora é de outro (ou vem bater em nós)
+            if (swapped)
+            {
+                // 4.57 (Regra 49): igual ao 2º mob da Sedução (NextControlledAdd): o corpo fica para a volta do loot e a luta seguinte começa já
+                if (cfg.AutoLoot && WinOcr.Available && !BagFull) lootPending++;
+                addControlledAt = DateTime.MinValue;
+                var done = closeFight; closeFight = null;
+                if (done != null) done(1500);
+                Attack(null, true);
+                return;
+            }
             // 3.64 (pedido de 11/12 18:07 "arrume outra maneira" para o loot): no vídeo das 16:54, 5 dos 8 corpos deixados para
             // depois eram de luta com 2 mobs — o principal ficava para depois e a busca com G só acha o ÚLTIMO inimigo (o 2º),
             // então o 1º se perdia. Agora, se o 2º mob está preso (Sedução/Medo nos últimos 30 s) e ninguém está batendo em
@@ -5514,11 +5536,21 @@ namespace NvsHunting
             if (t != null && t.IsAlive) t.Join(ms);
         }
 
-        void ReadXpCore(Func<Frame> Cap, Action<int> Wait)
+        // 4.57 (Regra 49): entrou EXP agora há pouco? (até ~1 s; se não entrou, não muda nada)
+        bool XpCameIn()
+        {
+            if (!WinOcr.Available) return false;
+            long x0 = Xp; bool gave = killGaveXp;
+            ReadXpCore(Cap, Wait, 0.8, true);
+            if (Xp > x0) return true;
+            killGaveXp = gave; return false;
+        }
+
+        void ReadXpCore(Func<Frame> Cap, Action<int> Wait, double secs = 3, bool onlyLook = false)
         {
             killGaveXp = false;
             if (!WinOcr.Available) { killGaveXp = XpFromBar(Cap()) || XpBarDelta(Cap()) > 0.002; return; }
-            var end = DateTime.Now.AddSeconds(3);
+            var end = DateTime.Now.AddSeconds(secs);
             bool changed = false;
             while (DateTime.Now < end)
             {
@@ -5554,6 +5586,7 @@ namespace NvsHunting
                 }
                 Wait(400);
             }
+            if (onlyLook) return;
             chatBase = GameText.ChatInk(Cap());
             var fl = Cap();
             if (XpFromBar(fl)) { killGaveXp = true; return; }

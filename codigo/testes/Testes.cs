@@ -56,6 +56,8 @@ namespace NvsHunting
                     case "cenas": Cenas(); break;
                     case "cenas2": Cenas2(); break;
                     case "cenas3": Cenas3(); break;
+                    case "luta": Luta(true); break;
+                    case "luta2": Luta(false); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -376,6 +378,76 @@ namespace NvsHunting
                 Ok(apertos() == 0, "continuou com outra janela na frente e a tecla foi para ela");
                 Palco.NaFrente = true; t.Join(3000); Ok(apertos() == 1, "o WoW voltou para a frente e a tecla não saiu");
             }
+        }
+
+        // ---------- a luta inteira, com o quadro do alvo repintado num quadro real ----------
+        static readonly Color FaixaMorto = Color.FromArgb(70, 70, 70), FaixaPet = Color.FromArgb(40, 60, 140);
+        static Frame Alvo(double vida, Color? faixa = null, bool capim = false, bool exp = false)
+        {
+            using (var bm = new Bitmap(Path.Combine(dados, "quadros", "alvo_cheio_1.png"))) using (var g = Graphics.FromImage(bm))
+            {
+                var f = Frame.FromBitmap(bm, 0, 0); Func<int, int> X = x => f.X(x, Anchor.Center);
+                int x0 = X(Ref.TargetBarLeft), x1 = X(Ref.TargetBarRight), y = f.Y(Ref.TargetBarY), h = f.L(6);
+                if (faixa.HasValue) using (var br = new SolidBrush(faixa.Value)) g.FillRectangle(br, X(Ref.TargetBannerX0) - 2, f.Y(Ref.TargetBannerY0) - 2, X(Ref.TargetBannerX1) - X(Ref.TargetBannerX0) + 5, f.Y(Ref.TargetBannerY1) - f.Y(Ref.TargetBannerY0) + 5);
+                using (var br = new SolidBrush(Color.FromArgb(26, 20, 18))) g.FillRectangle(br, x0 - 3, y - h, x1 - x0 + 7, 2 * h + 1);
+                using (var br = new SolidBrush(Color.FromArgb(30, 150, 20)))
+                {
+                    if (vida > 0) g.FillRectangle(br, x0, y - h, (int)Math.Round((x1 - x0 + 1) * vida), 2 * h + 1);
+                    if (capim) g.FillRectangle(br, x0 - 2, y - 1, 2, 2);   // só do lado de fora da barra, como o capim de 20/12
+                }
+                if (exp) using (var c = new Bitmap(Path.Combine(dados, "quadros", "corpo_1.png")))   // o "EXP: 170" roxo em cima do personagem
+                { var r = Rectangle.FromLTRB(X(Ref.FloatXpX0), f.Y(Ref.FloatXpY0), X(Ref.FloatXpX1), f.Y(Ref.FloatXpY1)); g.DrawImage(c, r, r, GraphicsUnit.Pixel); }
+                return Frame.FromBitmap(bm, 0, 0);
+            }
+        }
+        static void Luta(bool consertos)   // em duas partes, para rodarem ao mesmo tempo: o que foi consertado e o que não podia mudar
+        {
+            List<string> log = null; Bot b = null; bool acabou = false; var mLuta = typeof(Bot).GetMethod("Fight", BF);
+            Func<Func<double, Frame>, double, string> luta = (tela, limite) =>
+            {
+                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); Por(b, "castBarSeen", true);
+                var cf = (Config)Campo(b, "cfg"); cf.KeyChannel = cf.KeyDrainLife = "ALT+2"; cf.DrainManaPct = 50; cf.KeyDrainSoul = "";   // só Drenar Vida, como na luta de 20/12
+                lock (Palco.Teclas) Palco.Teclas.Clear();
+                var ini = DateTime.Now; Palco.Fonte = () => tela((DateTime.Now - ini).TotalSeconds);
+                var bb = b; var fio = new Thread(() => { try { mLuta.Invoke(bb, new object[] { null }); } catch { } }) { IsBackground = true }; fio.Start();
+                acabou = fio.Join((int)(limite * 1000)); string r = (acabou ? "acabou em " : "ainda lutando aos ") + (DateTime.Now - ini).TotalSeconds.ToString("0.0", Inv) + " s, " + b.Kills + " mob(s), EXP " + b.Xp;
+                Por(b, "state", RunState.Stopped); fio.Join(3000);
+                lock (log) return r + " [" + string.Join(" | ", log.ToArray()) + "]";
+            };
+            var vivo10 = Alvo(0.10); var vivo20 = Alvo(0.20); var mortoCapim = Alvo(0, FaixaMorto, true);   // abaixo de 25% de vida ele não reaplica os debuffs (o quadro não tem os ícones)
+            Ok(Math.Abs(Vision.TargetHp(vivo20) - 0.20) < 0.03 && Vision.TargetFramePresent(vivo20) && !Vision.TargetFramePresent(mortoCapim), "luta: os quadros do teste não servem");
+            string q;
+            if (consertos)
+            {
+                Ok(Vision.TargetHp(mortoCapim) <= 0, "alvo morto com capim ao lado da barra: leu " + Txt(Vision.TargetHp(mortoCapim)) + " de vida");
+                // 4.57 (Regra 48): o mob morreu e ainda "lê" vida → a luta acaba em segundos e conta o mob (20/12: 2 min 15 s parado)
+                q = luta(s => s < 1.5 ? vivo10 : mortoCapim, 9);
+                Ok(acabou && b.Kills == 1, "mob morto lido como 1% de vida: " + q);
+                var fundo40 = Alvo(0.40, FaixaMorto);
+                q = luta(s => s < 1.5 ? vivo10 : fundo40, 10);
+                Ok(acabou && b.Kills == 1 && !Palco.Apertou("TAB"), "mob morto e o cenário lido como 40% de vida: " + q);
+                // 4.57 (Regra 49): o mob morreu e o WoW já selecionou o outro que batia → conta o mob e o EXP e vai nele, sem procurar o morto com TAB
+                if (WinOcr.Available)
+                {
+                    var outroExp = Alvo(1.0, null, false, true); int e = GameText.ReadFloatXp(outroExp); Ok(e == 170, "luta: o EXP do quadro do teste não serve (" + e + ")");
+                    q = luta(s => s < 1.5 ? vivo10 : outroExp, 6);
+                    Ok(!acabou && b.Kills == 1 && b.Xp == 170 && !Palco.Apertou("TAB"), "o mob morreu e o WoW selecionou outro: " + q);
+                }
+                Palco.Fonte = null; return;
+            }
+            // a faixa que some por menos de 1 s num mob vivo não encerra a luta, e alvo amigo continua sendo largado com ESC
+            var pisca = Alvo(0.20, FaixaMorto);
+            q = luta(s => s > 5 && s % 2 < 0.7 ? pisca : vivo20, 8.5);
+            Ok(!acabou && b.Kills == 0, "a faixa do mob vivo piscou e a luta foi largada: " + q);
+            var pet = Alvo(1.0, FaixaPet);
+            q = luta(s => s < 1.5 ? vivo20 : pet, 6);
+            Ok(acabou && b.Kills == 0 && Palco.Apertou("ESC"), "alvo virou o pet no meio da luta: " + q);
+
+            // troca de alvo de verdade (não entrou EXP): volta ao machucado, como antes
+            var outro = Alvo(1.0);
+            q = luta(s => s < 1.5 || Palco.Apertou(((Config)Campo(b, "cfg")).LastTargetKey) ? vivo20 : outro, 6);
+            Ok(!acabou && b.Kills == 0 && log.Any(x => x.StartsWith("De volta ao mob com ")), "o alvo trocou de verdade e não voltou ao machucado: " + q);
+            Palco.Fonte = null;
         }
 
         // ---------- 3. teclas e ajustes ----------
