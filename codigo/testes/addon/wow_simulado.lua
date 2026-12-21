@@ -30,7 +30,8 @@ ACT={[1]={"spell",0,false},[3]={"spell",16,true},[7]={"item",1,true},[15]={"spel
 ACTERR=false
 function HasAction(a) if ACTERR then error("barra estranha") end return ACT[a]~=nil end
 function GetActionInfo(a) local x=ACT[a]; if x then return x[1],a end end
-function GetActionCount(a) local x=ACT[a]; return x and x[2] or 0 end
+SECRET=false
+function GetActionCount(a) local x=ACT[a]; if SECRET and x then return setmetatable({},{__lt=function() error("attempt to compare local c (a secret number value)") end}) end return x and x[2] or 0 end
 function IsConsumableAction(a) local x=ACT[a]; return x~=nil and x[3] end
 -- acha os quadradinhos: as 12 primeiras texturas do farol
 local ok,e=pcall(dofile,FILE)
@@ -57,5 +58,8 @@ almas("almas")
 ACT[3][2]=14; ACT[15][2]=15; tick(10); almas("almas_sem_maioria")
 ACTERR=true; tick(10); almas("almas_erro"); anota("ouro_no_erro", ouro()); anota("almas_diag", diag())
 ACTERR=false; ACT[3][2]=16; ACT[15][2]=16; tick(10); almas("almas_volta")
+-- 4.51 (Regra 31): em luta o WoW Forever devolve o número como "secret number" e comparar dá erro — fica o último lido fora de luta
+SECRET=true; ACT[3][2]=15; tick(10); almas("almas_em_luta")
+SECRET=false; tick(10); almas("almas_depois_da_luta"); ACT[3][2]=16
 ACT[3][2]=0; ACT[15][2]=0; ACT[27][2]=0; tick(10); almas("almas_zero")
 ACT[3]=nil; ACT[15]=nil; ACT[27]=nil; tick(10); almas("almas_sem_botao")

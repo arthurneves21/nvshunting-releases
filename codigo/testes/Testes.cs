@@ -123,6 +123,20 @@ namespace NvsHunting
                 d("nome do alvo", Le(typeof(GameText), "ReadTargetName", f)); d("coordenadas", Le(typeof(GameText), "ReadCoords", f));
                 d("saque", Le(typeof(GameText), "ReadLootLines", f)); d("texto do erro", Le(typeof(GameText), "ReadErrorText", f));
             }
+            // 4.51 (Regra 29): print de 21/12 com o pet no nível 50 ("2.025 / 2.025" cobre o começo da barra) = vida cheia; o mesmo quadro
+            // com a grama do lado no lugar do quadro do pet = sem pet (-1), para a leitura nova não ver pet na grama
+            var p50 = Path.Combine(pasta, "pet_nivel50.png");
+            if (!File.Exists(p50)) Ok(false, "falta o quadro pet_nivel50 (print de 21/12)");
+            else
+            {
+                double pv = Vision.PetHp(Abrir(p50)); Ok(pv >= 0.95, "pet_nivel50: pet " + Txt(pv) + " (na tela 100%)");
+                using (var bm = new Bitmap(p50))
+                using (var grama = bm.Clone(new Rectangle(1230, 885, 160, 60), bm.PixelFormat))
+                {
+                    using (var g = Graphics.FromImage(bm)) g.DrawImage(grama, 1020, 885, 160, 60);
+                    double sv = Vision.PetHp(Frame.FromBitmap(bm, 0, 0)); Ok(sv < 0, "pet_nivel50 só com grama no lugar do pet: pet " + Txt(sv));
+                }
+            }
             foreach (var l in limites) if (!vistos.Contains(l)) Console.WriteLine("  consertado (tire de limites.txt): " + l);
             Console.WriteLine("  limites conhecidos: " + vistos.Count);
             File.WriteAllLines(Path.Combine(saida, "leituras.txt"), dump.ToArray(), Encoding.UTF8);
@@ -288,7 +302,7 @@ namespace NvsHunting
             Ok(rodou, "o WoW simulado parou: " + (rodou ? "" : LuaTxt(L, -1))); GC.KeepAlive(f);
             foreach (var kv in new Dictionary<string, string> { { "carregou", "true" }, { "passo", "fim" }, { "ouro", "708264" }, { "bolsa", "117100" }, { "lixo", "9600" }, { "conferencia", "true" }, { "espacos", "9 de 18" }, { "espacos_conf", "true" },
                 // 4.49 (Regra 27): almas pelos botões de magia com reagente; sem maioria, sem botão ou com erro = 255 (não sei) e o farol continua
-                { "almas", "16" }, { "almas_sem_maioria", "255" }, { "almas_erro", "255" }, { "ouro_no_erro", "708264" }, { "almas_diag", "true" }, { "almas_volta", "16" }, { "almas_zero", "0" }, { "almas_sem_botao", "255" } })
+                { "almas", "16" }, { "almas_sem_maioria", "255" }, { "almas_erro", "255" }, { "ouro_no_erro", "708264" }, { "almas_diag", "true" }, { "almas_volta", "16" }, { "almas_em_luta", "16" }, { "almas_depois_da_luta", "16" }, { "almas_zero", "0" }, { "almas_sem_botao", "255" } })
             { string v; r.TryGetValue(kv.Key, out v); Ok(v == kv.Value, "addon: " + kv.Key + " = " + v + " (certo: " + kv.Value + ")"); }
             // 4.45: o app lê o 13º quadradinho (espaços da bolsa); sem ele (addon antigo) não inventa número
             Func<int, int, int> cor = (hi, lo) => unchecked((int)0xFF000000) | (hi << 16) | (lo << 8) | ((hi * 7 + lo * 13 + 101) % 256);

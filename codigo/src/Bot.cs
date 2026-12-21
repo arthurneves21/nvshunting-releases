@@ -786,7 +786,7 @@ namespace NvsHunting
                 if (n >= 3 && petHist.Max(kv => kv.Value) - Math.Max(petHist[n - 1].Value, Math.Max(petHist[n - 2].Value, petHist[n - 3].Value)) >= 0.06) lastPetHit = now;
             }
             if (pet < 0) { if (petMissingSince == DateTime.MaxValue) petMissingSince = DateTime.Now; }
-            else petMissingSince = DateTime.MaxValue;
+            else { petMissingSince = DateTime.MaxValue; if (pet > 0) { petNoShow = 0; petReagentWarned = false; } }
             double hp = Vision.PlayerHp(f);
             if (hp >= 0)
             {
@@ -1304,7 +1304,7 @@ namespace NvsHunting
                 }
             }
             if (!cfg.ReturnHome) journal.Clear();
-            if (cfg.AutoPet && petMissingSince != DateTime.MaxValue && (DateTime.Now - petMissingSince).TotalSeconds > 2.5 && DateTime.Now > petRetryAfter)
+            if (cfg.AutoPet && petMissingSince != DateTime.MaxValue && (DateTime.Now - petMissingSince).TotalSeconds > 2.5 && DateTime.Now > petRetryAfter && petNoShow < 2)
             { SummonPet(); return true; }
 
             if (reloadBuffIcon)
@@ -1428,6 +1428,17 @@ namespace NvsHunting
             else Log(string.Format("Não achei o ícone do {0} na barra com segurança ({1:0.00}). Se ele mudou de lugar, marque de novo (F7 buff / F8 pet).", what, best), LogKind.Warn);
         }
 
+        // 4.51 (Regra 30, caçada de 20/12 01:35–07:35): com a barra do pet ilegível o bot evocou a cada ~40 s achando que ele não vinha —
+        // 16 almas gastas em 12 min e mais 527 tentativas com "Reagente ausente". Agora: 2 evocações seguidas sem ver o pet → para de
+        // evocar e avisa (volta sozinho assim que a barra do pet aparecer de novo); sem fragmento → avisa uma vez e tenta a cada 5 min.
+        int petNoShow; bool petReagentWarned;
+        void PetNoShow(string m)
+        {
+            if (++petNoShow < 2) { Log(m + " Tento de novo em 20 s.", LogKind.Warn); petRetryAfter = DateTime.Now.AddSeconds(20); return; }
+            string w = "Pet: evoquei 2 vezes e não vejo a barra do pet — paro de evocar para não gastar almas. Se o pet estiver vivo, a leitura da barra dele está errada; se não, evoque à mão.";
+            Log(w, LogKind.Error); RaiseAlert(w);
+        }
+
         void SummonPet()
         {
             // 1.91: com a magia de invocar marcada em Classe e magias, aperta a tecla dela (só quando o pet morreu/sumiu)
@@ -1449,12 +1460,18 @@ namespace NvsHunting
                     if ((DateTime.Now - started).TotalSeconds > 1.5 && Vision.ErrorText(g))
                     {
                         string m = WinOcr.Available ? GameText.ReadErrorText(g) : "";
-                        Log("O WoW não deixou invocar" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " (sem fragmento de alma? em movimento?) — tento de novo em 30 s", LogKind.Warn);
-                        petRetryAfter = DateTime.Now.AddSeconds(30); return;
+                        bool noShard = m.IndexOf("Reagente", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("Estilha", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (!noShard) { Log("O WoW não deixou invocar" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " (em movimento?) — tento de novo em 30 s", LogKind.Warn); petRetryAfter = DateTime.Now.AddSeconds(30); return; }
+                        if (!petReagentWarned)
+                        {
+                            petReagentWarned = true;
+                            string w = "Pet: sem fragmento de alma para evocar (\"" + m + "\") — sigo sem pet e tento de novo a cada 5 min.";
+                            Log(w, LogKind.Error); RaiseAlert(w);
+                        }
+                        petRetryAfter = DateTime.Now.AddMinutes(5); return;
                     }
                 }
-                Log("O pet não apareceu após a tecla " + cfg.KeyPet + ". Tento de novo em 20 s.", LogKind.Warn);
-                petRetryAfter = DateTime.Now.AddSeconds(20);
+                PetNoShow("O pet não apareceu após a tecla " + cfg.KeyPet + ".");
                 return;
             }
             if (!cfg.HasPetSlot)
@@ -1476,8 +1493,7 @@ namespace NvsHunting
                 Wait(300);
                 if (Vision.PetHp(Cap()) > 0) { Log("Pet de volta", LogKind.Good); return; }
             }
-            Log("O pet não apareceu após " + cfg.PetWaitMs / 1000 + " s. Tento de novo em 20 s.", LogKind.Warn);
-            petRetryAfter = DateTime.Now.AddSeconds(20);
+            PetNoShow("O pet não apareceu após " + cfg.PetWaitMs / 1000 + " s.");
         }
 
         // Desenho do botão do buff na barra (marcado com F7). NÃO serve para ver se o buff está ativo:

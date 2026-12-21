@@ -605,7 +605,29 @@ namespace NvsHunting
         public static bool Casting(Frame f) { return BarFill(f, Ref.CastBarLeft, Ref.CastBarRight, Ref.CastBarY, IsCastGold, 0, false) >= 0 || ChannelBar(f) >= 0; }
         public static double ChannelBar(Frame f) { return BarFill(f, Ref.CastBarLeft, Ref.CastBarRight, Ref.CastBarY, IsChannelGreen, 0, false); }
 
-        public static double PetHp(Frame f) { return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true); }
+        // 4.51 (Regra 29, caçada de 20/12: no nível 50 a vida do pet virou "2.025 / 2.025" e o "2" cobre o COMEÇO da barra nas
+        // linhas 918–919 → "sem pet" com a súcubo viva; o bot evocou 16 vezes e gastou as 16 almas). Sem verde no começo, procura a
+        // barra nas outras linhas (a faixa de cima, 915–916, fica acima dos números) com o verde da barra (G ≥ 1,6× R e 3,5× B — a
+        // grama de Feralas, ~66,110,57, não passa): precisa começar colada na borda esquerda e ter ≥ 4 colunas seguidas.
+        public static double PetHp(Frame f)
+        {
+            double v = BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true);
+            if (v >= 0) return v;
+            int y = f.Y(Ref.PetBarY), x0 = f.X(Ref.PetBarLeft, Anchor.Center), dy = Math.Max(2, f.L(5)), run = 0, first = -1;
+            for (int x = x0 - 2; x <= x0 + Math.Max(8, f.L(12)); x++)
+            {
+                bool on = false;
+                for (int yy = y - dy; yy <= y + dy && !on; yy++)
+                {
+                    int c = f.Get(x, yy), r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    on = g >= 80 && g >= 1.6 * r && g >= 3.5 * b;
+                }
+                if (on) { if (first < 0) first = x; if (++run >= Math.Max(4, f.L(4))) break; }
+                else if (first >= 0) { run = 0; first = -1; }
+            }
+            if (first < 0 || run < Math.Max(4, f.L(4)) || first > x0 + Math.Max(3, f.L(4))) return -1;
+            return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true, false);
+        }
 
         static double RedFraction(Frame f, int rx0, int rx1, int ry0, int ry1, int minR, double ratio)
         {

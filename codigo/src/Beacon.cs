@@ -27,7 +27,7 @@ namespace NvsHunting
         public const string Lua = @"-- 3.36: diagnóstico. Na pasta do WoW dele o NvsBeaconDB estava vazio (nil) e os quadradinhos nunca foram vistos:
 -- algum erro sem aviso na tela. Guarda os erros do addon e por onde ele passou; ao dar /reload ou sair, vai para
 -- NvsBeaconDB.diag (WTF\...\SavedVariables\NvsBeacon.lua) para o app/Claude lerem.
-NvsDiag = { v = ""4.49"", errs = {}, step = ""inicio"" }
+NvsDiag = { v = ""4.51"", errs = {}, step = ""inicio"" }
 local function nvsErr(where, e) local t = NvsDiag.errs; if #t < 30 then t[#t + 1] = where .. "": "" .. tostring(e) end end
 NvsErr = nvsErr
 -- 4.42: evento que este WoW não conhece dá erro e para o arquivo inteiro — registra em pcall
@@ -130,7 +130,10 @@ B:SetScript(""OnUpdate"", function(self, el)
   if sAcc >= 1 then
     sAcc = 0
     local ok, v = pcall(soulShards)
-    if ok then souls = v else souls = 255; if not soulErr then soulErr = true; nvsErr(""almas"", v) end end
+    -- 4.51 (Regra 31, caçada de 20/12): em luta o WoW Forever devolve o número dos botões como secret number e a conta dá erro
+    -- (diag: attempt to compare ... a secret number value). Fica o último número lido FORA de luta (almas só mudam com Drenar Alma,
+    -- pedra e pet; o app lê de novo entre as lutas); nunca leu = 255.
+    if ok then souls = v elseif not soulErr then soulErr = true; nvsErr(""almas"", v) end
   end
   raw16(sq[14], 165 * 256 + souls); raw16(sq[15], 90 * 256 + 255 - souls)
 end)
