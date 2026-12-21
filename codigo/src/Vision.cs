@@ -284,9 +284,16 @@ namespace NvsHunting
                 for (int i = 1; i < boxes.Count; i++) if (boxes[i].X - boxes[i - 1].Right > f.L(8)) { boxes.RemoveRange(i, boxes.Count - i); break; }
                 if (boxes.Count > best.Count) best = boxes;
             }
-            // 4.44: com a imagem escura a borda roxa das maldições cai para (75,23,92) e só o 1º ícone (azul) era achado → "1 debuff" com 3 no
-            // mob. Ícones do tamanho de hoje (≥ 20 px) e as células fixas enxergam mais ícones → valem as células (como sem borda nenhuma).
-            if (best.Count > 0 && best[0].Width >= f.L(20) && DebuffCells(f) > best.Count) best.Clear();
+            // 4.52 (Ao vivo de 21/12 13:35, deserto): as células fixas andam 23 px e os ícones de hoje andam 24 → a 4ª célula pegava a beirada
+            // do 3º ícone, a conta dava 4, as bordas certas eram jogadas fora e as assinaturas saíam das células tortas (a Maldição no 3º lugar
+            // "não pegou" 6 vezes; a Ruína no 2º ficou no limite). Agora as células andam no passo dos próprios ícones e, se elas veem mais
+            // ícones que as bordas, os que faltam entram nesse mesmo passo (no lugar certo), em vez de voltar às células de 23 px.
+            if (best.Count > 0 && best[0].Width >= f.L(20))
+            {
+                int pitch = best.Count >= 2 ? best[1].X - best[0].X : f.L(24), w = best[0].Width;
+                int cells = DebuffCells(f, best[0].X, pitch, w, best[0].Y);
+                for (int k = best.Count; k < cells; k++) best.Add(new Rectangle(best[0].X + pitch * k, best[0].Y, w, w));
+            }
             return best;
         }
 
@@ -298,18 +305,25 @@ namespace NvsHunting
         }
         static int DebuffCells(Frame f)
         {
-            int n = 0;
+            return DebuffCells(f, f.X(Ref.TargetDebuffX0, Anchor.Center), f.X(Ref.TargetDebuffX0 + 23, Anchor.Center) - f.X(Ref.TargetDebuffX0, Anchor.Center),
+                               f.X(Ref.TargetDebuffX0 + 22, Anchor.Center) - f.X(Ref.TargetDebuffX0, Anchor.Center), f.Y(Ref.TargetDebuffY0), f.Y(Ref.TargetDebuffY1) - f.Y(Ref.TargetDebuffY0));
+        }
+        // 4.52: células em pixels da tela — começo, passo e largura (as de antes: 23 px de passo, 22 de largura; com as bordas achadas, as delas)
+        static int DebuffCells(Frame f, int x0, int pitch, int w, int y0, int h = -1)
+        {
+            int n = 0; if (h < 0) h = w;
             for (int k = 0; k < 6; k++)
             {
-                int x0 = f.X(Ref.TargetDebuffX0 + 23 * k, Anchor.Center), x1 = f.X(Ref.TargetDebuffX0 + 22 + 23 * k, Anchor.Center), y0 = f.Y(Ref.TargetDebuffY0), y1 = f.Y(Ref.TargetDebuffY1);
+                int xa = x0 + pitch * k, xb = xa + w;
                 double sum = 0, sum2 = 0; int m = 0;
-                for (int y = y0; y < y1; y++)
-                    for (int x = x0; x < x1; x++)
+                for (int y = y0; y < y0 + h; y++)
+                    for (int x = xa; x < xb; x++)
                     {
                         int c = f.Get(x, y);
                         double g = (Frame.R(c) + Frame.G(c) + Frame.B(c)) / 3.0;
                         sum += g; sum2 += g * g; m++;
                     }
+                if (m == 0) break;
                 double mean = sum / m, sd = Math.Sqrt(Math.Max(0, sum2 / m - mean * mean));
                 if (sd > 30 && mean > 40) n++; else break;
             }

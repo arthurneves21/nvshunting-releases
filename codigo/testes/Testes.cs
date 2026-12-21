@@ -137,6 +137,16 @@ namespace NvsHunting
                     double sv = Vision.PetHp(Frame.FromBitmap(bm, 0, 0)); Ok(sv < 0, "pet_nivel50 só com grama no lugar do pet: pet " + Txt(sv));
                 }
             }
+            // 4.52: print de 21/12 13:38 no deserto com 3 debuffs (Corrupção, Ruína, Maldição) a cada 24 px — a areia e as células de 23 px
+            // davam 4 e as assinaturas tortas
+            var pAreia = Path.Combine(pasta, "debuffs_areia.png");
+            if (!File.Exists(pAreia)) Ok(false, "falta o quadro debuffs_areia (print de 21/12)");
+            else
+            {
+                var fa = Abrir(pAreia); var bxa = Vision.TargetDebuffBoxes(fa);
+                Ok(Vision.TargetDebuffCount(fa) == 3, "debuffs_areia: debuffs " + Vision.TargetDebuffCount(fa) + " (na tela 3)");
+                Ok(bxa.Count == 3 && bxa[0].X == 1186 && bxa[1].X == 1210 && bxa[2].X == 1234, "debuffs_areia: ícones em " + string.Join(" ", bxa.Select(r => r.X.ToString()).ToArray()) + " (na tela 1186 1210 1234)");
+            }
             foreach (var l in limites) if (!vistos.Contains(l)) Console.WriteLine("  consertado (tire de limites.txt): " + l);
             Console.WriteLine("  limites conhecidos: " + vistos.Count);
             File.WriteAllLines(Path.Combine(saida, "leituras.txt"), dump.ToArray(), Encoding.UTF8);
