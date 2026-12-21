@@ -18,8 +18,7 @@
   Forever cada tiro da varinha tem 0,5 s de conjuração (por isso "não está pronto" com a varinha ligada).
 
 ## Pendências (em ordem)
-00. **Revisão geral de 21/12 (pedido: "revise todo o bot… aplique tudo… revise após aplicar… até esgotar meus tokens")**: feita em blocos, cada um
-   testado e publicado inteiro. Bloco 1 (Bot.cs) = 4.53; bloco 2 (Vision/Ocr/Beacon/addon/Learning) = 4.54; bloco 3 (MainForm/Telegram/Config/
+00. **Revisão geral de 21/12 (pedido: "revise todo o bot… aplique tudo… revise após aplicar… até esgotar meus tokens")**: feita em blocos, cada um   testado e publicado inteiro. Bloco 1 (Bot.cs) = 4.53; bloco 2 (Vision/Ocr/Beacon/addon/Learning) = 4.54; bloco 3 (MainForm/Telegram/Config/
    Backdrop/Spells/Wowhead) = 4.55. 2ª volta (tudo relido depois de aplicar) = 4.56.
    3ª volta (por tipo de defeito e pelos logs de 17 a 21/12), em andamento: 4.57 e 4.58.
    Conferir no jogo na 4.53: com o ALT+7 em 0 ele cria a pedra (ALT+6) e só diz "criada" quando o número aparece; com 1 não cria.
@@ -38,6 +37,7 @@
    lidos torto já são juntados por `KnownName` (3.39); `Casting`/`ChannelBar` certos em 409 imagens; a barra de EXP certa em 366.
    Em aberto: no nível 50 um mob anda só 0,6 px da barra de EXP, então a conta "pela barra" não vê um mob sozinho; mob morto enquanto eu estou
    atordoado perde a linha de EXP (3 vezes em 24 h); 2º F do loot só pega algo em ~7% das vezes (~3 s cada).
+   **Prazo dado por ele em 21/12 18:43: seguir revisando e corrigindo até 23/12/2026 às 17h; se o limite acabar, retomar quando voltar.** Em análise para a 4.59: (a) Regra 54, o caminho lento do leitor de texto (`WinOcr.Lines`, que grava PNG) ainda pode dar erro e perder o loot; (b) Regra 55, descanso depois de magia RECUSADA ("já tenho a pedra", "Reagente ausente") recupera a vida 20 a 30% mais devagar que o descanso limpo da mesma caçada (0,33–0,42 contra 0,49–0,53 %/s): parece que ele fica em pé, falta achar a causa em `SitIfResting`/`standAt`.
 0. **4.28 publicada** (Regra 12, Uivo com mob grande): testar no jogo numa luta com 2 Esfiplumas em perigo — no Ao vivo deve
    aparecer "Plaquinha do principal alta (mob grande)" e logo a linha do Uivo. Não sei se o Uivo (10 m) pega um mob a 0,21 da
    tela. Regras 8–11 (puxada de 2 mobs, propostas em 18/12): ele não escolheu.
