@@ -702,7 +702,7 @@ namespace NvsHunting
         bool MeHitForSure { get { return cfg.OnlyDefend ? (DateTime.Now - lastMeHitStrong).TotalSeconds < 4 : MeAttacked; } }   // minha vida caindo de verdade
 
         // ---------------- previsão de nível (barra roxa de EXP) ----------------
-        double levelStart = -1, levelLast = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue;
+        double levelStart = -1, levelLast = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue, levelDropAt = DateTime.MinValue;
         public double LevelFill = -1;              // 0..1 do nível atual (-1 = sem barra)
         public int LevelUps { get { return levelUps; } }   // 4.25: níveis subidos nesta caçada
         public double LevelEtaHours = double.NaN;  // horas até subir (NaN = ainda calculando)
@@ -714,7 +714,14 @@ namespace NvsHunting
             double v = Vision.XpLevelFill(f);
             if (v < 0) return;
             if (levelStart < 0) { levelStart = v; levelLast = v; }
-            if (v < levelLast - 0.5) { levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!"); }
+            if (v < levelLast - 0.5)
+            {
+                // 4.54 (Regra 39): 6 avisos falsos entre 11 e 17/12 — o WoW caía (a interface some) e a barra era lida como 0%. Uma queda só
+                // vale se continuar igual 1,5 s depois.
+                if (levelDropAt == DateTime.MinValue) { levelDropAt = DateTime.Now; nextLevelRead = DateTime.Now.AddSeconds(1.5); return; }
+                levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!");
+            }
+            levelDropAt = DateTime.MinValue;
             levelLast = v; LevelFill = v;
             double progress = levelUps + v - levelStart, h = clock.Elapsed.TotalHours;   // 3.29: só o tempo desde o Iniciar (o nível começa a contar daqui)
             LevelEtaHours = progress > 0.004 && h > 0.05 ? (1 - v) / (progress / h) : double.NaN;
@@ -1203,6 +1210,14 @@ namespace NvsHunting
             if (WinOcr.Available || Beacon.Active)
             {
                 home = ReadPos(5);
+                // 4.54 (Regra 40; 20/12 01:11: Iniciar com o WoW ainda carregando depois de um /reload → "não sei onde estou — rota desligada nesta
+                // caçada", e a caçada inteira ficava sem a rota): com a rota ligada, espera até 20 s a posição aparecer
+                if (!home.HasValue && cfg.RouteOn && !cfg.OnlyDefend)
+                {
+                    Log("Ainda não leio onde estou (WoW carregando?) — espero até 20 s, porque a rota depende disso", LogKind.Info);
+                    var lim = DateTime.Now.AddSeconds(20);
+                    while (!home.HasValue && DateTime.Now < lim) { Wait(700); home = ReadPos(2); }
+                }
                 MapPos hp0; double hf0;
                 homeFacing = Beacon.Read(Cap(), out hp0, out hf0) ? hf0 : double.NaN;
                 if (home.HasValue) Log("Ponto inicial: " + home.Value + (double.IsNaN(homeFacing) ? "" : string.Format(", olhando para {0:0}°", homeFacing)) + " (o bot volta pelo mesmo caminho que andar)", LogKind.Good);
@@ -4949,7 +4964,11 @@ namespace NvsHunting
             }
             if (!string.IsNullOrEmpty(cfg.KeyDrainSoul) && !soulThisFight && targetHp > 0 && targetHp < FinisherAt()
                 && (me < 0 || me > 0.30) && !dangerNow && DateTime.Now >= soulAskNext
-                && !LifeForChannel(me))   // 3.44: com a vida até 70% é Drenar Vida, não Drenar Alma   // 3.24: em perigo não canaliza Drenar Alma
+                && !LifeForChannel(me)   // 3.44: com a vida até 70% é Drenar Vida, não Drenar Alma   // 3.24: em perigo não canaliza Drenar Alma
+                // 4.54 (Regra 41; deserto, 21/12): começando com a vida até 5 pontos acima desse limite (76–79%), 7 de 7 Drenar Alma foram cortados
+                // ~2 s depois pela regra de cima: 5% de mana e a espera entre magias jogadas fora, sem fragmento. Perto do limite espera o mob
+                // chegar ao "Fim do mob" (15%), quando o canal termina antes de a vida cair.
+                && (targetHp <= cfg.FinisherHp / 100.0 || !LifeForChannel(me - 0.05)))
             {
                 // 3.23: o SoulWanted lê o número de almas 2× (OCR); com 14 almas ele era chamado a cada volta da luta (~80 ms)
                 // no último terço de todo mob — a luta ficava lenta. Agora pergunta no máximo a cada 5 s.
@@ -5075,10 +5094,24 @@ namespace NvsHunting
             }, true);
         }
 
+        // 4.54 (Regra 38; medido em 10 caçadas de 20 e 21/12): com a varinha ligada o WoW recusa 10 a 16% dos canais ("O feitiço ainda não
+        // está pronto" — cada tiro tem 0,5 s de conjuração); sem ela, 0 de 711. O bot apertava uma vez e só tentava de novo 1,7 s depois, no
+        // mesmo ritmo do tiro: a 2ª vez também era recusada e ele ficava 3,5 s sem curar, com a vida baixa. Agora, enquanto a barra
+        // "Canalizando" não aparece, aperta de novo a cada 0,35 s. Se o canal já tinha começado, a espera entre magias (1,5 s) recusa o aperto a
+        // mais e ele não corta o canal — por isso para antes de 1,3 s (o padrão do WoW é guardar o aperto feito nos últimos 0,4 s da espera;
+        // não medido no WoW Forever).
+        const int PressAgainMs = 350;
+        void PressAgain(string key, DateTime pressedAt, ref int again)
+        {
+            double sinceFirst = (DateTime.Now - pressedAt).TotalMilliseconds;
+            if (again >= 3 || sinceFirst > (castBarSeen ? 1300 : 1000) || (DateTime.Now - lastSpellAt).TotalMilliseconds < PressAgainMs || HardCc || Silenced) return;
+            Key(key); lastSpellAt = DateTime.Now; again++;
+        }
+
         // Acompanha um canal já apertado. true = acabou normalmente (barra sumiu / tempo); false = parou por outro motivo.
         bool ChannelWatch(string key, string name, Action notTaking, bool checkDebuffs)
         {
-            var start = DateTime.Now;
+            var start = DateTime.Now; var pressedAt = lastSpellAt; int again = 0;
             double lastT = 2, best = -1; var lastProgress = DateTime.Now; var nextDebuffCheck = DateTime.Now.AddSeconds(1);
             bool barOn = false; DateTime barOffSince = DateTime.MinValue;
             while ((DateTime.Now - start).TotalSeconds < (castBarSeen ? 9 : 5.6))
@@ -5097,10 +5130,10 @@ namespace NvsHunting
                     if (barOffSince == DateTime.MinValue) barOffSince = DateTime.Now;
                     else return true;
                 }
-                else if (castBarSeen && (DateTime.Now - start).TotalMilliseconds > 1200)
+                else if (castBarSeen && (DateTime.Now - start).TotalMilliseconds > 1200 && (DateTime.Now - lastSpellAt).TotalMilliseconds > 900)
                 {
                     // apertou e a barra não apareceu: não saiu (sem mana, longe, fora de visão…)
-                    if (++castBarMisses >= 2) { castBarMisses = 0; Log("O " + name + " não começou a canalizar — " + SN(cfg.KeyLoop) + " por 10 s e tento de novo", LogKind.Info); notTaking(); return false; }
+                    if (++castBarMisses >= 2 || again >= 2) { castBarMisses = 0; Log("O " + name + " não começou a canalizar — " + SN(cfg.KeyLoop) + " por 10 s e tento de novo", LogKind.Info); notTaking(); return false; }
                     return false;
                 }
                 if (barOn) castBarMisses = 0;
@@ -5114,6 +5147,7 @@ namespace NvsHunting
                     if (ek == "frente") { Point? p = null; FixFacing(ref p, key); return false; }
                     if (ek == "alcance") { DropIfOutOfRange(g, ek, null); return false; }
                 }
+                if (!barOn) PressAgain(key, pressedAt, ref again);
                 if (checkDebuffs && DateTime.Now >= nextDebuffCheck) { nextDebuffCheck = DateTime.Now.AddSeconds(1); if (t > 0.25 && MissingNow(Vision.TargetDebuffSigs(g), me).Count > 0) return false; }
                 if (!castBarSeen && (DateTime.Now - lastProgress).TotalSeconds > 2.5)
                 {
@@ -5188,6 +5222,7 @@ namespace NvsHunting
             if (!WaitCc(cfg.KeyDrainSoul)) return;
             WaitGcd();
             Key(cfg.KeyDrainSoul); lastSpellAt = DateTime.Now;
+            var pressedAt = lastSpellAt; int again = 0; bool barOn = false;   // 4.54 (Regra 38): recusado pelo tiro da varinha → aperta de novo
             var end = DateTime.Now.AddSeconds(12);
             double last = 2; var lastDrop = DateTime.Now;
             while (DateTime.Now < end)
@@ -5195,7 +5230,10 @@ namespace NvsHunting
                 Wait(200);
                 var g = Cap();
                 double t = Vision.TargetHp(g);
-                if (t <= 0) { killsSinceSoul = -1; SoulsDrained++; lastDrainAt = DateTime.Now; if (Shards >= 0) Shards++; return; }     // morreu canalizando (o kill conta no laço da luta)
+                if (Vision.ChannelBar(g) >= 0) barOn = true;
+                // morreu canalizando (o kill conta no laço da luta). 4.54: sem o canal ter começado, o mob morreu da varinha — não conta fragmento
+                if (t <= 0) { if (barOn || !castBarSeen) { killsSinceSoul = -1; SoulsDrained++; if (Shards >= 0) Shards++; } lastDrainAt = DateTime.Now; return; }
+                if (!barOn) PressAgain(cfg.KeyDrainSoul, pressedAt, ref again);
                 if (t < last - 0.004) { last = t; lastDrop = DateTime.Now; }
                 DeathRisk(g, t);   // 3.24: o risco continua sendo medido durante o canal
                 double me = Vision.PlayerHp(g);
@@ -5406,14 +5444,14 @@ namespace NvsHunting
         bool XpFromBar(Frame f)
         {
             double d = XpBarDelta(f), per = learn.XpPerLevel;
-            if (d < 0.002 || per <= 0) return false;
-            int got = (int)Math.Round(d * per);
-            if (got <= 0) return false;
+            if (d < 0.002) return false;
+            int got = per > 0 ? (int)Math.Round(d * per) : 0;   // 4.54: sem saber quanto vale o nível, usa a mediana das últimas lutas (abaixo)
             // 3.39 (09/12 22:00: "+1 EXP (pela barra)" com "EXP: 215" na tela): o "EXP por nível" aprendido pode estar errado.
             // Conta pela barra fora do normal (< 30% ou > 3× a mediana das últimas lutas lidas no chat) = usa a mediana.
             bool est = false;
             List<int> rg; lock (recentGains) rg = recentGains.OrderBy(x => x).ToList();
             if (rg.Count >= 3) { int med = rg[rg.Count / 2]; if (got < med * 0.3 || got > med * 3) { got = med; est = true; } }
+            if (got <= 0) return false;
             GainXp(got, false);
             Log("+" + got + " EXP (" + (est ? "estimado pelas últimas lutas" : "pela barra") + " — não achei a linha no chat)", LogKind.Good);
             return true;
@@ -5487,7 +5525,7 @@ namespace NvsHunting
                     killGaveXp = true; floatXpUsedAt = DateTime.Now;
                     GainXp(fx); chatBase = now; Log("+" + fx + " EXP", LogKind.Good);
                     double d0 = XpBarDelta(f);
-                    if (d0 >= 0.01) learn.AddXpPerLevel(fx / d0);
+                    learn.AddXpPerLevel(fx, d0);
                     return;
                 }
                 double c0;
@@ -5504,7 +5542,7 @@ namespace NvsHunting
                         killGaveXp = true;
                         GainXp(got); chatBase = now; Log("+" + got + " EXP", LogKind.Good);
                         double d = XpBarDelta(f);
-                        if (d >= 0.01) learn.AddXpPerLevel(got / d);    // aprende quanto EXP vale o nível inteiro (barra andou ≥ 1%)
+                        learn.AddXpPerLevel(got, d);    // aprende quanto EXP vale o nível inteiro
                         return;
                     }
                 }

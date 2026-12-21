@@ -61,7 +61,11 @@ namespace NvsHunting
         // apagava o que tinha aprendido. Agora só aprende com a barra andando ≥ 1% e usa a mediana das últimas 10
         // (o EXP por nível cresce ~10% a cada nível, a mediana acompanha sozinha).
         // 3.23: o EXP é lido num fio de fundo (3.14) — trava a lista para não brigar com o Save/leitura do outro fio
-        public void AddXpPerLevel(double v) { if (v > 50 && v < 10000000) lock (XpLevel) { XpLevel.Add(v); while (XpLevel.Count > 10) XpLevel.RemoveAt(0); } }
+        void AddXpPerLevel(double v) { if (v > 50 && v < 10000000) lock (XpLevel) { XpLevel.Add(v); while (XpLevel.Count > 10) XpLevel.RemoveAt(0); } }
+        // 4.54 (Regra 39; o arquivo dele tinha "414,711" de EXP para o nível 50 inteiro): uma leitura errada da barra no começo da luta (0%)
+        // virava "a barra andou 96% com 400 de EXP". Uma luta só não anda mais que 1/8 da barra.
+        const double MaxFightShare = 1 / 8.0;
+        public void AddXpPerLevel(int xp, double moved) { if (xp > 0 && moved >= 0.01 && moved <= MaxFightShare) AddXpPerLevel(xp / moved); }
         public double XpPerLevel { get { lock (XpLevel) return XpLevel.Count < 2 ? -1 : Q(XpLevel, 0.5); } }
         public void AddWalk(double rate) { if (rate > 0.005 && rate < 1) Push(WalkRate, rate); }
 
@@ -210,6 +214,9 @@ namespace NvsHunting
                 // 3.53: os ícones agora são lidos pela borda (outro recorte) — os desenhos aprendidos antes são esquecidos uma vez
                 // e reaprendidos na próxima luta ("Aprendi o ícone do 4 em cima do mob"). Nada mais do aprendizado muda.
                 if (!geomOk) l.DebuffSig.Clear();
+                // 4.54: esquece os valores de EXP por nível que não cabem com o que os mobs dão (menos de 8 mobs para subir)
+                double kills = l.Mobs.Values.Sum(m => (double)m.Kills), xp = l.Mobs.Values.Sum(m => m.Xp);
+                if (kills >= 20) l.XpLevel.RemoveAll(v => v < xp / kills / MaxFightShare);
                 // 3.64 (pedido de 11/12 18:07: "exclua os pontos de morte"): no vídeo das 16:54 "Perto de onde já morri antes —
                 // não puxo nada aqui" bloqueou 15 vezes. Os pontos antigos são apagados uma vez; mortes novas voltam a marcar.
                 if (!dangerOk) l.Danger.Clear();

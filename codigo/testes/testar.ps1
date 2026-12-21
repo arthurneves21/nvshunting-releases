@@ -80,11 +80,11 @@ $cp = Build-Copy 'publicada' (Join-Path $pubDir 'codigo')
 $novo = Wait-Copy $cn; $pub = Wait-Copy $cp
 
 $rodando = [ordered]@{}
-foreach ($m in 'olhos', 'cenas', 'teclas', 'addon', 'regua') { $rodando[$m] = Start-Mode $novo $m }
+foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'teclas', 'addon', 'regua') { $rodando[$m] = Start-Mode $novo $m }
 $rodandoPub = foreach ($m in 'olhos', 'teclas') { Start-Mode $pub $m }
 foreach ($m in $rodando.Keys) {
     $r = Wait-Prog $rodando[$m]
-    Write-Host "== $m"; Write-Host $r.Texto
+    Write-Host ("== $m ({0:0} s)" -f ($rodando[$m].P.ExitTime - $rodando[$m].P.StartTime).TotalSeconds); Write-Host $r.Texto
     if ($r.Codigo -ne 0) { $ruim += $m }
 }
 $rodandoPub | ForEach-Object { $null = Wait-Prog $_ }

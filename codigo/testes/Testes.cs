@@ -53,6 +53,8 @@ namespace NvsHunting
                 {
                     case "olhos": Olhos(); break;
                     case "cenas": Cenas(); break;
+                    case "cenas2": Cenas2(); break;
+                    case "cenas3": Cenas3(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -226,10 +228,18 @@ namespace NvsHunting
             Palco.Fonte = () => fr[Math.Min(fr.Count - 1, (int)((DateTime.Now - t0).TotalSeconds * 4))];
             Roda(b, 10);
             Ok(!Palco.Apertou(key), "janela de saque cobrindo o buff: renovou a Armadura à toa (4.43)");
-
-            var sem = Abrir(Path.Combine(dados, "quadros", "buff_ausente.png"));
-            b = BotParado(out log); Palco.Fonte = () => sem; Roda(b, 9);
+        }
+        static void Cenas3()
+        {
+            List<string> log; var sem = Abrir(Path.Combine(dados, "quadros", "buff_ausente.png"));
+            var b = BotParado(out log); var key = (string)Campo(((IList)Campo(b, "buffList"))[0], "Key"); Palco.Fonte = () => sem; Roda(b, 9);
             Ok(Palco.Apertou(key), "buff acabou de verdade: não renovou");
+        }
+
+        // cenas curtas, com telas fixas ou pintadas (rodam ao mesmo tempo que as de cima)
+        static void Cenas2()
+        {
+            List<string> log; Bot b = BotParado(out log);
 
             // 4.49 (Regra 27): o Drenar Alma pelo número de almas do addon. Com o máximo dele (16) não drena; com 1 a menos drena, a não ser
             // que o último Drenar tenha sido há menos de 20 s; queda grande de repente não vale na hora; addon antigo com o número do pet
@@ -262,6 +272,20 @@ namespace NvsHunting
                 Ok(b.Shards == max - 1, "almas: uma queda de " + (max - 1) + " para " + baixo + " de repente valeu na hora (" + b.Shards + ")");
                 Ok(!drena(farol(-2)), "almas: addon antigo e o número do pet ilegível — e mesmo assim ia drenar");
                 Ok(!drena(farol(-1)), "almas: o addon não sabe (255) — e mesmo assim ia drenar");
+                // 4.54 (Regra 41): vida perto do limite do Drenar Vida (75%) → o Drenar Alma espera o mob chegar a 15%; longe do limite continua nos 30%
+                var luta2 = b.GetType().GetMethod("WarlockFight2", BF);
+                Func<double, double, bool> almaCom = (alvo, vida) =>
+                {
+                    b = BotParado(out log); Por(b, "finisherName", "Drenar Alma"); Por(b, "deadSince", DateTime.MaxValue); Por(b, "manaDrainChecked", true);
+                    var cf = (Config)Campo(b, "cfg"); cf.KeyDrainSoul = "-"; cf.KeyChannel = cf.KeyDrainLife = "ALT+2"; cf.ChannelBelowHp = 75; cf.FinisherHp = 15; cf.DrainOnlyHp = 40;
+                    Palco.Fonte = () => fMenos; lock (Palco.Teclas) Palco.Teclas.Clear();
+                    luta2.Invoke(b, new object[] { fMenos, alvo, vida, 1.0 });
+                    return Palco.Apertou("-");
+                };
+                Ok(almaCom(0.25, 0.95), "almas: vida 95% e mob em 25% não usou Drenar Alma");
+                Ok(almaCom(0.12, 0.78), "almas: vida 78% e mob em 12% não usou Drenar Alma");
+                Ok(!almaCom(0.25, 0.74), "almas: vida 74% (é hora do Drenar Vida) e usou Drenar Alma");
+                if (typeof(Bot).GetMethod("PressAgain", BF) != null) Ok(!almaCom(0.25, 0.78), "almas: vida 78% e mob em 25% usou Drenar Alma (seria cortado 2 s depois)");
             }
 
             // 4.53 (REGRA dele de 21/12: "ALT+7 é para usar a pedra, não para criar; se você tem pedra, ela aparece lá; se não tem, tem que
@@ -283,6 +307,58 @@ namespace NvsHunting
                 Ok(cria(semP, com, true) && (bool)Campo(b, "stoneHave") && log.Any(x => x.StartsWith("Pedra de Vida criada")), "pedra: o botão mostra 0 e não criou (" + string.Join(" | ", log.ToArray()) + ")");
                 Ok(cria(semP, semP, false) && !(bool)Campo(b, "stoneHave"), "pedra: não apareceu no botão e contou como criada (" + string.Join(" | ", log.ToArray()) + ")");
                 Palco.Fonte = null;
+            }
+
+            // 4.54 (Regra 38): o WoW recusou o Drenar Vida (alvo vivo e nada da barra "Canalizando") → aperta de novo 2 ou 3 vezes e desiste em
+            // ~2 s; canal que começou não leva nenhum aperto a mais; recusado uma vez e aceito na seguinte = o canal vale
+            var mCanal = typeof(Bot).GetMethod("ChannelWatch", BF);
+            if (typeof(Bot).GetMethod("PressAgain", BF) != null)
+            {
+                var semCanal = Abrir(Path.Combine(dados, "quadros", "debuffs_areia.png")); var comCanal = Abrir(Path.Combine(dados, "quadros", "canalizando_1.png"));
+                ushort dois = (ushort)(Input.Scan("2") & 0xFF); bool largou = false, ate = false; double levou = 0;
+                Func<Func<double, Frame>, int> canal = tela =>
+                {
+                    b = BotParado(out log); Por(b, "castBarSeen", true); Por(b, "deadSince", DateTime.MaxValue); largou = false;
+                    var ini = DateTime.Now; Por(b, "lastSpellAt", ini.AddMilliseconds(-300)); Palco.Fonte = () => tela((DateTime.Now - ini).TotalSeconds);
+                    lock (Palco.Teclas) Palco.Teclas.Clear();
+                    ate = (bool)mCanal.Invoke(b, new object[] { "ALT+2", "Drenar Vida", (Action)(() => largou = true), false });
+                    levou = (DateTime.Now - ini).TotalSeconds;
+                    lock (Palco.Teclas) return Palco.Teclas.Count(x => x == dois);
+                };
+                int n = canal(s => semCanal);
+                Ok(n >= 2 && n <= 3 && largou && levou < 3, "canal recusado sempre: " + n + " apertos a mais em " + levou.ToString("0.0", Inv) + " s, " + (largou ? "desistiu" : "não desistiu"));
+                n = canal(s => s < 1.5 ? comCanal : semCanal);
+                Ok(n == 0 && ate && !largou, "canal que começou de primeira: levou " + n + " aperto(s) a mais (cortaria o canal)");
+                n = canal(s => s < 0.35 ? semCanal : s < 1.8 ? comCanal : semCanal);
+                Ok(n >= 1 && n <= 2 && ate && !largou, "canal recusado e aceito em seguida: " + n + " aperto(s) a mais, " + (ate ? "acabou normal" : "largou"));
+                Palco.Fonte = null;
+            }
+
+            // 4.54 (Regra 39): "Subiu de nível!" só com a barra de EXP zerada em 2 leituras E a interface na tela (o WoW caindo não vale)
+            var mNivel = typeof(Bot).GetMethod("TrackLevel", BF);
+            if (typeof(Bot).GetField("levelDropAt", BF) != null)
+            {
+                Func<bool, Frame> pinta = semInterface =>
+                {
+                    using (var bm = new Bitmap(Path.Combine(dados, "quadros", "debuffs_areia.png")))
+                    {
+                        using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(24, 20, 16)))
+                        { g.FillRectangle(br, 376, 934, 610, 9); if (semInterface) g.FillRectangle(br, 600, 840, 720, 88); }
+                        return Frame.FromBitmap(bm, 0, 0);
+                    }
+                };
+                var cheia = Abrir(Path.Combine(dados, "quadros", "debuffs_areia.png")); var zerada = pinta(false); var caiu = pinta(true);
+                Ok(Vision.XpLevelFill(cheia) > 0.5 && Vision.XpLevelFill(zerada) == 0 && Vision.PlayerHp(zerada) > 0, "nível: os quadros do teste não servem (" + Txt(Vision.XpLevelFill(cheia)) + ", " + Txt(Vision.XpLevelFill(zerada)) + ")");
+                Ok(Vision.XpLevelFill(caiu) < 0, "sem a interface na tela a barra de EXP deu " + Txt(Vision.XpLevelFill(caiu)));
+                Func<Frame[], int> niveis = quadrosN =>
+                {
+                    b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue);
+                    foreach (var q in quadrosN) { Por(b, "nextLevelRead", DateTime.MinValue); mNivel.Invoke(b, new object[] { q }); }
+                    return b.LevelUps;
+                };
+                Ok(niveis(new[] { cheia, caiu, caiu, caiu }) == 0, "o WoW caiu e o bot disse que subiu de nível");
+                Ok(niveis(new[] { cheia, zerada, cheia, cheia }) == 0, "uma leitura errada da barra de EXP virou nível novo");
+                Ok(niveis(new[] { cheia, zerada, zerada, zerada }) == 1, "subiu de nível de verdade e não contou 1 vez");
             }
         }
 
@@ -309,6 +385,20 @@ namespace NvsHunting
                 foreach (DictionaryEntry e in (IDictionary)Campo(b, n)) dump.Add(n + "|" + e.Key + "|" + Txt(e.Value));
             foreach (var s in (IEnumerable)Campo(b, "buffList")) dump.Add("buff|" + Campo(s, "Key") + "|" + Campo(s, "Name") + " " + ((Bitmap)Campo(s, "Icon")).Size);
             File.WriteAllLines(Path.Combine(saida, "teclas.txt"), dump.ToArray(), Encoding.UTF8);
+
+            // 4.54 (Regra 39): EXP por nível — a barra lida errada (96% numa luta só) não ensina nada, e o valor impossível que já estava
+            // guardado (414,711 para o nível 50) é esquecido ao abrir; um valor certo fica
+            var mXp = typeof(Learning).GetMethod("AddXpPerLevel", new[] { typeof(int), typeof(double) });
+            if (mXp != null)
+            {
+                var ap = new Learning(); foreach (var m in new[] { 0.9645, 0.9645, 0.002 }) mXp.Invoke(ap, new object[] { 400, m });
+                Ok(ap.XpPerLevel < 0, "EXP por nível: aprendeu " + Txt(ap.XpPerLevel) + " com a barra lida errada");
+                mXp.Invoke(ap, new object[] { 200, 0.02 }); mXp.Invoke(ap, new object[] { 210, 0.021 });
+                Ok(Math.Abs(ap.XpPerLevel - 10000) < 1, "EXP por nível: era 10000 e deu " + Txt(ap.XpPerLevel));
+                Func<string, double> abre = vals => { File.WriteAllText(Path.Combine(Config.Dir, "aprendizado.ini"), "TurnSign=1\r\nXpLevel=" + vals + "\r\nMob_Ogro=30 30 0 0 600 3 3 4800 0.3\r\n", Encoding.UTF8); return Learning.Load().XpPerLevel; };
+                Ok(abre("414.711;414.711") < 0, "EXP por nível: o valor impossível continuou guardado");
+                Ok(Math.Abs(abre("414.711;147500;147900") - 147900) < 500, "EXP por nível: esqueceu os valores certos junto");
+            }
 
             // 4.50 (Regra 28): o "Atualizar sozinho" desligado fica guardado no config.ini (UpdateRepo com um nome que não pode existir no
             // GitHub, que a 4.42 também entende como "não atualiza") e, religado, volta ao repositório de versões de sempre

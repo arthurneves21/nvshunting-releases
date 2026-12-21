@@ -196,7 +196,10 @@ namespace NvsHunting
             }
             if (frame < (x1 - x0) / 8 * 0.6) return -1;
             double v = BarFill(f, Ref.XpBarLeft, Ref.XpBarRight, Ref.XpBarY, IsXpFill);
-            return v < 0 ? 0 : v;
+            if (v >= 0) return v;
+            // 4.54 (Regra 39): sem roxo no começo = nível recém-começado SÓ com a interface na tela; quando o WoW cai, a tela de entrada
+            // tem bege na altura da moldura e virava "0%" → "Subiu de nível!" falso
+            return PlayerHp(f) >= 0 || PlayerMana(f) >= 0 ? 0 : -1;
         }
 
         // Fraction (0..1) of a left-to-right health bar, or -1 when the bar is absent.
