@@ -23,6 +23,7 @@
    Backdrop/Spells/Wowhead) = 4.55. 2ª volta (tudo relido depois de aplicar) = 4.56.
    3ª volta (por tipo de defeito e pelos logs de 17 a 22/12): 4.57 a 4.78. A 4ª volta releu todos os arquivos até o fim (Bot, Vision, Ocr, Beacon, MainForm, SpellsForm, Wowhead…): só a Regra 64 saiu dela.
    **PARADA A PEDIDO DELE em 22/12, ~20h07, com a 4.78 publicada** («quando terminar esse ai, vamos parar por enquanto e você me vê o relatório final»): não retomar sem ele pedir. Regras 32 a 116 publicadas; a próxima livre é a 117.
+   As fotos de tela soltas usadas nas conferências destas versões (~3.500: noite, neve, deserto) foram apagadas do PC em 22/12; ficaram as dos testes automáticos (`%APPDATA%\NvsHunting\testes\quadros`). Para comparar leituras de novo, tirar fotos novas da caçada dele.
    Conferido no jogo dele pelos logs: (a) o EXP que saía mais de 0,9 s depois de "Mob morto!" (mob dado por morto ainda vivo, Regra 95) foi de 53 em 82 mobs na 4.71 para 0 em 246 na 4.72 e na 4.76; (b) Ruína refeita
    antes de 10 s (Regra 88): 203 numa noite na 4.64, 0 em 375 mobs da 4.70 à 4.76; (c) "Subiu de nível!": 58 linhas nessa noite, 1 da 4.70 à 4.76, a do nível 52 de verdade; (d) virar para o mob: mediana de 3,7 a 9 s até a 4.64, 0,9 s
    na 4.72 (3 casos); (e) corpo largado no meio do loot (Regra 103): 22/12 18:07:42, buscado às 18:08:11, e outro às 19:10:28; (f) 975 mobs em 6 caçadas da 4.58 à 4.76, nenhuma morte (a última foi em 18/12, 13:40).
