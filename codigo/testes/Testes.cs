@@ -58,6 +58,7 @@ namespace NvsHunting
                     case "cenas3": Cenas3(); break;
                     case "luta": Luta(true); break;
                     case "luta2": Luta(false); break;
+                    case "telegram": Telegram(); break;
                     case "descanso": Descanso(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
@@ -512,6 +513,63 @@ namespace NvsHunting
                 int x0 = fundo.X(Ref.CastBarLeft, Anchor.Center), x1 = fundo.X(Ref.CastBarRight, Anchor.Center);
                 g.FillRectangle(br, x0, fundo.Y(Ref.CastBarY) - 5, (int)((x1 - x0) * 0.6), 11); return Frame.FromBitmap(bm, 0, 0);
             }
+        }
+
+        // ---------- Telegram: um servidor de mentira neste PC no lugar do api.telegram.org (nada sai para a internet) ----------
+        static void Telegram()
+        {
+            var srv = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); srv.Start();
+            var pedidos = new List<string>(); var fila = new Queue<string>(); bool vivo = true; int vez = 0, videoMs = 0; DateTime videoFim = DateTime.MaxValue;
+            Func<long, string, string, string> msg = (chat, tipo, texto) => "{\"update_id\":" + (++vez) + ",\"message\":{\"chat\":{\"id\":" + chat + ",\"type\":\"" + tipo + "\"},\"text\":\"" + texto + "\"}}";
+            Action<System.Net.Sockets.TcpClient> atende = c =>
+            {
+                try
+                {
+                    using (c) using (var s = c.GetStream())
+                    {
+                        var cab = new List<byte>(); int b;
+                        while ((b = s.ReadByte()) >= 0) { cab.Add((byte)b); int n = cab.Count; if (n > 3 && cab[n - 1] == 10 && cab[n - 3] == 10) break; }
+                        string h = Encoding.ASCII.GetString(cab.ToArray()); var ml = System.Text.RegularExpressions.Regex.Match(h, @"Content-Length: (\d+)"); int falta = ml.Success ? int.Parse(ml.Groups[1].Value) : 0;
+                        var corpo = new byte[falta]; for (int lido = 0; lido < falta; ) { int k = s.Read(corpo, lido, falta - lido); if (k <= 0) return; lido += k; }
+                        string metodo = System.Text.RegularExpressions.Regex.Match(h, @"/bot[^/]+/(\w+)").Groups[1].Value, res = "true", dados = Uri.UnescapeDataString(Encoding.UTF8.GetString(corpo, 0, Math.Min(falta, 3000)));
+                        if (metodo == "getUpdates")
+                        {
+                            string um = null;
+                            for (int i = 0; i < 100 && um == null && vivo; i++) { lock (fila) if (fila.Count > 0) um = fila.Dequeue(); if (um == null) { if (dados.Contains("timeout=0")) break; Thread.Sleep(20); } }
+                            res = um == null ? "[]" : "[" + um + "]";
+                        }
+                        else
+                        {
+                            lock (pedidos) pedidos.Add(metodo + " " + dados);
+                            if (metodo == "sendVideo") { Thread.Sleep(videoMs); videoFim = DateTime.Now; }
+                        }
+                        var r = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":" + res + "}"); var t = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + r.Length + "\r\nConnection: close\r\n\r\n");
+                        s.Write(t, 0, t.Length); s.Write(r, 0, r.Length);
+                    }
+                }
+                catch { }
+            };
+            new Thread(() => { while (vivo) try { var c = srv.AcceptTcpClient(); new Thread(() => atende(c)) { IsBackground = true }.Start(); } catch { } }) { IsBackground = true }.Start();
+            System.Net.WebRequest.DefaultWebProxy = null; TgApi.Base = "http://127.0.0.1:" + ((System.Net.IPEndPoint)srv.LocalEndpoint).Port;
+
+            string mp4 = Path.Combine(saida, "morte.mp4"); File.WriteAllBytes(mp4, new byte[200000]);
+            var cfg = Config.Load(); Por(cfg, "noSave", true); cfg.TgToken = Secret.Protect("123456:" + new string('A', 35)); cfg.TgChat = 42; cfg.TgOn = true; cfg.TgRemote = true;
+            var feitos = new List<string>(); var log = new List<string>();
+            var link = new TelegramLink(cfg, c => { lock (feitos) feitos.Add(c); return c == "video" ? new TgReply { Text = "vídeo", Video = mp4 } : new TgReply { Text = "ok " + c }; }, (m, k) => { lock (log) log.Add(m); });
+            Func<Func<bool>, int, bool> espera = (f, ms) => { var fim = DateTime.Now.AddMilliseconds(ms); while (DateTime.Now < fim) { if (f()) return true; Thread.Sleep(20); } return f(); };
+            Func<string, bool> fez = c => { lock (feitos) return feitos.Contains(c); }; Func<string, bool> pediu = p => { lock (pedidos) return pedidos.Any(x => x.Contains(p)); };
+
+            lock (fila) fila.Enqueue(msg(42, "private", "parar"));   // de quando o app estava fechado
+            link.Start(); espera(() => { lock (fila) return fila.Count == 0; }, 5000); Thread.Sleep(400);
+            Ok(feitos.Count == 0, "Telegram: obedeceu um comando de quando o app estava fechado");
+            lock (fila) { fila.Enqueue(msg(43, "private", "parar")); fila.Enqueue(msg(42, "group", "parar")); fila.Enqueue(msg(42, "private", "status")); }
+            Ok(espera(() => pediu("ok status"), 5000), "Telegram: o status não foi respondido [" + string.Join(" | ", log.ToArray()) + "]");
+            Ok(!fez("parar") && !pediu("chat_id=43"), "Telegram: aceitou (ou respondeu) comando de outra pessoa ou de um grupo");
+            // 4.63 (Regra 64): com o vídeo subindo, o "pausar" é atendido na hora; e o app que fecha espera a resposta que ainda está saindo
+            videoMs = 2500; lock (fila) { fila.Enqueue(msg(42, "private", "video")); fila.Enqueue(msg(42, "private", "pausar")); }
+            Ok(espera(() => pediu("ok pausar"), 6000) && videoFim == DateTime.MaxValue, "Telegram: o \"pausar\" esperou o vídeo terminar de subir");
+            link.Stop(); Ok(videoFim != DateTime.MaxValue, "Telegram: o app fechou com uma resposta ainda saindo");
+            vivo = false; srv.Stop();
         }
 
         // ---------- descanso: Conversão de Vida, pausa e a leitura de texto por dois fios ----------

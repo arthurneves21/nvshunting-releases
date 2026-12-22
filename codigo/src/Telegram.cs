@@ -436,9 +436,22 @@ namespace NvsHunting
                     log("Pedido pelo Telegram: " + cmd, LogKind.Info);
                     try { r = command(cmd); } catch (Exception e) { r = new TgReply { Text = "Não consegui fazer isso agora: " + e.Message }; }
                 }
-                SendReply(token, chat, r);
+                Answer(token, chat, r);
             }
             catch (Exception e) { log("Telegram: a resposta não saiu — " + TgApi.Explain(e), LogKind.Warn); }
+        }
+        // 4.63 (Regra 64): o vídeo sobe em outra linha (o "parar" e o "pausar" esperavam o envio acabar), e a resposta conta como envio em
+        // andamento: o app que fecha para se atualizar logo depois do "parar" espera ela sair (Stop)
+        void Answer(string token, long chat, TgReply r)
+        {
+            Interlocked.Increment(ref pendingSends);
+            ThreadStart go = () =>
+            {
+                try { SendReply(token, chat, r); }
+                catch (Exception e) { log("Telegram: a resposta não saiu — " + TgApi.Explain(e), LogKind.Warn); }
+                finally { Interlocked.Decrement(ref pendingSends); }
+            };
+            if (r.Video == null) go(); else new Thread(go) { IsBackground = true, Name = "NvsHuntingTgVideo" }.Start();
         }
 
         void TryPair(string token, long chat, bool right)

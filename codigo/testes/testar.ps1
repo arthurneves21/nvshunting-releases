@@ -80,7 +80,7 @@ $cp = Build-Copy 'publicada' (Join-Path $pubDir 'codigo')
 $novo = Wait-Copy $cn; $pub = Wait-Copy $cp
 
 $rodando = [ordered]@{}
-foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'luta', 'luta2', 'descanso', 'teclas', 'addon', 'regua', 'janela') { $rodando[$m] = Start-Mode $novo $m }
+foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'luta', 'luta2', 'descanso', 'telegram', 'teclas', 'addon', 'regua', 'janela') { $rodando[$m] = Start-Mode $novo $m }
 $rodandoPub = foreach ($m in 'olhos', 'teclas') { Start-Mode $pub $m }
 foreach ($m in $rodando.Keys) {
     $r = Wait-Prog $rodando[$m]
