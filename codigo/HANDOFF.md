@@ -21,7 +21,16 @@
 00. **Revisão geral de 21/12 (pedido: "revise todo o bot… aplique tudo… revise após aplicar… até esgotar meus tokens")**: feita em blocos, cada um
    testado e publicado inteiro. Bloco 1 (Bot.cs) = 4.53; bloco 2 (Vision/Ocr/Beacon/addon/Learning) = 4.54; bloco 3 (MainForm/Telegram/Config/
    Backdrop/Spells/Wowhead) = 4.55. 2ª volta (tudo relido depois de aplicar) = 4.56.
-   3ª volta (por tipo de defeito e pelos logs de 17 a 21/12), em andamento: 4.57 a 4.78. A 4ª volta releu todos os arquivos até o fim (Bot, Vision, Ocr, Beacon, MainForm, SpellsForm, Wowhead…): só a Regra 64 saiu dela.
+   3ª volta (por tipo de defeito e pelos logs de 17 a 22/12): 4.57 a 4.78. A 4ª volta releu todos os arquivos até o fim (Bot, Vision, Ocr, Beacon, MainForm, SpellsForm, Wowhead…): só a Regra 64 saiu dela.
+   **PARADA A PEDIDO DELE em 22/12, ~20h07, com a 4.78 publicada** («quando terminar esse ai, vamos parar por enquanto e você me vê o relatório final»): não retomar sem ele pedir. Regras 32 a 116 publicadas; a próxima livre é a 117.
+   Conferido no jogo dele pelos logs: (a) o EXP que saía mais de 0,9 s depois de "Mob morto!" (mob dado por morto ainda vivo, Regra 95) foi de 53 em 82 mobs na 4.71 para 0 em 246 na 4.72 e na 4.76; (b) Ruína refeita
+   antes de 10 s (Regra 88): 203 numa noite na 4.64, 0 em 375 mobs da 4.70 à 4.76; (c) "Subiu de nível!": 58 linhas nessa noite, 1 da 4.70 à 4.76, a do nível 52 de verdade; (d) virar para o mob: mediana de 3,7 a 9 s até a 4.64, 0,9 s
+   na 4.72 (3 casos); (e) corpo largado no meio do loot (Regra 103): 22/12 18:07:42, buscado às 18:08:11, e outro às 19:10:28; (f) 975 mobs em 6 caçadas da 4.58 à 4.76, nenhuma morte (a última foi em 18/12, 13:40).
+   Ainda não passou pelo jogo: as leituras na neve (4.76), convite de grupo ou duelo na tela (4.77) e a 4.78 inteira.
+   Rota nos logs de 22/12: 261 trechos sem mob, mediana de 2,8 s, o maior com 6 s: nada preso. Vídeo da morte: as 5 mortes desde 15/12 têm o clipe.
+   Opções do app no WoW simulado (44 caçadas de até 15 min, semente 91, uma opção mudada em cada): nenhum erro do app nem travamento. As que tiram uma magia (Drenar Vida, Drenar Alma, Conversão, Uivo, Medo, criar pedra, invocar o pet, debuffs, varinha)
+   NÃO foram testadas uma a uma: ao Iniciar o bot copia as teclas da lista `SpellBinds`, então esvaziar só a tecla não muda nada, e o meu script cortou a lista no `|`, o que virou "nenhuma magia na lista".
+   Não feito: testar o laço do Telegram com um servidor de mentira que cai, atrasa ou responde 429 (o código foi relido, sem defeito). Limite visto na releitura: um aviso só é tentado por 8 min (`RetrySec`); internet fora por mais que isso perde o aviso.
    Conferir no jogo na 4.53: com o ALT+7 em 0 ele cria a pedra (ALT+6) e só diz "criada" quando o número aparece; com 1 não cria.
    Conferir no jogo na 4.54: "não começou a canalizar" tem que quase sumir do log (eram 12 em 97 canais pela vida).
    Conferir no PC dele na 4.55: no Gerenciador de Tarefas o Nvs Hunting tem que cair de ~100% de um núcleo para ~20–25% (janela) ou ~15% (régua), com o
@@ -39,7 +48,7 @@
    Em aberto: no nível 50 um mob anda só 0,6 px da barra de EXP, então a conta "pela barra" não vê um mob sozinho; mob morto enquanto eu estou
    atordoado perde a linha de EXP (3 vezes em 24 h); 2º F do loot só pega algo em ~7% das vezes (~3 s cada).
    **Prazo dado por ele em 21/12 18:43: seguir revisando e corrigindo até 23/12/2026 às 17h; se o limite acabar, retomar quando voltar.** Às 18:55 ele
-   confirmou dois trabalhos: a revisão do bot inteiro e o desempenho (queixa: "ocupa um núcleo inteiro da CPU o tempo todo… gera calor").
+   confirmou dois trabalhos (encerrados antes, em 22/12, a pedido dele): a revisão do bot inteiro e o desempenho (queixa: "ocupa um núcleo inteiro da CPU o tempo todo… gera calor").
    Visto no log da caçada dele de 21/12 19:00–21:42 com a 4.58 (195 mobs, 0 mortes): 0 "Erro passageiro"; 46 Conversões de Vida e 0 "nem a vida nem a mana
    mudaram"; 17 "Mob atacando — revidando" e 0 "Alvo sumiu antes do ataque"; "não começou a canalizar" 3 vezes em ~140 canais; nenhuma luta parada sem linha;
    nenhuma tentativa de criar pedra tendo pedra. Gasto do app caçando, medido às 21:42: 19 a 29% de um núcleo (era ~100%); parado às 18:51: 0 a 16%.
@@ -101,7 +110,10 @@
      (07/12): em 3 h foram 77 vezes; a morte veio 1,1 s mais tarde (mediana) em 70 de 77 lutas e curou < 1% — só mexer
      se ele mandar.
    - Regra 7 — Uivo com 3 mobs: confirmar em 0,5 s em vez de 1,5 s.
-2. Regra 4 (reconectar sozinho depois de queda do servidor): ele disse "depois". Regra 3 (ruído do log): ele disse NÃO fazer.
+   - Opções que já existem e ele pode ligar sozinho (Ajustes → Descanso e risco): "Tecla de comer/beber (opcional)" está vazia, e descanso com Conversão de Vida foi 44% do tempo da caçada de 22/12 17:04; "Em perigo, usa mais cedo"
+      está em "não", então a Pedra de Vida só entra abaixo de 30% de vida.
+   - Limite de quadros do WoW de 60 para 40 esquenta menos, mas o bot gira por tempo: medir o giro antes. Com a dica de talentos aberta, a barra de EXP fica coberta de 68% em diante: gastar o ponto fecha a dica.
+2. Regra 4 (reconectar sozinho depois de queda do servidor): ele disse "depois". Dado novo de 22/12: umas 16 quedas desde 11/12, e só as quatro maiores deixaram o bot 7 h parado (22/12 06:05, 146 min; 18/12 09:05, 101; 16/12 21:59, 98; 18/12 06:51, 76). É novidade: só com o sim dele. Regra 3 (ruído do log): ele disse NÃO fazer.
 3. **Não verificado no PC dele**: 4.22 (Uivo e debuffs) numa caçada; visual 4.27 (fundo 50% + texto limpo; desfoque
    desligado porque na 4.26 tirou a transparência); resposta ao e-mail "status". O e-mail de teste funcionou (print de 17/12).
 
