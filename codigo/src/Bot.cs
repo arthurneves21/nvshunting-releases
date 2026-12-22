@@ -1422,7 +1422,7 @@ namespace NvsHunting
                         buffRetry[b.Name] = DateTime.Now.AddMinutes(10);
                         Log(string.Format("{0}: gastou mana ({1:0}% → {2:0}%), então pegou — mas não achei o ícone perto do minimapa. Não reaplico por 10 min (mande um print dos buffs se repetir)", b.Name, manaBefore * 100, manaAfter * 100), LogKind.Warn);
                     }
-                    else { buffRetry[b.Name] = DateTime.Now.AddSeconds(20); Log("Não vi o ícone de " + b.Name + " perto do minimapa depois da tecla " + b.Key + " — tento de novo em 20 s", LogKind.Warn); }
+                    else { if (manaBefore >= 0 && manaAfter >= 0) CastRefused(); buffRetry[b.Name] = DateTime.Now.AddSeconds(20); Log("Não vi o ícone de " + b.Name + " perto do minimapa depois da tecla " + b.Key + " — tento de novo em 20 s", LogKind.Warn); }
                     return true;
                 }
                 buffOn = all; Snap.Buff = all ? 1 : 0;
@@ -1531,19 +1531,20 @@ namespace NvsHunting
                 Key(cfg.KeyPet); lastSpellAt = DateTime.Now;
                 int cast = CastMs(cfg.KeyPet);
                 var until = DateTime.Now.AddMilliseconds(Math.Max(cfg.PetWaitMs, cast > 0 ? cast + 3000 : 0));
-                var started = DateTime.Now;
+                var started = DateTime.Now; bool began = false;
                 while (DateTime.Now < until)
                 {
                     Wait(300);
                     var g = Cap();
                     if (Vision.PetHp(g) > 0) { Log("Pet de volta", LogKind.Good); return; }
+                    if (Vision.Casting(g)) began = true;
                     if (UnderAttack) { Log("Atacado no meio da invocação — luto primeiro", LogKind.Warn); petRetryAfter = DateTime.Now.AddSeconds(5); return; }
                     if ((DateTime.Now - started).TotalSeconds > 1.5 && Vision.ErrorText(g))
                     {
                         string m = WinOcr.Available ? GameText.ReadErrorText(g) : "";
                         bool noShard = m.IndexOf("Reagente", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("Estilha", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (!began) CastRefused();   // 4.67 (Regra 79): sem mana também (antes só na falta de fragmento) — sentado continua sentado
                         if (!noShard) { Log("O WoW não deixou invocar" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " (em movimento?) — tento de novo em 30 s", LogKind.Warn); petRetryAfter = DateTime.Now.AddSeconds(30); return; }
-                        CastRefused();
                         if (!petReagentWarned)
                         {
                             petReagentWarned = true;
@@ -4391,7 +4392,8 @@ namespace NvsHunting
                     if (m.Contains("fragment") || m.Contains("reagente") || m.Contains("alma")) { if (!began) CastRefused(); Shards = 0; Log("Sem fragmento de alma para a Pedra de Vida", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(2); return true; }
                     // 3.58: 11/12 10:38 "sem mana suficiente" era contado como "já tenho a pedra" → ficou esperando a recarga de uma
                     // pedra que não existia. Sem mana = continua sem pedra; tenta de novo em 20 s (o descanso enche a mana).
-                    if (m.Contains("mana")) { makeStoneNext = DateTime.Now.AddSeconds(20); Log("Sem mana para criar a Pedra de Vida — tento de novo quando a mana subir", LogKind.Info); return true; }
+                    // 4.67 (Regra 79): recusa por mana também não levanta — sem o CastRefused ele apertava o X de novo e descansava em pé (como na Regra 55)
+                    if (m.Contains("mana")) { if (!began) CastRefused(); makeStoneNext = DateTime.Now.AddSeconds(20); Log("Sem mana para criar a Pedra de Vida — tento de novo quando a mana subir", LogKind.Info); return true; }
                     // 4.53 (21/12 16:50:44): "você não pode fazer isso em movimento" virava "conto como se já tivesse uma" e ele caçou 4 min
                     // sem pedra, achando que tinha. Movimento = tenta de novo parado; outro erro com o botão em 0 = continua sem pedra.
                     bool moving = m.Contains("movimento");

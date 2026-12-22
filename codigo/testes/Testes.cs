@@ -122,6 +122,7 @@ namespace NvsHunting
                 int deb = Vision.TargetDebuffCount(f); if (c[4] != "-") Ok(deb == int.Parse(c[6]), n + ": debuffs " + deb + " (na tela " + c[6] + ")");
                 Sim(n, "conjurando", c[7], Vision.Casting(f));
                 var placas = Vision.FindNameplates(f); Ok(placas.Count == int.Parse(c[8]), n + ": barras de mob " + placas.Count + " (na tela " + c[8] + ")");
+                if (c[4] != "-" && c[5] == "n" && placas.Count > 0) Ok(placas.Count(p => p.IsTarget) == 1, n + ": barras do alvo " + placas.Count(p => p.IsTarget) + " (na tela 1)");   // 4.67 (Regra 78)
                 double sc = Vision.BuffScore(f, new Bitmap(buff), 25); Sim(n, "buff", c[9], sc >= 0.6);   // ícone "novo": procura na fileira toda
                 bool lem = Vision.BuffScore(f, buff, 25) >= 0.6; Ok(lem == sc >= 0.6, n + ": com o lugar do ícone guardado a resposta do buff mudou para " + (lem ? "sim" : "não"));   // 4.60 (Regra 57)
                 Sim(n, "erro vermelho", c[10], Vision.ErrorText(f)); Sim(n, "em combate", c[11], EmCombate(f));
@@ -201,6 +202,32 @@ namespace NvsHunting
                 var fn = Abrir(pn); double xp = Vision.XpLevelFill(fn); Ok(Math.Abs(xp - t.exp) < 0.01, t.n + ": barra de EXP " + Txt(xp) + " (na tela " + Txt(t.exp) + ")");
                 string ic = string.Join(" ", Vision.TargetDebuffBoxes(fn).Select(r => r.X.ToString()).ToArray()); Ok(ic == t.icones, t.n + ": ícones no mob em \"" + ic + "\" (na tela \"" + t.icones + "\")");
                 if (WinOcr.Available) { string ch = string.Join(",", GameText.ReadXpLines(fn).Select(x => GameText.ParseXp(x).ToString()).ToArray()); Ok(ch == t.chat, t.n + ": EXP no chat " + ch + " (na tela " + t.chat + ")"); }
+            }
+            // 4.67 (Regra 78): qual barra é a do alvo. O alvo conjurando ("Olhar de Cristal", "Rajada de Vento": a barra de conjuração cobre a moldura amarela) e a
+            // barra de um mob comum, colada em vários lugares da areia clara de dia, que tem quase a cor da moldura
+            foreach (var n in new[] { "conjurando_1", "conjurando_2", "conjurando_3" })
+            {
+                var pc = Path.Combine(pasta, n + ".png"); if (!File.Exists(pc)) { Ok(false, "falta o quadro " + n + " (foto de 22/12)"); continue; }
+                var bc = Vision.FindNameplates(Abrir(pc)); Ok(bc.Count(p => p.IsTarget) == 1, n + ": barras do alvo " + bc.Count(p => p.IsTarget) + " de " + bc.Count + " (na tela 1)");
+            }
+            var pm = Path.Combine(pasta, "noite_mob_comum.png");
+            if (!File.Exists(pm)) Ok(false, "falta o quadro noite_mob_comum (foto de 22/12)");
+            else using (var bm = new Bitmap(pm))
+            {
+                var mob = Vision.FindNameplates(Frame.FromBitmap(bm, 0, 0)).FirstOrDefault(p => !p.IsTarget); if (mob == null) throw new Exception("noite_mob_comum: não achei a barra do mob comum");
+                var corte = Rectangle.FromLTRB(mob.X0 - 4, mob.Y0 - 17, mob.X0 + 128, mob.Y1 + 2);   // o nome e a barra; a sombra e o chão debaixo dela ficam os da outra foto
+                foreach (var n in new[] { "pedra_zero", "pedra_um", "debuffs_areia", "areia_sem_alvo" })
+                {
+                    var ps = Path.Combine(pasta, n + ".png"); if (!File.Exists(ps)) { Ok(false, "falta o quadro " + n + " (print de 21/12)"); continue; }
+                    using (var ba = new Bitmap(ps))
+                    {
+                        var lugares = new List<Point>(); for (int y = 200; y < 560; y += 45) for (int x = 330 + y % 90; x < 1400; x += 150) lugares.Add(new Point(x, y));
+                        using (var g = Graphics.FromImage(ba)) foreach (var l in lugares) g.DrawImage(bm, new Rectangle(l, corte.Size), corte, GraphicsUnit.Pixel);
+                        var achadas = Vision.FindNameplates(Frame.FromBitmap(ba, 0, 0)).Where(p => lugares.Any(l => Math.Abs(p.X0 - l.X - 4) <= 2 && Math.Abs(p.Y0 - l.Y - 17) <= 2)).ToList();
+                        Ok(achadas.Count >= lugares.Count * 0.9, n + ": de " + lugares.Count + " barras de mob comum na areia, achou " + achadas.Count);
+                        Ok(!achadas.Any(p => p.IsTarget), n + ": " + achadas.Count(p => p.IsTarget) + " de " + achadas.Count + " barras de mob comum na areia lidas como a do alvo");
+                    }
+                }
             }
             foreach (var l in limites) if (!vistos.Contains(l)) Console.WriteLine("  consertado (tire de limites.txt): " + l);
             Console.WriteLine("  limites conhecidos: " + vistos.Count);
@@ -813,18 +840,39 @@ namespace NvsHunting
                 var pedraZero = Abrir(Path.Combine(dados, "quadros", "pedra_zero.png")); Vision.LocateBars(pedraZero);
                 var jaTem = aviso(pedraZero, "Você não pode carregar mais itens desse tipo.", false); var semAlma = aviso(antes, "Reagente ausente: Fragmento de Alma", true);
                 Ok(Vision.ErrorText(jaTem) && Vision.ErrorText(semAlma) && Vision.PetHp(semAlma) <= 0 && GameText.ReadErrorText(semAlma).Contains("Reagente"), "aviso vermelho: os quadros do teste não servem (" + GameText.ReadErrorText(jaTem) + " | " + GameText.ReadErrorText(semAlma) + ")");
+                var pedraMana = aviso(pedraZero, "Sem mana suficiente", false); var petMana = aviso(antes, "Sem mana suficiente", true);   // 4.67 (Regra 79)
                 foreach (string qual in new[] { "MakeStone", "SummonPet" })
+                    foreach (bool semMana in new[] { false, true })
                     foreach (bool sentado in new[] { true, false })
                     {
                         b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.KeyMakeStone = "ALT+6"; cf.KeyStone = "ALT+7"; cf.KeyPet = "ALT+3"; cf.SitRest = true; cf.KeySit = "X";
-                        Por(b, "deadSince", DateTime.MaxValue); Por(b, "petReagentWarned", true); var tela = qual == "MakeStone" ? jaTem : semAlma; Palco.Fonte = () => tela;
+                        Por(b, "deadSince", DateTime.MaxValue); Por(b, "petReagentWarned", true); var tela = qual == "MakeStone" ? semMana ? pedraMana : jaTem : semMana ? petMana : semAlma; Palco.Fonte = () => tela;
                         Por(b, "sitAt", DateTime.Now.AddSeconds(sentado ? -5 : -20)); Por(b, "standAt", DateTime.Now.AddSeconds(-10));
                         lock (Palco.Teclas) Palco.Teclas.Clear();
                         typeof(Bot).GetMethod(qual, BF).Invoke(b, qual == "MakeStone" ? new object[] { pedraZero } : null);
                         Ok(Palco.Apertou(qual == "MakeStone" ? "6" : "3"), qual + ": não tentou [" + string.Join(" | ", log.ToArray()) + "]");
                         typeof(Bot).GetMethod("SitIfResting", BF).Invoke(b, null);
-                        Ok(Palco.Apertou("X") != sentado, qual + " recusado com ele " + (sentado ? "sentado: apertou X de novo (fica em pé)" : "em pé: não sentou") + " [" + string.Join(" | ", log.ToArray()) + "]");
+                        Ok(Palco.Apertou("X") != sentado, qual + " recusado " + (semMana ? "por mana " : "") + "com ele " + (sentado ? "sentado: apertou X de novo (fica em pé)" : "em pé: não sentou") + " [" + string.Join(" | ", log.ToArray()) + "]");
                     }
+
+                // 4.67 (Regra 79): renovar a Armadura sem mana também é recusado na hora; se a mana caiu, ela saiu (só o ícone não foi visto) e ele levantou
+                Func<double, Frame> semBuff = mana =>
+                {
+                    var o = Eu(0.50, mana); var px = (int[])o.Px.Clone();
+                    for (int y = o.Y(Ref.BuffY0); y <= o.Y(Ref.BuffY1); y++) for (int x = o.X(Ref.BuffX0, Anchor.Right); x < Math.Min(o.W, o.X(Ref.BuffX1, Anchor.Right)); x++) px[y * o.W + x] = Cor(20, 24, 18);
+                    return new Frame(o.W, o.H, px, 0, 0);
+                };
+                foreach (bool saiu in new[] { false, true })
+                {
+                    b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.OnlyDefend = true; cf.SitRest = true; cf.KeySit = "X"; string tecla = (string)Campo(((IList)Campo(b, "buffList"))[0], "Key");
+                    var tela0 = semBuff(saiu ? 0.60 : 0.10); var tela1 = saiu ? semBuff(0.43) : tela0; Palco.Fonte = () => Palco.Apertou(tecla) ? tela1 : tela0;
+                    Por(b, "deadSince", DateTime.MaxValue); Por(b, "sitAt", DateTime.Now.AddSeconds(-5)); Por(b, "standAt", DateTime.Now.AddSeconds(-10));
+                    lock (Palco.Teclas) Palco.Teclas.Clear();
+                    typeof(Bot).GetMethod("Idle", BF).Invoke(b, new object[] { tela0 });
+                    Ok(Palco.Apertou(tecla), "renovar o buff: não apertou a tecla [" + string.Join(" | ", log.ToArray()) + "]");
+                    typeof(Bot).GetMethod("SitIfResting", BF).Invoke(b, null);
+                    Ok(Palco.Apertou("X") == saiu, "renovar o buff " + (saiu ? "com a mana caindo (saiu, levantou): não sentou de novo" : "sem mana, sentado: apertou X de novo (fica em pé)") + " [" + string.Join(" | ", log.ToArray()) + "]");
+                }
 
                 // 4.59 (Regra 54): o caminho de reserva do leitor de texto (grava um PNG) com erro devolve lista vazia, não derruba quem está lendo
                 var fOff = typeof(WinOcr).GetField("fastOff", BF); object eraOff = fOff.GetValue(null); string tmp = Environment.GetEnvironmentVariable("TMP"), tmp2 = Environment.GetEnvironmentVariable("TEMP");

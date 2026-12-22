@@ -854,10 +854,13 @@ namespace NvsHunting
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
             return r >= 45 && r >= 2.2 * Math.Max(g, b) + 12;   // ratio based: survives HDR / colour filters
         }
+        // 4.67 (Regra 78): moldura do alvo = (250,248,99), e (214,214,80) na ponta esquerda. Antes valia todo tom claro amarelado, e de dia isso é 20 a 47% da
+        // areia do deserto (vermelho 30 a 55 acima do verde; na moldura, 2): a barra de um mob comum em cima dela podia sair como a do alvo. No vídeo
+        // comprimido a moldura em cima do verde fica esverdeada (verde até ~45 acima do vermelho): desse lado a folga continua grande
         static bool IsYellow(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-            return r > 170 && g > 150 && r - b > 55;
+            return r > 170 && g > 150 && r - b > 55 && r - g < 30 && g - r < 60;
         }
 
         // Hostile (red) nameplate health bars in the world view, nearest (lowest on screen) first.
@@ -964,6 +967,14 @@ namespace NvsHunting
                     for (int x = minX + 2; x < minX + full - 2; x += 2) { tot++; if (IsYellow(f.Get(x, yy))) yel++; }
                     if (tot > 0 && yel > 0.6 * tot) np.IsTarget = true;
                 }
+                // 4.67 (Regra 78): enquanto o mob conjura, a barra de conjuração cobre a linha de baixo da moldura e o alvo deixava de ser o alvo (contava como um
+                // 2º mob em mim): vale também a linha da ponta esquerda, 3 px antes do vermelho
+                for (int d = 2; d <= 4 && !np.IsTarget; d++)
+                {
+                    int yel = 0, tot = 0;
+                    for (int y = np.Y0 + 1; y < np.Y1; y++) { tot++; if (IsYellow(f.Get(minX - f.L(d), y))) yel++; }
+                    if (tot > 0 && yel >= 0.8 * tot) np.IsTarget = true;
+                }
                 res.Add(np);
             }
             if (!extras) { res.Sort((a, c) => c.Cy.CompareTo(a.Cy)); return res; }
@@ -990,7 +1001,7 @@ namespace NvsHunting
                     while (x <= x1)   // 4.60 (Regra 58): a mesma conta de IsFrameYellow, sem chamar uma função por ponto
                     {
                         int c = px[row + x], r = (c >> 16) & 255, g = (c >> 8) & 255;
-                        if (r > 130 && g > 120 && r - (c & 255) > 45 && r - g < 60 && g - r < 60) { if (start < 0) { start = x; hits = 0; } last = x; hits++; }
+                        if (r > 130 && g > 120 && r - (c & 255) > 45 && r - g < 30 && g - r < 60) { if (start < 0) { start = x; hits = 0; } last = x; hits++; }   // 4.67: o 30 era 60 — a areia de dia entrava
                         else if (start >= 0) break;
                         x++;
                     }
@@ -1005,7 +1016,7 @@ namespace NvsHunting
         static bool IsFrameYellow(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-            return r > 130 && g > 120 && r - b > 45 && Math.Abs(r - g) < 60;
+            return r > 130 && g > 120 && r - b > 45 && r - g < 30 && g - r < 60;
         }
         // y = linha de baixo da moldura, xs..xe = trecho amarelo dela
         static Nameplate FrameAt(Frame f, int xs, int xe, int y, int full)
