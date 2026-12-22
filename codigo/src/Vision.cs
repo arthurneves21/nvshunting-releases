@@ -92,6 +92,27 @@ namespace NvsHunting
         // Unit frames (Edit Mode positions from the recording) – centre anchored.
         public const int PlayerBannerX0 = 726, PlayerBannerX1 = 866, PlayerBannerY0 = 853, PlayerBannerY1 = 861;   // 3.96: quadro do jogador maior (print de 15/12 17:11)
         public const int PlayerBarLeft = 718, PlayerBarRight = 872, PlayerBarY = 879;   // 3.96: antes 714–831, y 860
+        // 4.65 (Regra 68): espadas cruzadas no canto de baixo do retrato = EM COMBATE. # = lâmina clara, . = contorno escuro (o que é igual em 20 quadros
+        // dele em combate, grama e areia; em outros 20 fora de combate: 0% das lâminas). O canto de cima à esquerda do desenho fica em SwordsX, SwordsY.
+        public const int SwordsX = 687, SwordsY = 893;
+        public static readonly string[] Swords =
+        {
+            " .",
+            " .###..    .###",
+            " .####.    ####",
+            "   ####...####.",
+            "  . ### ..### .",
+            "   . ### .##",
+            "  ....####..",
+            "  #....#### ..#",
+            " ##      ##   #",
+            " ##  ##. ###  #",
+            " .#   #...#   #.",
+            "..#   ....    #..",
+            "  ##   .     ##",
+            " #     .  #    #",
+            "# ....     ....",
+        };
         // Quadro do alvo: o usuário o moveu em 30/11 (print com "Protetora de Dalaran"): mesmo desenho, deslocado
         // +279 px na horizontal e -74 px na vertical (barra verde x1187-1304 y703; faixa do nome y678-691).
         // Número do nível do mob, relativo ao centro da plaquinha (FullCx, Cy) — medido em 05/12.
@@ -667,24 +688,24 @@ namespace NvsHunting
             return BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true, false);
         }
 
-        static double RedFraction(Frame f, int rx0, int rx1, int ry0, int ry1, int minR, double ratio)
+        // 4.65 (Regra 68): estou em combate? = as espadas cruzadas no retrato. Antes procurava o vermelho piscando na faixa do meu nome, que o quadro
+        // novo dele (3.96, 15/12) não tem: dava "não" nos 40 quadros, em luta ou fora dela, e o bot nunca sabia que estava em combate.
+        public static bool CombatIcon(Frame f)
         {
-            int x0 = f.X(rx0, Anchor.Center), x1 = f.X(rx1, Anchor.Center), y0 = f.Y(ry0), y1 = f.Y(ry1);
-            int n = 0, hit = 0;
-            for (int y = y0; y <= y1; y++)
-                for (int x = x0; x <= x1; x += 2)
+            int light = 0, lights = 0, dark = 0, darks = 0;
+            for (int j = 0; j < Ref.Swords.Length; j++)
+            {
+                string row = Ref.Swords[j]; int y = f.Y(Ref.SwordsY + j);
+                for (int i = 0; i < row.Length; i++)
                 {
-                    int c = f.Get(x, y); n++;
-                    int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-                    if (r >= minR && r > ratio * g && r > ratio * b) hit++;
+                    if (row[i] == ' ') continue;
+                    int c = f.Get(f.X(Ref.SwordsX + i, Anchor.Center), y), r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+                    int min = Math.Min(r, Math.Min(g, b)), max = Math.Max(r, Math.Max(g, b));
+                    if (row[i] == '#') { lights++; if (min >= 140 && max - min < 50) light++; }
+                    else { darks++; if (max <= 70) dark++; }
                 }
-            return n == 0 ? 0 : hit / (double)n;
-        }
-
-        // The player name banner flashes red while in combat.
-        public static bool CombatFlash(Frame f)
-        {
-            return RedFraction(f, Ref.PlayerBannerX0, Ref.PlayerBannerX1, Ref.PlayerBannerY0, Ref.PlayerBannerY1, 100, 2.5) > 0.5;
+            }
+            return light >= lights * 0.75 && dark >= darks * 0.55;
         }
 
         // Hostile target frame banner (dark red) – present even when the bar is empty.

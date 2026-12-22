@@ -515,7 +515,7 @@ namespace NvsHunting
             var vis = new List<Tuple<double, Mob, int, int>>(); foreach (var m in Mobs) { int sx, sy; if (m.Vivo && NaTela(m, out sx, out sy)) vis.Add(Tuple.Create(AMim(m), m, sx, sy)); }
             foreach (var v in vis.OrderByDescending(v => v.Item1)) pin.Placa(v.Item3, v.Item4, v.Item2.Vida, v.Item2 == Alvo);
             if (t >= expFlutEm && t < expFlutEm + 1.6) pin.ExpFlutuante(expFlut, (t - expFlutEm) / 1.6);
-            pin.Fixos(EmBriga && (t % 1.0) < 0.6, !Pet, t > armaduraAte);
+            pin.Fixos(EmBriga, !Pet, t > armaduraAte);
             pin.Barra(718, 872, 873, 886, Vida, 0, Vida < 0.995 && t % 7 < 6); pin.Barra(718, 872, 891, 902, Mana, 1, true);
             if (Pet) pin.Barra(1086, 1153, 915, 924, PetVida, 0, true);
             pin.ExpBarra(Exp);

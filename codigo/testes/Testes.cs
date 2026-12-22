@@ -20,9 +20,11 @@ namespace NvsHunting
         public static volatile bool NaFrente = true;   // o WoW de mentira está na frente? (falso = ele clicou em outra janela)
         public static readonly List<ushort> Teclas = new List<ushort>();
         public static Frame Tela() { return Fonte == null ? null : Fonte(); }
+        public static int Cliques;   // botão esquerdo
         public static void Tecla(Native.INPUT i)
         {
             if (i.type == 1 && (i.U.ki.dwFlags & 2) == 0) lock (Teclas) Teclas.Add(i.U.ki.wScan);
+            if (i.type == 0 && (i.U.mi.dwFlags & 2) != 0) Interlocked.Increment(ref Cliques);
         }
         public static bool Apertou(string k) { lock (Teclas) return Teclas.Contains((ushort)(Input.Scan(k) & 0xFF)); }
     }
@@ -61,6 +63,7 @@ namespace NvsHunting
                     case "telegram": Telegram(); break;
                     case "descanso": Descanso(); break;
                     case "chat": Chat(); break;
+                    case "combate": Combate(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -116,12 +119,12 @@ namespace NvsHunting
                 var placas = Vision.FindNameplates(f); Ok(placas.Count == int.Parse(c[8]), n + ": barras de mob " + placas.Count + " (na tela " + c[8] + ")");
                 double sc = Vision.BuffScore(f, new Bitmap(buff), 25); Sim(n, "buff", c[9], sc >= 0.6);   // ícone "novo": procura na fileira toda
                 bool lem = Vision.BuffScore(f, buff, 25) >= 0.6; Ok(lem == sc >= 0.6, n + ": com o lugar do ícone guardado a resposta do buff mudou para " + (lem ? "sim" : "não"));   // 4.60 (Regra 57)
-                Sim(n, "erro vermelho", c[10], Vision.ErrorText(f));
+                Sim(n, "erro vermelho", c[10], Vision.ErrorText(f)); Sim(n, "em combate", c[11], EmCombate(f));
                 Ok(!Vision.GameMenuOpen(f), n + ": viu o Menu do jogo aberto");
 
                 Action<string, object> d = (k, v) => dump.Add(n + "|" + k + "|" + Txt(v));
                 d("vida", vida); d("mana", mana); d("pet", pet); d("alvo", alvo); d("debuffs", deb); d("placas", placas); d("buff", sc);
-                foreach (var k in new[] { "XpLevelFill", "ChannelBar", "Casting", "TargetFramePresent", "TargetFrameReal", "TargetFriendly", "TargetGoneGreen", "TargetCorpseFrame", "TargetHasDebuff", "ErrorText", "CombatFlash", "GameMenuOpen", "TargetDebuffBoxes" })
+                foreach (var k in new[] { "XpLevelFill", "ChannelBar", "Casting", "TargetFramePresent", "TargetFrameReal", "TargetFriendly", "TargetGoneGreen", "TargetCorpseFrame", "TargetHasDebuff", "ErrorText", "CombatIcon", "GameMenuOpen", "TargetDebuffBoxes" })
                     d(k, Le(typeof(Vision), k, f));
                 d("niveis", placas.Select(p => Le(typeof(Vision), "PlateLevel", f, p)).ToArray());
                 d("rotulos", Enumerable.Range(0, 12).Select(i => (object)Vision.LabelRedCount(f, false, i)).ToArray());
@@ -157,6 +160,12 @@ namespace NvsHunting
                 var fa = Abrir(pAreia); var bxa = Vision.TargetDebuffBoxes(fa);
                 Ok(Vision.TargetDebuffCount(fa) == 3, "debuffs_areia: debuffs " + Vision.TargetDebuffCount(fa) + " (na tela 3)");
                 Ok(bxa.Count == 3 && bxa[0].X == 1186 && bxa[1].X == 1210 && bxa[2].X == 1234, "debuffs_areia: ícones em " + string.Join(" ", bxa.Select(r => r.X.ToString()).ToArray()) + " (na tela 1186 1210 1234)");
+            }
+            // 4.65 (Regra 68): as espadas do retrato também na areia e com o retrato novo do personagem (prints de 21/12)
+            foreach (var q in new[] { "debuffs_areia s", "pet_nivel50 s", "pedra_um n", "pedra_zero n", "areia_sem_alvo n" })
+            {
+                var pq = Path.Combine(pasta, q.Split(' ')[0] + ".png");
+                if (!File.Exists(pq)) Ok(false, "falta o quadro " + q.Split(' ')[0] + " (print de 21/12)"); else Sim(q.Split(' ')[0], "em combate", q.Split(' ')[1], EmCombate(Abrir(pq)));
             }
             // 4.53: no deserto a areia tem a cor da moldura dos botões — a fileira de cima (F1–F4, ALT+1–8) era achada em cima da de baixo e o
             // número da Pedra de Vida (ALT+7) era lido no botão errado. Prints de 21/12: 16:50 sem pedra (0) e 16:55 com pedra (1)
@@ -784,6 +793,89 @@ namespace NvsHunting
                     Ok(leu == "", "leitor de texto: sem poder gravar o PNG deu \"" + leu + "\" em vez de lista vazia");
                 }
                 finally { fOff.SetValue(null, eraOff); Environment.SetEnvironmentVariable("TMP", tmp); Environment.SetEnvironmentVariable("TEMP", tmp2); }
+            }
+            Palco.Fonte = null;
+        }
+
+        // ---------- 4.65: espadas do retrato (em combate), pet brigando sozinho e mob nas minhas costas ----------
+        static bool EmCombate(Frame f) { return Le(typeof(Vision), "CombatIcon", f) as bool? ?? (bool)Le(typeof(Vision), "CombatFlash", f); }   // até a 4.64 era o CombatFlash
+        static readonly Dictionary<string, Frame> abertos = new Dictionary<string, Frame>();
+        static Frame Briga(Frame fundo, bool espadas, double pet = 1, int mobX = 0, int mobY = 0, string aviso = null)   // as espadas, a barra do pet e uma barra de mob cheia, coladas em cima de um quadro
+        {
+            var px = (int[])fundo.Px.Clone(); int w = fundo.W;
+            Action<string, int, int, int, int, int, int> cola = (n, x, y, lx, ly, px0, py0) =>
+            {
+                Frame o; if (!abertos.TryGetValue(n, out o)) abertos[n] = o = Abrir(Path.Combine(dados, "quadros", n + ".png"));
+                for (int j = 0; j < ly; j++) Array.Copy(o.Px, (y + j) * w + x, px, (py0 + j) * w + px0, lx);
+            };
+            cola(espadas ? "canalizando_1" : "sem_mob_parado", 682, 888, 26, 24, 682, 888);
+            int x0 = fundo.X(Ref.PetBarLeft, Anchor.Center), x1 = fundo.X(Ref.PetBarRight, Anchor.Center), yb = fundo.Y(Ref.PetBarY), cheio = (int)Math.Round((x1 - x0 + 1) * pet);
+            for (int y = yb - 5; y <= yb + 5; y++) for (int x = x0; x <= x1; x++) px[y * w + x] = x - x0 < cheio ? Cor(30, 150, 20) : Cor(26, 20, 18);
+            if (mobX > 0) cola("areia_sem_alvo", 1200, 616, 158, 28, mobX - 67, mobY - 22);   // sem a areia de baixo da barra: num fundo de grama ela parecia a moldura amarela do alvo
+            var f = new Frame(w, fundo.H, px, 0, 0); if (aviso == null) return f;
+            using (var bm = f.Crop(0, 0, f.W, f.H)) using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(255, 30, 30)))
+            using (var fo = new Font("Arial", 19, FontStyle.Bold, GraphicsUnit.Pixel)) using (var sf = new StringFormat { Alignment = StringAlignment.Center })
+            { g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; g.DrawString(aviso, fo, br, f.X(960, Anchor.Center), f.Y(120), sf); return Frame.FromBitmap(bm, 0, 0); }
+        }
+        static void Combate()
+        {
+            List<string> log = null; Bot b = null; Func<string> diario = () => { lock (log) return " [" + string.Join(" | ", log.ToArray()) + "]"; };
+            var eu = Eu(0.60, 0.60); var parado = Briga(eu, false); var alvoCheio = Briga(Eu(0.60, 0.60, Alvo(1.0)), true);
+            // o bot inteiro, descansando com 60% de vida; a tela muda a partir do instante 0 e ele tem "limite" segundos
+            Func<Func<double, Frame>, double, Func<bool>, Action, double> caca = (tela, limite, ate, noZero) =>
+            {
+                b = BotParado(out log); Por(b, "state", RunState.Stopped);
+                var cf = (Config)Campo(b, "cfg"); cf.RestHpPct = 90; cf.RestManaPct = 80; cf.OnlyDefend = false; cf.AutoBuff = false; cf.KeyStone = "";
+                var ini = DateTime.MaxValue; Palco.Fonte = () => { var z = ini; return z == DateTime.MaxValue ? parado : tela((DateTime.Now - z).TotalSeconds); };
+                b.Start(); var fim = DateTime.Now.AddSeconds(25);
+                while (DateTime.Now < fim && !b.Step.StartsWith("Descansando")) Thread.Sleep(20);
+                Ok(b.Step.StartsWith("Descansando"), "combate: ele não começou a descansar (" + b.Step + ")" + diario()); Thread.Sleep(300);
+                lock (Palco.Teclas) Palco.Teclas.Clear(); Palco.Cliques = 0; if (noZero != null) noZero();
+                ini = DateTime.Now; while ((DateTime.Now - ini).TotalSeconds < limite && !ate()) Thread.Sleep(20);
+                double s = (DateTime.Now - ini).TotalSeconds; Por(b, "state", RunState.Stopped); ((Thread)Campo(b, "worker")).Join(3000); return s;
+            };
+            var comMob = Briga(eu, true, 1, 1046, 503); var semEspadas = Briga(eu, false, 1, 1046, 503); var mobLonge = Briga(eu, true, 1, 600, 330);
+            Func<Frame, int> mobs = f => Vision.FindNameplates(f).Count(n => !n.IsTarget && n.X1 - n.X0 + 1 >= 120);
+            Ok(mobs(comMob) == 1 && mobs(semEspadas) == 1 && mobs(mobLonge) == 1 && mobs(parado) == 0 && Math.Abs(Vision.PetHp(Briga(eu, true, 0.90)) - 0.90) < 0.03 && Vision.TargetFramePresent(alvoCheio) && Vision.TargetHp(alvoCheio) > 0.98,
+                "combate: os quadros do teste não servem");
+
+            // (Regra 68) as espadas acendem, ninguém perde vida e tem um mob de vida cheia colado em mim: é ele que está no pet — clica e luta
+            double s1 = caca(s => Palco.Cliques > 0 ? alvoCheio : comMob, 6, () => Palco.Apertou("4"), null);
+            Ok(Palco.Cliques > 0 && Palco.Apertou("4"), "pet brigando sozinho ao meu lado: em " + s1.ToString("0.0", Inv) + " s não atacou" + diario());
+            // o fim da MINHA luta: as espadas demoram até 3,5 s para apagar — não é briga nova, e sem espadas o mob ao lado também não tem nada comigo
+            caca(s => s < 3.4 ? comMob : semEspadas, 5.5, () => Palco.Cliques > 0, () => Por(b, "killAt", DateTime.Now));
+            Ok(Palco.Cliques == 0, "as espadas ainda acesas da luta que acabou: clicou num mob que não tem nada com a briga" + diario());
+            // em combate, mas o único mob à vista está longe: não vai nele
+            caca(s => mobLonge, 3, () => Palco.Cliques > 0, null);
+            Ok(Palco.Cliques == 0, "em combate e só um mob longe à vista: clicou nele" + diario());
+            // (Regra 67) o pet perde 1% a cada 1,5 s, sem mob na tela: procura quem bate nele
+            var pet = Enumerable.Range(0, 12).Select(i => Briga(eu, true, 1 - 0.015 * i)).ToArray();
+            double s2 = caca(s => pet[Math.Min(11, (int)(s / 1.8))], 11, () => Palco.Apertou("TAB"), null);
+            Ok(Palco.Apertou("TAB") && s2 > 3, "o pet perdendo vida devagar: em " + s2.ToString("0.0", Inv) + " s " + (Palco.Apertou("TAB") ? "já foi procurar" : "não foi ajudar") + diario());
+
+            // o WoW selecionou sozinho o mob da briga e ninguém perdeu vida ainda: bate nele, sem ESC
+            var mSel = typeof(Bot).GetMethod("FightSelected", BF); var mCap = typeof(Bot).GetMethod("Cap", BF);
+            b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); Por(b, "ownActionAt", DateTime.Now.AddMinutes(-5)); lock (Palco.Teclas) Palco.Teclas.Clear();
+            Palco.Fonte = () => parado; for (int i = 0; i < 3; i++) mCap.Invoke(b, null); Palco.Fonte = () => alvoCheio; var bb = b;
+            var fio = new Thread(() => { try { mSel.Invoke(bb, new object[] { alvoCheio }); } catch { } }) { IsBackground = true }; fio.Start();
+            for (int i = 0; i < 60 && !Palco.Apertou("4") && !Palco.Apertou("ESC"); i++) Thread.Sleep(50);
+            Ok(Palco.Apertou("4") && !Palco.Apertou("ESC"), "o WoW selecionou o mob da briga: " + (Palco.Apertou("ESC") ? "soltou com ESC" : "não atacou") + diario());
+            Por(b, "state", RunState.Stopped); fio.Join(3000);
+
+            // (Regra 70) "precisa estar à sua frente" com a barra do mob já no meio da tela = ele está nas minhas costas: meia-volta antes de qualquer outra coisa
+            var frente = Abrir(Path.Combine(dados, "quadros", "alvo_cheio_1.png")); var recusa = Briga(frente, true, 1, 0, 0, "O alvo precisa estar à sua frente."); var aceito = Briga(frente, true);
+            var tp = Vision.FindNameplates(recusa).FirstOrDefault(n => n.IsTarget);
+            Ok(Vision.ErrorText(recusa) && !Vision.ErrorText(aceito) && tp != null && Math.Abs(tp.FullCx - 960) < 60, "mob nas costas: os quadros do teste não servem");
+            var mFrente = typeof(Bot).GetMethod("FixFacing", BF); ushort e = (ushort)(Input.Scan("E") & 0xFF), quatro = (ushort)(Input.Scan("4") & 0xFF);
+            foreach (bool costas in new[] { true, false })   // falso = a recusa foi só de um instante e o rumo já estava certo: volta a ele em vez de ficar de costas
+            {
+                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); lock (Palco.Teclas) Palco.Teclas.Clear(); ushort q = (ushort)(Input.Scan("Q") & 0xFF); bool virou = false, voltou = false;
+                Palco.Fonte = () => { lock (Palco.Teclas) { int i = Palco.Teclas.LastIndexOf(quatro); virou = i > 0 && Palco.Teclas.IndexOf(e) >= 0 && Palco.Teclas.IndexOf(e) < i; voltou = virou && Palco.Teclas.IndexOf(q) >= 0 && Palco.Teclas.IndexOf(q) < i; } return (costas ? virou : voltou) ? aceito : recusa; };
+                bb = b; var ini = DateTime.Now; fio = new Thread(() => { try { mFrente.Invoke(bb, new object[] { null, "4" }); } catch { } }) { IsBackground = true }; fio.Start();
+                bool acabou = fio.Join(costas ? 6000 : 14000); double seg = (DateTime.Now - ini).TotalSeconds; ushort primeira; lock (Palco.Teclas) primeira = Palco.Teclas.FirstOrDefault(t => t == e || t == q || t == quatro);
+                if (costas) Ok(acabou && virou && primeira == e, "mob nas minhas costas: " + (primeira == quatro ? "apertou a magia de novo antes de virar" : "não resolveu") + " (" + seg.ToString("0.0", Inv) + " s)" + diario());
+                else Ok(acabou && voltou, "a meia-volta não serviu: não voltou ao rumo em que estava (" + seg.ToString("0.0", Inv) + " s)" + diario());
+                Por(b, "state", RunState.Stopped); fio.Join(3000);
             }
             Palco.Fonte = null;
         }

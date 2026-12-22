@@ -171,7 +171,7 @@ namespace NvsHunting
         Bitmap buffIcon;              // what the buff looks like
         Learning learn = Learning.Load();   // alcance, velocidade e ícones aprendidos jogando
         double rangeBase = double.NaN; // icon colour ratio of the opener with no out-of-range tint
-        DateTime lastCombatFlash = DateTime.MinValue, petMissingSince = DateTime.MaxValue, deadSince = DateTime.MaxValue, hpGoneSince = DateTime.MaxValue;
+        DateTime petMissingSince = DateTime.MaxValue, deadSince = DateTime.MaxValue, hpGoneSince = DateTime.MaxValue;
         DateTime nextBuffCheck = DateTime.MinValue, buffRetryAfter = DateTime.MinValue, petRetryAfter = DateTime.MinValue;
         bool buffOn = true;
         MapPos? home;
@@ -682,8 +682,21 @@ namespace NvsHunting
                 catch { }
             });
         }
-        bool InCombat { get { return (DateTime.Now - lastCombatFlash).TotalSeconds < 2.5; } }
-        // Atacado DE NOVO depois do último kill (vida sua ou do pet caindo agora). O "em combate" (faixa vermelha)
+        // 4.65 (Regra 68): em combate = as espadas do retrato acesas agora. swordsOffAt = última imagem em que elas estavam apagadas.
+        // litSince = desde quando estão acesas sem apagar nenhuma vez.
+        DateTime lastCombatAt = DateTime.MinValue, swordsOffAt = DateTime.MinValue, litSince = DateTime.MinValue, fightOverAt = DateTime.MinValue;
+        bool inFight;   // dentro do Attack (do 1º ataque até o loot)
+        bool InCombat { get { return lastCombatAt > swordsOffAt && (DateTime.Now - lastCombatAt).TotalSeconds < 3; } }
+        // 4.65 (Regras 67 e 68): espadas acesas sem nenhuma luta minha = tem um mob no pet (ou vindo em mim) que eu ainda não ataquei. Depois da morte do
+        // último mob elas levam de 0,5 a 3,5 s para apagar (152 mortes do vídeo de 17/12): só conta 4,5 s depois; se já tinham apagado, conta logo.
+        bool CombatNotMine(double litSec)
+        {
+            if (inFight || !InCombat || (DateTime.Now - litSince).TotalSeconds < litSec) return false;
+            var over = killAt > fightOverAt ? killAt : fightOverAt;
+            return swordsOffAt > over || (DateTime.Now - over).TotalSeconds > 4.5;
+        }
+        bool SilentCombat { get { return CombatNotMine(0.8); } }
+        // Atacado DE NOVO depois do último kill (vida sua ou do pet caindo agora). O "em combate" (espadas do retrato)
         // continua aceso uns segundos depois de todo kill e NÃO serve para decidir loot — bug de 05/12: o loot
         // parava logo no começo e ficava tudo para trás.
         // Loot primeiro mesmo com outro mob batendo (o loot com "Mover por clique" leva 1-3 s); só larga o loot
@@ -811,13 +824,14 @@ namespace NvsHunting
         void Sense(Frame f)
         {
             ScanCc(f);
-            if (Vision.CombatFlash(f)) lastCombatFlash = DateTime.Now;
+            if (Vision.CombatIcon(f)) { if (lastCombatAt <= swordsOffAt || (DateTime.Now - lastCombatAt).TotalSeconds > 3) litSince = DateTime.Now; lastCombatAt = DateTime.Now; }
+            else swordsOffAt = DateTime.Now;
             double pet = Vision.PetHp(f);
             if (pet >= 0)
             {
                 var now = DateTime.Now;
                 petHist.Add(new KeyValuePair<DateTime, double>(now, pet));
-                petHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 5);
+                petHist.RemoveAll(kv => (now - kv.Key).TotalSeconds > 12);
                 // pet perdendo vida = algo batendo nele: queda de 3% em até 5 s, confirmada em 2 leituras (histórico zera a cada morte de mob)
                 int n = petHist.Count;
                 // 06/12: 3% da barra do pet (~70 px) são só 2 px — com o número "514 / 555" em cima a leitura pode tremer isso.
@@ -825,7 +839,14 @@ namespace NvsHunting
                 // 3.22: print de 09/12 — com "1.038 / 1.038" em cima a barra cheia era lida como 73% e voltava a 100%: parecia
                 // o pet apanhando e o bot ia procurar quem atacou / largava o alvo. Leitura corrigida (Vision) e agora a queda
                 // precisa de 6% e de 3 leituras seguidas abaixo.
-                if (n >= 3 && petHist.Max(kv => kv.Value) - Math.Max(petHist[n - 1].Value, Math.Max(petHist[n - 2].Value, petHist[n - 3].Value)) >= 0.06) lastPetHit = now;
+                // 4.65 (Regra 67): um mob sozinho tira só 2–5% do pet a cada 5 s e passava batido (17 a 21/12: 7 descansos em que ele perdeu até 59%
+                // da vida sem ninguém ajudar). Em combate sem luta minha não é tremida da leitura: 4% em até 12 s já vale, a cada nova queda.
+                if (n >= 3)
+                {
+                    double low = Math.Max(petHist[n - 1].Value, Math.Max(petHist[n - 2].Value, petHist[n - 3].Value));
+                    if (petHist.Where(kv => (now - kv.Key).TotalSeconds <= 5).Max(kv => kv.Value) - low >= 0.06) lastPetHit = now;
+                    else if (n > 3 && SilentCombat && petHist.Max(kv => kv.Value) - low >= 0.04 && low < petHist.Take(n - 3).Min(kv => kv.Value) - 0.004) lastPetHit = now;
+                }
             }
             if (pet < 0) { if (petMissingSince == DateTime.MaxValue) petMissingSince = DateTime.Now; }
             else { petMissingSince = DateTime.MaxValue; if (pet > 0) { petNoShow = 0; petReagentWarned = false; } }
@@ -947,10 +968,11 @@ namespace NvsHunting
             return done;
         }
         // levei dano (eu ou o pet) depois de "since"? (meio segundo de folga para não contar o golpe que já vinha)
+        // 4.65: ou entrei em combate andando (as espadas acenderam depois de "since"): para antes de o mob chegar e de puxar outro
         bool HitSince(DateTime since)
         {
             var t = since.AddMilliseconds(500);
-            return (MeAttacked && lastMeHit > t) || (PetAttacked && lastPetHit > t);
+            return (MeAttacked && lastMeHit > t) || (PetAttacked && lastPetHit > t) || (swordsOffAt > since && SilentCombat);
         }
 
         void ClickAt(Point p, bool right, bool shift = false)
@@ -1031,7 +1053,7 @@ namespace NvsHunting
                     if (MeHitForSure || PetAttacked || DamagedPlate(f) != null) { AcquireAttacker(); continue; }
                     // 2.07: na rota, briga por perto (mob machucado perto, eu/pet em combate) vem antes de andar — bug de 07/12:
                     // ele seguia para o próximo ponto com mobs atrás, puxava mais e morria
-                    if (RouteActive && FightNearby(f)) { EngageNearby(f); continue; }
+                    if ((RouteActive || SilentCombat) && FightNearby(f)) { EngageNearby(f); continue; }
                     if (Idle(f)) continue;
                     if (routeReload)
                     {
@@ -2226,7 +2248,7 @@ namespace NvsHunting
                 if (i == 4) break;                       // voltou ao rumo inicial
                 Wait(900);                               // as plaquinhas aparecem depois de virar
                 var f = Cap();
-                if (MeAttacked || PetAttacked || DamagedPlate(f) != null) { nextLook = DateTime.Now.AddSeconds(25); return true; }
+                if (MeAttacked || PetAttacked || SilentCombat || DamagedPlate(f) != null) { nextLook = DateTime.Now.AddSeconds(25); return true; }
                 var np = PickNameplate(f);
                 if (np == null) np = PickNameplate(f, true);
                 bool far = np != null && PlateDist(f, np) > HuntRadius[2];   // 4.21
@@ -2408,14 +2430,27 @@ namespace NvsHunting
                 && !badSpots.Any(kv => kv.Value > DateTime.Now && Math.Abs(kv.Key.X - n.FullCx) < f.L(60) && Math.Abs(kv.Key.Y - n.Cy) < f.L(40)));
         }
 
+        // 4.65 (Regras 67 e 68): o mob da briga em que eu ainda não entrei: já perdendo vida e perto de mim (o pet luta do meu lado; no vídeo de 17/12 a
+        // plaquinha estava a 0,12, 0,17 e 0,18 da tela), ou de vida cheia e colado em mim. Fora disso não clica: pode não ter nada com a gente.
+        Nameplate SilentFoe(Frame f)
+        {
+            int full = f.L(Ref.NpWidth);
+            var av = Avoid; av.Inflate(f.L(70), f.L(20));
+            var plates = Vision.FindNameplates(f).Where(n => n.Cy > f.H * 0.22 && !av.Contains(Scr(f, n.FullCx, n.Cy))
+                && !badSpots.Any(kv => kv.Value > DateTime.Now && Math.Abs(kv.Key.X - n.FullCx) < f.L(60) && Math.Abs(kv.Key.Y - n.Cy) < f.L(40)))
+                .OrderBy(n => PlateDist(f, n)).ToList();
+            return plates.FirstOrDefault(n => n.X1 - n.X0 + 1 < full * 0.97 && PlateDist(f, n) < 0.25) ?? plates.FirstOrDefault(n => PlateDist(f, n) < NearMeDist);
+        }
+
         DateTime combatOnlySince = DateTime.MinValue;
         bool FightNearby(Frame f)
         {
             // 3.23: mob machucado perto só conta se é "nosso" (mexemos nele há pouco) ou se eu/o pet estamos apanhando — antes
             // qualquer mob machucado de outro jogador fazia o bot largar a rota e ir bater nele (sem descansar)
             if (MeAttacked || PetAttacked || (RecentlyOurs && NearDamagedPlate(f) != null)) { combatOnlySince = DateTime.MinValue; return true; }
-            if (!InCombat) { combatOnlySince = DateTime.MinValue; return false; }
-            // só a marca de combate, sem ninguém batendo nem mob machucado: espera ela sumir (no máximo 15 s — leitura errada não trava a rota)
+            if (!SilentCombat) { combatOnlySince = DateTime.MinValue; return false; }
+            // só a marca de combate, sem ninguém batendo nem mob machucado: procura o mob colado em mim (EngageNearby) e não anda nem puxa outro enquanto
+            // ela não some (no máximo 15 s — leitura errada não trava a caçada)
             if (combatOnlySince == DateTime.MinValue) combatOnlySince = DateTime.Now;
             return (DateTime.Now - combatOnlySince).TotalSeconds < 15;
         }
@@ -2424,13 +2459,19 @@ namespace NvsHunting
         void EngageNearby(Frame f)
         {
             Step = "Briga por perto — pegando o mob";
-            var hurt = (RecentlyOurs || MeAttacked || PetAttacked) ? NearDamagedPlate(f) : null;   // 3.23: não rouba mob de outro jogador
+            bool silent = !MeAttacked && !PetAttacked && SilentCombat;
+            var hurt = silent ? SilentFoe(f) : (RecentlyOurs || MeAttacked || PetAttacked) ? NearDamagedPlate(f) : null;   // 3.23: não rouba mob de outro jogador
             if (hurt != null)
             {
                 ClickAt(Scr(f, hurt.FullCx, hurt.Cy), false);
                 ParkMouse(f);
-                Wait(200);
-                if (HostileAlive(Cap())) { Log("Mob machucado perto de mim — atacando antes de seguir a rota", LogKind.Action); AttackCurrent(); return; }
+                for (int w = 0; w < 4; w++)
+                {
+                    Wait(200);
+                    if (!HostileAlive(Cap())) continue;
+                    Log(silent ? "Em combate sem eu ter atacado ninguém — este mob está no pet ou vindo em mim" : "Mob machucado perto de mim — atacando antes de seguir a rota", LogKind.Action);
+                    AttackCurrent(); return;
+                }
                 badSpots.Add(new KeyValuePair<Point, DateTime>(new Point(hurt.FullCx, hurt.Cy), DateTime.Now.AddSeconds(5)));
             }
             if ((MeAttacked || PetAttacked) && DateTime.Now >= nextTabNearby)
@@ -2630,7 +2671,7 @@ namespace NvsHunting
         {
             if (!HostileAlive(f)) return false;
             bool fullHp = Vision.TargetHp(f) >= 0.995;
-            return (!fullHp && RecentlyOurs) || (cfg.OnlyDefend && fullHp ? MeHitForSure || PetAttacked : MeAttacked || PetAttacked);
+            return (!fullHp && RecentlyOurs) || CombatNotMine(0.15) || (cfg.OnlyDefend && fullHp ? MeHitForSure || PetAttacked : MeAttacked || PetAttacked);
         }
         // Mob selecionado fora de uma luta: bate nele se está brigando com a gente, senão solta.
         // 4.58 (Regra 53; em 243 das 245 vezes que o bot disse "Já tenho um mob selecionado", de 14 a 21/12, o alvo sumiu 0,1 s depois): o WoW seleciona
@@ -2795,6 +2836,12 @@ namespace NvsHunting
         }
 
         void Attack(Point? plate, bool aggro)
+        {
+            bool outer = !inFight; var began = DateTime.Now; inFight = true;
+            try { AttackMob(plate, aggro); }
+            finally { if (outer) { inFight = false; fightOverAt = killAt >= began ? killAt : DateTime.Now; } }
+        }
+        void AttackMob(Point? plate, bool aggro)
         {
             ownActionAt = DateTime.Now;
             JoinXp(1500);   // 3.14b: a leitura do EXP do mob anterior termina antes (usa a base do chat)
@@ -3412,14 +3459,19 @@ namespace NvsHunting
             {
                 centerLiesUntil = DateTime.Now.AddSeconds(60);   // a câmera continua torta: por 1 min não confio no meio da tela
                 Log("O mob está no meio da tela mas o personagem não está virado para ele (câmera fora das costas) — giro até o WoW aceitar", LogKind.Warn);
-                tp = null;
             }
+            // 4.65 (Regra 70; de 14 a 21/12, 34 das 36 vezes): o WoW recusou com a plaquinha JÁ no meio da tela, sem eu ter virado nada = o mob está nas
+            // minhas costas. Antes eu dizia "de frente", apertava a mesma magia, esperava ~5 s o aviso sumir e só na recusa seguinte dava a meia-volta.
+            bool behind = !centerLied && tp != null && Math.Abs(tp.FullCx - f.W / 2) <= f.W * 0.04 && SideAngle(f, tp) == 0;
+            if (behind) Log("O mob já está no meio da tela e o WoW diz que não estou de frente — ele está nas minhas costas", LogKind.Info);
+            bool noPlate = centerLied || behind;
+            if (noPlate) tp = null;
             if (tp != null && SideTurn(f, tp, attackKey)) return;
-            f = Cap(); tp = centerLied ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+            f = Cap(); tp = noPlate ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             // 1.83: gira EM MALHA FECHADA pela plaquinha do alvo — vira, olha de novo, vira mais — até ela ficar no meio
             // da tela (antes: um giro calculado só, que ficava curto: "ele gira pouco para bater o 1").
             if (tp != null && CenterOnTarget(attackKey)) return;
-            f = Cap(); tp = centerLied ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
+            f = Cap(); tp = noPlate ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.03)
             {
                 // mob para um lado: vira o DOBRO do ângulo calculado (pedido de 06/12: "gira pouco, tem que ser o dobro")
@@ -3445,7 +3497,8 @@ namespace NvsHunting
             // 3.75 (12/12 16:14: "ele passou pelo mob, o mob o seguiu, bateu, e ele não virou para trás"): mob colado nas COSTAS
             // fica entre a câmera e o personagem — a plaquinha aparece no MEIO da tela. Plaquinha no meio + WoW dizendo
             // "precisa estar à sua frente" = mob atrás → 180° primeiro.
-            if (centerLied || (DateTime.Now - centerOkAt).TotalSeconds < 12) { tries.Remove(180); tries.Insert(0, 180); }
+            if (noPlate || (DateTime.Now - centerOkAt).TotalSeconds < 12) { tries.Remove(180); tries.Insert(0, 180); }
+            if (behind) tries.Insert(1, 0);   // 4.65: em 2 das 36 vezes a recusa foi só de um instante e o rumo já estava certo — a meia-volta não serviu: volta a ele
             int stepPer45 = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
             int cur = 0;
             if (sideTurned != 0) { TurnMs(-(int)Math.Round(sideTurned / cfg.TurnDegPerSec * 1000)); }   // volta ao rumo inicial antes da lista
@@ -3459,7 +3512,7 @@ namespace NvsHunting
                 if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
                 if (FacingOk())
                 {
-                    int w; facingWins.TryGetValue(deg, out w); facingWins[deg] = w + 1;
+                    int w; facingWins.TryGetValue(deg, out w); if (deg != 0) facingWins[deg] = w + 1;
                     cfg.FacingWins = string.Join(",", facingWins.Select(kv => kv.Key + ":" + kv.Value).ToArray()); cfg.Save();
                     Log("De frente pro mob (" + deg + "°)", LogKind.Good);
                     lastFaceAt = DateTime.Now;
@@ -6195,7 +6248,7 @@ namespace NvsHunting
             using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(dir, name), System.Drawing.Imaging.ImageFormat.Png);
             var plates = Vision.FindNameplates(f);
             return string.Format("Print salvo na Área de Trabalho: {0} — placas vistas: {1}, alvo {2:0}%, pet {3:0}%, combate {4}",
-                name, plates.Count, Math.Max(0, Vision.TargetHp(f)) * 100, Math.Max(0, Vision.PetHp(f)) * 100, Vision.CombatFlash(f) ? "sim" : "não");
+                name, plates.Count, Math.Max(0, Vision.TargetHp(f)) * 100, Math.Max(0, Vision.PetHp(f)) * 100, Vision.CombatIcon(f) ? "sim" : "não");
         }
 
         // ---------------- calibration (F8) ----------------
