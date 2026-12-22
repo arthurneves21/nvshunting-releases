@@ -15,6 +15,7 @@ namespace NvsHunting
         public readonly int[] Px;          // 0xAARRGGBB
         public readonly int OX, OY;        // client origin on screen
         public readonly double S;          // UI scale relative to the 1920x1080 reference
+        public long At; public int Sent;   // 4.61: quando foi tirada e quantas teclas já tinham saído (Bot.CapNow)
 
         public Frame(int w, int h, int[] px, int ox, int oy)
         {

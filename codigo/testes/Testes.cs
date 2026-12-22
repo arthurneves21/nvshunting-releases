@@ -247,6 +247,22 @@ namespace NvsHunting
         {
             List<string> log; Bot b = BotParado(out log);
 
+            // 4.61 (Regra 60): onde a pergunta é "como está agora?" serve a imagem que acabou de ser tirada — nunca uma de antes da última tecla ou mais velha que 25 ms
+            var agora = b.GetType().GetMethod("CapNow", BF);
+            if (agora != null)
+            {
+                var tira = b.GetType().GetMethod("Cap", BF); Palco.Fonte = () => new Frame(1920, 1080, new int[1920 * 1080], 0, 0);
+                bool reusou = false, tecla = true, velha = true; object x;
+                for (int i = 0; i < 8; i++)
+                {
+                    x = tira.Invoke(b, null); if (agora.Invoke(b, null) == x) reusou = true;
+                    x = tira.Invoke(b, null); Input.Up("F12"); if (agora.Invoke(b, null) == x) tecla = false;
+                    x = tira.Invoke(b, null); Thread.Sleep(45); if (agora.Invoke(b, null) == x) velha = false;
+                }
+                Ok(reusou, "imagem repetida: tirou outra cópia da tela logo depois da primeira"); Ok(tecla, "imagem repetida: usou uma imagem de antes da tecla"); Ok(velha, "imagem repetida: usou uma imagem velha");
+                b = BotParado(out log); lock (Palco.Teclas) Palco.Teclas.Clear();
+            }
+
             // 4.49 (Regra 27): o Drenar Alma pelo número de almas do addon. Com o máximo dele (16) não drena; com 1 a menos drena, a não ser
             // que o último Drenar tenha sido há menos de 20 s; queda grande de repente não vale na hora; addon antigo com o número do pet
             // ilegível, ou o addon sem saber = não drena às cegas

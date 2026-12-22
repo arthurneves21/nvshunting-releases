@@ -78,7 +78,9 @@ namespace NvsHunting
     // The WoW window (client area) currently in the foreground.
     static class Wow
     {
-        static readonly Dictionary<uint, bool> isWow = new Dictionary<uint, bool>();
+        // 4.61 (Regra 59): processo + janela → é o WoW? Guardava só pelo número do processo, e o Windows dá o mesmo número a outro programa depois: com o app
+        // aberto por dias, o WoW reaberto podia ficar como "não é o WoW" até fechar o app, ou outra janela passar por WoW e receber as teclas.
+        static readonly Dictionary<long, bool> isWow = new Dictionary<long, bool>();
 
         // Algum processo do WoW aberto? (para saber se o jogo fechou/caiu)
         public static bool Running()
@@ -121,14 +123,14 @@ namespace NvsHunting
             IntPtr h = Native.GetForegroundWindow();
             if (h == IntPtr.Zero) return IntPtr.Zero;
             uint pid; Native.GetWindowThreadProcessId(h, out pid);
-            bool ok;
+            long key = (long)pid << 32 | (uint)h.ToInt64(); bool ok;
             lock (isWow)
             {
-                if (!isWow.TryGetValue(pid, out ok))
+                if (!isWow.TryGetValue(key, out ok))
                 {
                     try { ok = IsGame(Process.GetProcessById((int)pid).ProcessName); }
-                    catch { ok = false; }
-                    isWow[pid] = ok;
+                    catch { return IntPtr.Zero; }   // não deu para perguntar agora: não guarda
+                    isWow[key] = ok;
                 }
             }
             return ok ? h : IntPtr.Zero;
@@ -213,6 +215,7 @@ namespace NvsHunting
         const ushort EXT = 0x8000;   // marca interna: tecla estendida (setas)
         const uint MOUSE_MOVE = 1, LDOWN = 2, LUP = 4, RDOWN = 8, RUP = 16;
 
+        public static int Sent;   // 4.61 (Regra 60): teclas e mouse que já saíram — imagem tirada antes da última não serve para "agora" (Bot.CapNow)
         static readonly HashSet<ushort> held = new HashSet<ushort>();
         static readonly object gate = new object();
 
@@ -271,6 +274,7 @@ namespace NvsHunting
             var i = new Native.INPUT { type = INPUT_KEYBOARD };
             uint ext = (scan & EXT) != 0 ? KEYEVENTF_EXTENDEDKEY : 0;
             i.U.ki = new Native.KEYBDINPUT { wScan = (ushort)(scan & 0xFF), dwFlags = KEYEVENTF_SCANCODE | ext | (up ? KEYEVENTF_KEYUP : 0) };
+            System.Threading.Interlocked.Increment(ref Sent);
             Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT)));
         }
 
@@ -278,6 +282,7 @@ namespace NvsHunting
         {
             var i = new Native.INPUT { type = INPUT_MOUSE };
             i.U.mi = new Native.MOUSEINPUT { dx = dx, dy = dy, dwFlags = flags };
+            System.Threading.Interlocked.Increment(ref Sent);
             Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT)));
         }
 
