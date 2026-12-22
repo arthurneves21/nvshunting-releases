@@ -1200,7 +1200,7 @@ namespace NvsHunting
             else if (rangeKeySlot < 0) Log("Nenhuma tecla de ataque está nas barras (1–0, -, =, F1–F4, ALT+1–8): checagem de alcance desligada.", LogKind.Warn);
             Log("Aprendizado: " + learn.Summary(), LogKind.Info);
 
-            journal.Clear(); lootPending = 0; lootSeen = null; tooFar.Clear();
+            journal.Clear(); lootPending = 0; lootChatBase = null; tooFar.Clear();
             LoadLearned();
             if (cfg.TurnCalibrated != DateTime.Now.ToString("yyyy-MM-dd")) CalibrateTurn();
             if (!WinOcr.Available) Log("OCR do Windows indisponível (" + WinOcr.Error + "): contagem de EXP desligada.", LogKind.Warn);
@@ -1271,7 +1271,7 @@ namespace NvsHunting
             else ok.Add("pet " + (int)Math.Round(pet * 100) + "%");
             if (Vision.XpLevelFill(f) < 0) Log("Checagem: não acho a barra roxa de EXP — a previsão de nível fica desligada.", LogKind.Info);
             else ok.Add("barra de EXP");
-            if (GameText.InkCount(GameText.ChatInk(f)) < 40) { bad++; Log("Checagem: o chat \"Saque / Negociar\" (embaixo à direita) está vazio ou fora do lugar — sem ele EXP e loot não são contados.", LogKind.Warn); }
+            if (GameText.ChatLit(f) < 40) { bad++; Log("Checagem: o chat \"Saque / Negociar\" (embaixo à direita) está vazio ou fora do lugar — sem ele EXP e loot não são contados.", LogKind.Warn); }
             else ok.Add("chat de saque");
             if (HasPos && !home.HasValue) Log("Checagem: não consegui ler as coordenadas embaixo do minimapa — a volta pelo mapa fica desligada.", LogKind.Warn);
             else if (home.HasValue) ok.Add("coordenadas");
@@ -5550,6 +5550,18 @@ namespace NvsHunting
             if (fromChat && n > 0) lock (recentGains) { recentGains.Add(n); if (recentGains.Count > 10) recentGains.RemoveAt(0); }
         }
 
+        // 4.64 (Regra 69; logs de 11 a 21/12): enquanto sobe, o número roxo às vezes sai cortado ("19" no lugar de 190) ou com um
+        // dígito trocado ("584" no lugar de 184). Bem longe do de costume = só vale se a olhada seguinte der o mesmo número.
+        int xpDoubt;
+        int FloatXp(Frame f)
+        {
+            int n = GameText.ReadFloatXp(f), usual = 0;
+            if (n <= 0) return 0;
+            lock (recentGains) if (recentGains.Count > 0) usual = recentGains.OrderBy(x => x).ElementAt(recentGains.Count / 2);
+            if (usual == 0 || (n >= usual * 0.45 && n <= usual * 2.6) || n == xpDoubt) { xpDoubt = 0; return n; }
+            xpDoubt = n; return 0;
+        }
+
         // 1.80: rede de segurança pelo "EXP: 139" roxo que sobe do mob morto (print do usuário de 06/12).
         // A cada volta do laço: se esse texto aparece e nenhum kill foi contado nos últimos 6 s, o mob morreu sem o bot
         // perceber pela luta (alvo sumiu, pet matou, etc.) → conta o mob e o EXP lido.
@@ -5557,7 +5569,7 @@ namespace NvsHunting
         void CatchMissedKill(Frame f)
         {
             if ((DateTime.Now - killAt).TotalSeconds < 6 || (DateTime.Now - floatXpUsedAt).TotalSeconds < 6) return;
-            int n = GameText.ReadFloatXp(f);
+            int n = FloatXp(f);
             if (n <= 0) return;
             floatXpUsedAt = DateTime.Now;
             Kills++; LastProgress = DateTime.Now; killAt = DateTime.Now;
@@ -5614,7 +5626,7 @@ namespace NvsHunting
                 var f = Cap();
                 var now = GameText.ChatInk(f);
                 // 1º: o "EXP: 139" roxo grande em cima do personagem (06/12) — número exato, sem nada por cima
-                int fx = GameText.ReadFloatXp(f);
+                int fx = FloatXp(f);
                 if (fx > 0)
                 {
                     killGaveXp = true; floatXpUsedAt = DateTime.Now;
@@ -5654,8 +5666,7 @@ namespace NvsHunting
 
         int lootPending;                 // corpses left behind because another mob attacked
         DateTime killAt = DateTime.MinValue;
-        bool[][] lootChatBase;           // chat no começo do loot: saque novo = o chat rolou com linha amarela/verde
-        List<string> lootSeen;           // loot lines already in the chat
+        bool[][] lootChatBase;           // chat na olhada anterior do loot: saque novo = o chat rolou com linha amarela/verde
 
         bool LootAppeared(int waitMs)
         {
@@ -5669,27 +5680,31 @@ namespace NvsHunting
             return false;
         }
 
-        // Confere uma vez (sem esperar) se entrou saque no chat.
+        // Confere uma vez (sem esperar) se entrou saque no chat: o chat rolou e as linhas novas têm cor de saque (funciona com linhas iguais
+        // e com loot só de itens). Se a cor não disser, lê o texto amarelo dessas linhas novas.
+        // 4.64 (Regra 65): o texto era lido no chat INTEIRO e comparado com a leitura do começo da caçada — a linha de dinheiro do mob ANTERIOR
+        // contava como loot deste ~0,4 s depois do F, com ele ainda andando: o passo seguinte cancelava a ida e o loot ficava para trás
+        // (logs de 10 a 14/12: 1.472 de 2.986 confirmações eram assim).
         bool LootNow()
         {
             if (!WinOcr.Available) return false;
+            var f = CapNow(); var now = GameText.ChatInk(f); var was = lootChatBase;
+            if (now == null) return false;
+            // a comparação é sempre com a olhada ANTERIOR: assim uma linha velha que some (~2 min depois de entrar) não se mistura com uma que chega
+            lootChatBase = now;
+            if (was == null) return false;
+            double c0; int sc = GameText.ChatScroll(was, now, out c0);
+            if (sc == 0 || sc == -2) return false;                 // nada entrou, ou não dá para saber: não digo que pegou
+            int from = sc > 0 ? now.Length - sc : 0;
+            string what = GameText.LootInk(f, from) > 15 ? "Loot pego" : null;
+            if (what == null)
             {
-                var f = CapNow();
-                // 1) o chat rolou e as linhas novas têm cor de saque (funciona com linhas iguais e com loot só de itens)
-                if (lootChatBase != null)
-                {
-                    var now = GameText.ChatInk(f);
-                    double c0; int sc = GameText.ChatScroll(lootChatBase, now, out c0);
-                    if (sc != 0 && GameText.LootInk(f, sc > 0 ? now.Length - sc - 2 : 0) > 15)
-                    { lootChatBase = now; lootConfirmed = true; LastProgress = DateTime.Now; Log("Loot pego", LogKind.Good); return true; }
-                }
-                // 2) jeito antigo: texto amarelo novo
-                var cur = GameText.ReadLootLines(f);
-                var got = lootSeen == null ? new List<string>() : GameText.NewLines(lootSeen, cur);
-                if (cur.Count > 0 || lootSeen == null) lootSeen = cur;
-                if (got.Count > 0) { lootChatBase = GameText.ChatInk(f); lootConfirmed = true; LastProgress = DateTime.Now; Log("Loot: " + string.Join(" · ", got.Select(GameText.ShortLoot)), LogKind.Good); return true; }
+                var got = GameText.ReadLootLines(f, from - 2);
+                if (got.Count == 0) return false;
+                what = "Loot: " + string.Join(" · ", got.Select(GameText.ShortLoot));
             }
-            return false;
+            lootConfirmed = true; LastProgress = DateTime.Now; Log(what, LogKind.Good);
+            return true;
         }
 
         // Loot right after a kill. Tries, in order, checking the chat ("Você saqueia…") after each:
@@ -6041,13 +6056,12 @@ namespace NvsHunting
         {
             var f = Cap(); var now = GameText.ChatInk(f);
             double c0; int sc = GameText.ChatScroll(before, now, out c0);
-            if (sc > 0 && GameText.LootInk(f, now.Length - sc - 2) > 15) { lootConfirmed = true; Log("Loot pego (conferido no chat)", LogKind.Good); return true; }
+            if ((sc > 0 || sc == -1) && GameText.LootInk(f, sc > 0 ? now.Length - sc : 0) > 15) { lootConfirmed = true; Log("Loot pego (conferido no chat)", LogKind.Good); return true; }
             return false;
         }
 
         void LootInner(Point? plate)
         {
-            if (WinOcr.Available && lootSeen == null) lootSeen = GameText.ReadLootLines(Cap());
             lootChatBase = GameText.ChatInk(CapNow());
             // Só deixa o loot para depois se OUTRO mob está batendo: vida (sua ou do pet) caindo depois do kill.
             // Antes usava "em combate", que continua aceso uns segundos depois de todo kill — o loot era adiado
@@ -6150,6 +6164,7 @@ namespace NvsHunting
         {
             Log("Procurando loot que ficou para trás (" + lootPending + ")", LogKind.Action);
             int found = 0;
+            lootChatBase = GameText.ChatInk(Cap());   // 4.64: compara com o chat de agora, não com o do último corpo
             // 1º: G (último inimigo = o corpo) + F, que com "Mover por clique" anda até ele
             if (!string.IsNullOrEmpty(cfg.LastTargetKey) && cfg.ClickMoveLoot)
             {

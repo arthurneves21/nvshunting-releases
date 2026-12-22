@@ -393,7 +393,7 @@ namespace NvsHunting
         public static Rectangle ChatInkRect(Frame f)
         {
             var r = ChatRect(f);
-            return Rectangle.FromLTRB(r.Left, r.Top, Math.Min(r.Right, f.X(Ref.ChatInkX1, Anchor.Right)), r.Bottom);
+            return Rectangle.FromLTRB(r.Left, r.Top, Math.Min(r.Right, f.X(Ref.ChatInkX1, Anchor.Right)), Math.Min(r.Bottom, f.Y(Ref.ChatInkY1)));
         }
 
         public static Rectangle ChatRect(Frame f)
@@ -401,7 +401,11 @@ namespace NvsHunting
             return Rectangle.FromLTRB(f.X(Ref.ChatX0, Anchor.Right), f.Y(Ref.ChatY0), f.X(Ref.ChatX1, Anchor.Right), Math.Min(f.H, f.Y(Ref.ChatY1)));
         }
 
-        // Text pixels of the chat box (any bright colour), one bool[] per row.
+        // Letras do chat, uma fileira de bool por linha de pixels.
+        // 4.64 (Regra 65): por COR, não por brilho. Com "brilho > 115" a areia atrás do chat transparente contava como letra (92–97% da
+        // área nas fotos do deserto) e a grama que mexe atrás dele mudava o mapa: parecia linha nova. Medido nas fotos: verde do saque
+        // (0,150,0), lilás da EXP (105,105,235), amarelo do dinheiro (190,190,0), item branco/cinza (157,157,157) — a areia (150,112,83)
+        // e a grama (26,54,10) não passam em nenhuma.
         public static bool[][] ChatInk(Frame f)
         {
             if (f == null) return null;
@@ -410,13 +414,26 @@ namespace NvsHunting
             for (int y = 0; y < r.Height; y++)
             {
                 m[y] = new bool[r.Width];
-                for (int x = 0; x < r.Width; x++)
-                {
-                    int c = f.Get(r.X + x, r.Y + y);
-                    m[y][x] = Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))) > 115;
-                }
+                for (int x = 0; x < r.Width; x++) m[y][x] = ChatLetter(f.Get(r.X + x, r.Y + y));
             }
             return m;
+        }
+
+        static bool ChatLetter(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c), lo = Math.Min(r, Math.Min(g, b)), hi = Math.Max(r, Math.Max(g, b));
+            return g - Math.Max(r, b) >= 60 || b - Math.Max(r, g) >= 60 || ChatYellow(c) || (lo >= 125 && hi - lo <= 25);
+        }
+
+        static bool ChatYellow(int c) { return Frame.R(c) > 140 && Frame.G(c) > 140 && Frame.B(c) < 70; }
+
+        // Pontos claros na área do chat (só a Checagem do começo usa: chat apagado ou em outro lugar).
+        public static int ChatLit(Frame f)
+        {
+            if (f == null) return 0;
+            var r = ChatRect(f); int n = 0, x1 = Math.Min(r.Right, f.X(Ref.ChatInkX1, Anchor.Right));
+            for (int y = r.Top; y < r.Bottom; y++) for (int x = r.Left; x < x1; x++) { int c = f.Get(x, y); if (Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))) > 115) n++; }
+            return n;
         }
 
         public static int InkCount(bool[][] m)
@@ -426,40 +443,52 @@ namespace NvsHunting
             return n;
         }
 
-        // How many pixel rows the chat scrolled up between `before` and `now`.
-        //  0  = nothing new;  -1 = cannot tell (different size / baseline empty → treat all as new).
-        // Works even when every line says the same thing ("... morre, você ganha 83 de experiência"),
-        // which is what broke the text comparison.
+        // Quantas fileiras de pixels o chat subiu entre "before" e "now".
+        //  0 = não entrou nada; -1 = o chat estava vazio: tudo o que está nele agora é novo; -2 = não parece com o de antes (coberto,
+        //  ou as linhas trocaram todas): não dá para saber o que entrou.
+        // Funciona mesmo quando toda linha diz a mesma coisa ("... morre, você ganha 83 de experiência").
+        // 4.64 (Regra 65, vídeo de 17/12: 8:27:29, 8:49:05, 9:25:45 e 10:22:08 "Loot pego" sem nada ter entrado): antes somava toda diferença
+        // entre as duas fotos e, se "nada mudou" passasse de 3%, devolvia -1 = "tudo é novo" — bastava o fundo mexer ou uma linha velha
+        // sumir (o WoW apaga cada linha depois de um tempo). Agora conta só LETRA DE AGORA que não estava lá antes, e vale o melhor encaixe.
         public static int ChatScroll(bool[][] before, bool[][] now, out double cost0)
         {
             cost0 = 1;
             if (before == null || now == null || before.Length != now.Length || before.Length < 30) return -1;
             if (InkCount(before) < 40) return -1;
-            int h = now.Length;
-            double best = double.MaxValue; var costs = new double[h];
-            for (int s = 0; s < h - 20; s++)
+            int h = now.Length; double best = 0.25;                // mais de 1/4 das letras sem par = não é esse o encaixe
+            var cost = new double[h]; var ink = new int[h][];
+            for (int y = 0; y < h; y++) { var l = new List<int>(); for (int x = 0; x < now[y].Length; x++) if (now[y][x]) l.Add(x); ink[y] = l.ToArray(); }
+            for (int s = 0; s < h; s++)
             {
-                long xor = 0, or = 0;
+                int all = 0, fresh = 0; cost[s] = 1;
                 for (int y = 0; y + s < h; y++)
                 {
-                    bool[] a = now[y], b = before[y + s];
-                    for (int x = 0; x < a.Length; x++) { if (a[x] != b[x]) xor++; if (a[x] || b[x]) or++; }
+                    var b = before[y + s]; all += ink[y].Length;
+                    foreach (int x in ink[y]) if (x >= b.Length || !b[x]) fresh++;
                 }
-                costs[s] = or == 0 ? 1 : (double)xor / or;
-                if (costs[s] < best) best = costs[s];
+                if (all < 40) continue;                             // quase sem letra nesse encaixe: não prova nada
+                cost[s] = (double)fresh / all;
+                if (cost[s] < best) best = cost[s];
             }
-            cost0 = costs[0];
-            if (cost0 <= 0.03) return 0;
-            for (int s = 1; s < h - 20; s++) if (costs[s] <= best + 0.02) return s;
-            return -1;
+            cost0 = cost[0];
+            if (best >= 0.25) return -2;
+            // empate = o MENOR deslocamento: num deslocamento grande só a linha de cima fica para comparar, e "Corredor morre, você ganha 192"
+            // encaixa em qualquer outra linha parecida (vídeo de 17/12: em 8 das 152 mortes davam 3 linhas novas sem nada ter entrado).
+            // Até 0,10 é a mesma linha (nas fotos dele a mesma linha com outro fundo deixa até 0,07; dois saques diferentes, 0,17 ou mais).
+            double same = Math.Max(0.10, best + 0.05);
+            for (int s = 0; s < h; s++) if (cost[s] <= same) return s;
+            return -2;
         }
 
         // Yellow loot lines of the combat-log chat ("Você saqueia ...", "Você recebe saque: ...").
-        public static List<string> ReadLootLines(Frame f)
+        // fromRow > 0: só as linhas do chat dessa fileira para baixo (as que acabaram de entrar).
+        public static List<string> ReadLootLines(Frame f) { return ReadLootLines(f, -1); }
+        public static List<string> ReadLootLines(Frame f, int fromRow)
         {
             var res = new List<string>();
             if (f == null || !WinOcr.Available) return res;
-            var r = Rectangle.FromLTRB(f.X(Ref.ChatX0, Anchor.Right), f.Y(Ref.ChatY0), f.X(Ref.ChatX1, Anchor.Right), Math.Min(f.H, f.Y(Ref.ChatY1)));
+            var r = ChatRect(f);
+            if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
             using (var bmp = WinOcr.Prepare(f, r, c =>
             {
                 int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
@@ -488,15 +517,17 @@ namespace NvsHunting
 
         // Pixels com cor de saque no chat a partir de uma linha: amarelo das moedas (~190,190,0) e verde de
         // "Você recebe o saque:" (~50,155,50) — medidos no print de 29/11.
+        // 4.64 (Regra 65): "Você cria: [Estilhaço de Alma]" (Drenar Alma) tem o mesmo verde e contava como loot. Ele acaba em x = 1498;
+        // "Você recebe o saque:" vai até 1553 — o verde só conta depois de onde o "Você cria:" termina.
         public static int LootInk(Frame f, int fromRow)
         {
             var r = ChatInkRect(f);
-            int n = 0;
+            int n = 0, x0 = f.X(Ref.ChatLootX, Anchor.Right) - r.X;
             for (int y = Math.Max(0, fromRow); y < r.Height; y++)
                 for (int x = 0; x < r.Width; x++)
                 {
                     int c = f.Get(r.X + x, r.Y + y), R = Frame.R(c), G = Frame.G(c), B = Frame.B(c);
-                    if ((R > 140 && G > 140 && B < 70) || (G > 130 && R < 115 && B < 115 && G > R + 50)) n++;
+                    if (ChatYellow(c) || (x >= x0 && G > 130 && R < 115 && B < 115 && G > R + 50)) n++;
                 }
             return n;
         }
@@ -518,11 +549,13 @@ namespace NvsHunting
         // transparente (~90,110,40) virava sujeira (0,2). Agora cada cor de texto do chat tem a sua regra:
         // amarelo do dinheiro (200,200,0), verde do saque (0,140,0), branco do item, azul-lilás da EXP (85,85,200);
         // a grama/terra não passa em nenhuma (medido no print de 05/12).
+        // 4.64 (Regra 66): em cima da areia clara a letra verde é mais fina e saía cortada ("Vooê reoeoe o saqJe"): 1 de 8 linhas de saque lida
+        // nas fotos do deserto, e o "Saque: N item(ns)" só contava 1 em cada 4. Com 35 no lugar de 55: 8 de 8 (a grama das fotos dá 28).
         public static double ChatTextInk(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
             double yellow = (Math.Min(r, g) - b - 60) / 60.0;
-            double green = (g - Math.Max(r, b) - 55) / 50.0;
+            double green = (g - Math.Max(r, b) - 35) / 50.0;
             double white = (Math.Min(r, Math.Min(g, b)) - 110) / 60.0;
             double blue = (b - Math.Max(r, g) - 45) / 50.0;
             return Math.Max(Math.Max(yellow, green), Math.Max(white, blue));
@@ -531,13 +564,14 @@ namespace NvsHunting
         // "Você saqueia 1 de Prata, 33 de Cobre." → cobre total (1 ouro = 100 prata = 10000 cobre).
         public static long ParseMoney(string line)
         {
-            if (line.IndexOf("saqueia", StringComparison.OrdinalIgnoreCase) < 0 && line.IndexOf("parte", StringComparison.OrdinalIgnoreCase) < 0) return 0;
+            // 4.64: "saq" basta — o "saqueia" sai muitas vezes como "saqueta" (logs de 14/12) e o dinheiro não era somado
+            if (line.IndexOf("saq", StringComparison.OrdinalIgnoreCase) < 0 && line.IndexOf("parte", StringComparison.OrdinalIgnoreCase) < 0) return 0;
             long total = 0;
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(line, @"(\d+)\s*de\s*(ouro|prata|cobre)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(line, @"(\d+)\s*de\s*(ouro|p\w{0,3}ta|c\w)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))   // "Plata", "Pçata", "Cobte", "Cure"
             {
                 long n = long.Parse(m.Groups[1].Value);
                 string u = m.Groups[2].Value.ToLowerInvariant();
-                total += u == "ouro" ? n * 10000 : u == "prata" ? n * 100 : n;
+                total += u == "ouro" ? n * 10000 : u[0] == 'p' ? n * 100 : n;
             }
             return total;
         }
@@ -545,7 +579,8 @@ namespace NvsHunting
         // "Você recebe o saque: [Linho]x2." → 2 itens; 0 se não for linha de item saqueado.
         public static int ParseItems(string line)
         {
-            var m = System.Text.RegularExpressions.Regex.Match(line, @"recebe\s*(o\s*)?saque\s*:?(.*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            // 4.64: aceita "reoeoe o saqJe", "reoebe o saque" (letra fina em cima da areia)
+            var m = System.Text.RegularExpressions.Regex.Match(line, @"re\w{2,5}\s*(o\s*)?saq\w{1,3}\s*:?(.*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (!m.Success) return 0;
             var q = System.Text.RegularExpressions.Regex.Match(m.Groups[2].Value, @"[x×]\s*(\d+)\s*\.?\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             int n; return q.Success && int.TryParse(q.Groups[1].Value, out n) && n > 0 && n < 1000 ? n : 1;
@@ -559,43 +594,6 @@ namespace NvsHunting
                 if (i >= 0) return line.Substring(i + p.Length).Trim().TrimEnd('.');
             }
             return line;
-        }
-
-        static string Norm(string s)
-        {
-            var sb = new System.Text.StringBuilder();
-            foreach (char ch in s.ToLowerInvariant()) if (char.IsLetterOrDigit(ch)) sb.Append(ch);
-            return sb.ToString();
-        }
-
-        static bool Same(string a, string b)
-        {
-            a = Norm(a); b = Norm(b);
-            if (a == b) return true;
-            if (ParseXp(a) != ParseXp(b)) return false;
-            int n = Math.Max(a.Length, b.Length); if (n == 0) return true;
-            var d = new int[a.Length + 1, b.Length + 1];
-            for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
-            for (int j = 0; j <= b.Length; j++) d[0, j] = j;
-            for (int i = 1; i <= a.Length; i++)
-                for (int j = 1; j <= b.Length; j++)
-                    d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
-            return d[a.Length, b.Length] <= 0.2 * n;
-        }
-
-        // Lines of `cur` that were appended after `prev` (the chat scrolls up).
-        public static List<string> NewLines(List<string> prev, List<string> cur)
-        {
-            int n = prev.Count, m = cur.Count;
-            for (int k = Math.Min(n, m); k > 0; k--)
-            {
-                bool match = true;
-                for (int i = 0; i < k && match; i++) match = Same(prev[n - k + i], cur[i]);
-                if (match) return cur.GetRange(k, m - k);
-            }
-            // no overlap: with history, trust only the newest line; without history, all lines are new
-            if (n > 0 && m > 0) return cur.GetRange(m - 1, 1);
-            return new List<string>(cur);
         }
     }
 }

@@ -60,6 +60,7 @@ namespace NvsHunting
                     case "luta2": Luta(false); break;
                     case "telegram": Telegram(); break;
                     case "descanso": Descanso(); break;
+                    case "chat": Chat(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -131,6 +132,7 @@ namespace NvsHunting
                 if (mAlmas != null) { int al = (int)mAlmas.Invoke(null, new object[] { f }); Ok(al == -2, n + ": o farol antigo deu almas = " + al); }
                 d("nome do alvo", Le(typeof(GameText), "ReadTargetName", f)); d("coordenadas", Le(typeof(GameText), "ReadCoords", f));
                 d("saque", Le(typeof(GameText), "ReadLootLines", f)); d("texto do erro", Le(typeof(GameText), "ReadErrorText", f));
+                d("itens do chat", ((List<string>)Le(typeof(GameText), "ReadChatLines", f, -1)).Sum(x => GameText.ParseItems(x))); d("EXP do chat", Le(typeof(GameText), "ReadXpLines", f));
             }
             // 4.51 (Regra 29): print de 21/12 com o pet no nível 50 ("2.025 / 2.025" cobre o começo da barra) = vida cheia; o mesmo quadro
             // com a grama do lado no lugar do quadro do pet = sem pet (-1), para a leitura nova não ver pet na grama
@@ -253,6 +255,7 @@ namespace NvsHunting
             if (agora != null)
             {
                 var tira = b.GetType().GetMethod("Cap", BF); Palco.Fonte = () => new Frame(1920, 1080, new int[1920 * 1080], 0, 0);
+                Por(b, "mainCap", true);   // tela preta = sem barra de vida: com o PC ocupado passava de 2,5 s e o bot se dava por morto no meio do teste
                 bool reusou = false, tecla = true, velha = true; object x;
                 for (int i = 0; i < 8; i++)
                 {
@@ -274,7 +277,7 @@ namespace NvsHunting
                     Ok(economizou, "clique: tirou outra cópia da tela com uma recém-tirada na mão"); Ok(tirouOutra, "clique: conferiu o Menu do jogo numa imagem de antes da tecla");
                     Por(b, "worker", null);
                 }
-                b = BotParado(out log); lock (Palco.Teclas) Palco.Teclas.Clear();
+                Por(b, "mainCap", false); b = BotParado(out log); lock (Palco.Teclas) Palco.Teclas.Clear();
             }
 
             // 4.49 (Regra 27): o Drenar Alma pelo número de almas do addon. Com o máximo dele (16) não drena; com 1 a menos drena, a não ser
@@ -513,6 +516,91 @@ namespace NvsHunting
                 int x0 = fundo.X(Ref.CastBarLeft, Anchor.Center), x1 = fundo.X(Ref.CastBarRight, Anchor.Center);
                 g.FillRectangle(br, x0, fundo.Y(Ref.CastBarY) - 5, (int)((x1 - x0) * 0.6), 11); return Frame.FromBitmap(bm, 0, 0);
             }
+        }
+
+        // ---------- chat do saque: letras tiradas dos prints dele, coladas em cima de um fundo que anda, como na caçada ----------
+        const int ChX = 1445, ChY = 840, ChW = 335, ChH = 218;
+        static List<int[]> LinhaChat(Frame f, int topo, bool amarela = false)   // uma linha do print: letra + sombra = o que se afasta do fundo dela
+        {
+            var r = new List<int[]>(); Func<Func<int, int>, int> med = c => Enumerable.Range(ChX, ChW).Select(x => c(f.Get(x, topo - 14))).OrderBy(v => v).ElementAt(ChW / 2);
+            int R = med(Frame.R), G = med(Frame.G), B = med(Frame.B);
+            for (int y = 0; y < 12; y++) for (int x = 0; x < ChW; x++)
+                {
+                    int c = f.Get(ChX + x, topo + y); if (Math.Abs(Frame.R(c) - R) + Math.Abs(Frame.G(c) - G) + Math.Abs(Frame.B(c) - B) <= 75) continue;
+                    if (amarela && Frame.G(c) > 110) c = unchecked((int)0xFFBEBE00);   // a linha do dinheiro (190,190,0)
+                    r.Add(new[] { x, y, c });
+                }
+            return r;
+        }
+        sealed class NoChat { public List<int[]> P; public double T; }   // T = quando a linha entrou (o WoW apaga cada uma ~2 min depois)
+        static Frame TelaChat(int[] px, Frame fundo, Point de, double brilho, IEnumerable<NoChat> linhas, double agora)
+        {
+            for (int y = 0; y < ChH; y++) for (int x = 0; x < ChW; x++) { int c = fundo.Get(de.X + x, de.Y + y); px[(ChY + y) * 1920 + ChX + x] = Cor(Frame.R(c) * brilho, Frame.G(c) * brilho, Frame.B(c) * brilho); }
+            int topo = 197; foreach (var l in linhas.Where(z => z.T <= agora).OrderByDescending(z => z.T))
+            {
+                double some = Math.Max(0, 1 - Math.Max(0, agora - l.T - 120) / 3);
+                if (some > 0 && topo >= 0) foreach (var p in l.P) { int o = (ChY + topo + p[1]) * 1920 + ChX + p[0], c = px[o]; px[o] = Cor(Frame.R(p[2]) * some + Frame.R(c) * (1 - some), Frame.G(p[2]) * some + Frame.G(c) * (1 - some), Frame.B(p[2]) * some + Frame.B(c) * (1 - some)); }
+                topo -= 12;
+            }
+            return new Frame(1920, 1080, px, 0, 0);
+        }
+        static int Cor(double r, double g, double b) { return unchecked((int)0xFF000000) | (int)r << 16 | (int)g << 8 | (int)b; }
+
+        // 4.64 (Regras 65 e 66; vídeo de 17/12: em 152 mortes, 7 "Loot pego" sem loot e 5 loots pegos que ele deu como perdidos)
+        static void Chat()
+        {
+            var q = Path.Combine(dados, "quadros"); foreach (var n in new[] { "areia_sem_alvo", "pedra_um", "debuffs_areia", "pet_nivel50", "sem_mob_andando" }) if (!File.Exists(Path.Combine(q, n + ".png"))) { Ok(false, "falta o quadro " + n); return; }
+            var ar = Abrir(Path.Combine(q, "areia_sem_alvo.png")); var pu = Abrir(Path.Combine(q, "pedra_um.png")); var mato = Abrir(Path.Combine(q, "sem_mob_andando.png")); double c0;
+            int rolou = GameText.ChatScroll(GameText.ChatInk(Abrir(Path.Combine(q, "debuffs_areia.png"))), GameText.ChatInk(ar), out c0); Ok(rolou == 36, "do print debuffs_areia para o areia_sem_alvo entraram 3 linhas (36 fileiras) e ele viu " + rolou);
+            if (!WinOcr.Available) { Ok(false, "chat: o leitor de texto do Windows não está ligado — não deu para testar"); return; }
+            foreach (var t in new[] { new { n = "areia_sem_alvo", certo = 3 }, new { n = "debuffs_areia", certo = 1 }, new { n = "pedra_um", certo = 3 }, new { n = "pet_nivel50", certo = 1 } })
+            { int it = GameText.ReadChatLines(Abrir(Path.Combine(q, t.n + ".png")), -1).Sum(x => GameText.ParseItems(x)); Ok(it == t.certo, t.n + ": contou " + it + " item(ns) no chat (na tela " + t.certo + ")"); }
+            foreach (var t in new[] { new { l = "Vooê reoeoe o saqJe: (Carne", n = 1 }, new { l = "Você recebe o saque: [Garra]x3.", n = 3 }, new { l = "Você recebe saque: [Garra].", n = 1 }, new { l = "Você cria: [Estilhaço de Alma].", n = 0 }, new { l = "Espretareia Escorpídeo morre, você ganha 224 de experiência.", n = 0 } })
+                Ok(GameText.ParseItems(t.l) == t.n, "\"" + t.l + "\" = " + GameText.ParseItems(t.l) + " item(ns) (certo " + t.n + ")");
+            foreach (var t in new[] { new { l = "Você saqueta 1 de Prata, 33 de Cobre.", n = 133L }, new { l = "Vocé saquea 2 de Pçata. 8 de Cobte", n = 208L }, new { l = "Você saqueia 4 de Prata, 12 de Cure.", n = 412L }, new { l = "Você saqueia 1 de Ouro, 2 de Prata.", n = 10200L }, new { l = "Você recebe o saque: [Carta de Prata]", n = 0L } })
+                Ok(GameText.ParseMoney(t.l) == t.n, "\"" + t.l + "\" = " + GameText.ParseMoney(t.l) + " de cobre (certo " + t.n + ")");
+
+            // o LootNow de verdade olhando o chat: E = EXP, S = saque, C = "Você cria: [Estilhaço de Alma]", D = dinheiro
+            var E = new[] { LinhaChat(ar, 989), LinhaChat(ar, 1013) }; var S = new[] { LinhaChat(ar, 1001), LinhaChat(ar, 1025), LinhaChat(ar, 1037) }; var C = LinhaChat(pu, 965); var D = LinhaChat(ar, 1025, true);
+            List<string> log; var b = BotParado(out log); var mLoot = typeof(Bot).GetMethod("LootNow", BF); var px = new int[1920 * 1080]; for (int y = 0; y < 1080; y++) for (int x = 0; x < 1920; x++) px[y * 1920 + x] = ar.Get(x, y);
+            var g = new Random(5); var linhas = new List<NoChat>(); Frame fundo = ar; double brilho = 1, agora = 0; var de = new Point(100, 300);
+            Action anda = () => { de = new Point(Math.Max(5, Math.Min(280, de.X + g.Next(-25, 26))), Math.Max(120, Math.Min(450, de.Y + g.Next(-25, 26)))); };   // o fundo atrás do chat transparente anda com a câmera
+            Func<Frame> foto = () => { anda(); return TelaChat(px, fundo, de, brilho, linhas, agora); };
+            Func<int, int> olha = vezes => { int sim = 0; for (int i = 0; i < vezes; i++) { agora += 0.3; var f = foto(); Palco.Fonte = () => f; Por(b, "deadSince", DateTime.MaxValue); if ((bool)mLoot.Invoke(b, null)) sim++; } return sim; };
+            foreach (var cena in new[] { new { onde = "areia", f = ar, br = 1.0 }, new { onde = "areia à noite", f = ar, br = 0.65 }, new { onde = "mato", f = mato, br = 1.0 } })
+            {
+                fundo = cena.f; brilho = cena.br; agora = 1000; linhas = new List<NoChat> { new NoChat { P = E[0], T = 885 }, new NoChat { P = D, T = 886 }, new NoChat { P = E[1], T = 940 }, new NoChat { P = S[0], T = 943 } };
+                Por(b, "lootChatBase", GameText.ChatInk(foto())); int n = olha(12); Ok(n == 0, cena.onde + ": nada entrou no chat e ele disse " + n + " vez(es) que pegou o loot");
+                linhas.Add(new NoChat { P = E[0], T = agora }); n = olha(3); Ok(n == 0, cena.onde + ": entrou só a EXP e ele disse que pegou o loot");
+                linhas.Add(new NoChat { P = C, T = agora }); n = olha(3); Ok(n == 0, cena.onde + ": \"Você cria: [Estilhaço de Alma]\" contou como loot");
+                agora = 1009.5; n = olha(8); Ok(n == 0, cena.onde + ": uma linha velha sumiu e ele disse que pegou o loot");
+                linhas.Add(new NoChat { P = S[1], T = agora }); n = olha(1); Ok(n == 1, cena.onde + ": entrou a linha do saque e ele não viu"); n = olha(3); Ok(n == 0, cena.onde + ": contou o mesmo saque de novo");
+                linhas.Add(new NoChat { P = D, T = agora }); n = olha(1); Ok(n == 1, cena.onde + ": entrou o dinheiro e ele não viu");
+            }
+            // 40 mortes seguidas, com as linhas entrando e sumindo nas horas da caçada: nenhum loot falso e nenhum perdido
+            int falso = 0, perdeu = 0, comLoot = 0; fundo = ar; brilho = 0.8; linhas.Clear(); agora = 0;
+            for (int k = 0; k < 40; k++)
+            {
+                agora += 25 + g.NextDouble() * 60; double morte = agora, quando = morte + 2 + g.NextDouble() * 6; bool tem = g.Next(100) < 70, viu = false;
+                linhas.RemoveAll(l => l.T < morte - 130); double e = morte + g.NextDouble() * 1.8; linhas.Add(new NoChat { P = E[g.Next(2)], T = e }); if (g.Next(3) == 0) linhas.Add(new NoChat { P = C, T = e + 0.1 });
+                if (tem) { comLoot++; for (int i = g.Next(3); i >= 0; i--) linhas.Add(new NoChat { P = S[g.Next(3)], T = quando }); }
+                Por(b, "lootChatBase", GameText.ChatInk(foto()));
+                while (agora < morte + 10 && !viu) { if (g.Next(5) == 0) agora += 1.3; if (olha(1) > 0) { viu = true; if (!tem || agora < quando) falso++; } }
+                if (tem && !viu) perdeu++;
+            }
+            Ok(falso == 0 && perdeu == 0, "40 mortes no deserto (" + comLoot + " com loot): " + falso + " loot(s) falso(s) e " + perdeu + " perdido(s)");
+            // 4.64 (Regra 69): o número roxo cortado ("19" no lugar de 190) só vale se vier duas vezes seguidas; o normal vale na hora
+            var mFx = typeof(Bot).GetMethod("FloatXp", BF); var roxo = Abrir(Path.Combine(q, "corpo_1.png")); var ganhos = (List<int>)Campo(b, "recentGains");
+            if (mFx == null) Ok(false, "EXP: o número roxo cortado não é conferido");
+            else
+            {
+                Func<int> le = () => (int)mFx.Invoke(b, new object[] { roxo }); ganhos.Clear(); ganhos.AddRange(new[] { 170, 185, 201 }); int um = le(); Ok(um == 170, "EXP: 170 normal deu " + um + " na primeira olhada");
+                ganhos.Clear(); ganhos.AddRange(new[] { 400, 420, 410 }); um = le(); int dois = le(); Ok(um == 0 && dois == 170, "EXP: número muito menor que o de costume deu " + um + " e depois " + dois + " (certo 0 e 170)");
+                ganhos.Clear(); ganhos.AddRange(new[] { 50, 55, 60 }); um = le(); dois = le(); Ok(um == 0 && dois == 170, "EXP: número muito maior que o de costume deu " + um + " e depois " + dois + " (certo 0 e 170)");
+                ganhos.Clear(); um = le(); Ok(um == 170, "EXP: a primeira leitura da caçada deu " + um + " (certo 170)");
+                ganhos.Clear(); ganhos.Add(400); um = le(); dois = le(); Ok(um == 0 && dois == 170, "EXP: na segunda morte da caçada deu " + um + " e depois " + dois + " (certo 0 e 170)");
+            }
+            Palco.Fonte = null;
         }
 
         // ---------- Telegram: um servidor de mentira neste PC no lugar do api.telegram.org (nada sai para a internet) ----------

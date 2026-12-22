@@ -147,6 +147,10 @@ namespace NvsHunting
         // Para rolagem/cor do saque só o começo das linhas: a dica do WoW (tooltip, ex. "Cardume de Sabichões" no print
         // de 05/12) aparece em cima da ponta direita do chat (x ≥ ~1730) e embaralhava a comparação.
         public const int ChatInkX1 = 1650;
+        public const int ChatLootX = 1503;   // 4.64: "Você cria:" acaba em 1498; "Você recebe o saque:" em 1553 (fotos de 21/12)
+        // 4.64: a última linha do chat ocupa y 1037..1048. A área ia até 1058 (ChatY1) e a rolagem supõe que a linha nova encosta no fim:
+        // com 1 linha nova, a leitura do texto começava 5 pixels abaixo do topo dela.
+        public const int ChatInkY1 = 1049;
 
         // World area searched for hostile nameplates (centre anchored).
         public const int NpX0 = 270, NpX1 = 1650, NpY0 = 60, NpY1 = 655;

@@ -11,6 +11,7 @@ pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: 
 | cenas (3 partes ao mesmo tempo) | o bot de verdade diante de telas gravadas ou pintadas; as teclas são anotadas | renova o buff só coberto pelo saque ou não renova o que acabou; almas (máximo 16, vida perto do limite); pedra pelo número do ALT+7; canal recusado apertado de novo; nível novo falso; tecla apertada com o bot pausado |
 | luta (2 partes ao mesmo tempo) | a luta inteira (`Fight`) com o quadro do alvo repintado num quadro real | mob morto lido como vivo (a luta não acabava), mob morto com o WoW já em outro (não contava e apertava TAB); troca de alvo de verdade volta ao machucado; faixa do nome que pisca; alvo que virou o pet |
 | telegram | `TelegramLink` contra um servidor de mentira neste PC (nada sai para a internet) | obedece comando velho, de outra pessoa ou de grupo; o "pausar" espera o vídeo subir; o app fecha com uma resposta ainda saindo |
+| chat | linhas do chat dele coladas em cima de um chão que anda (`GameText.ChatScroll`, `Bot.LootNow`, itens, dinheiro e EXP) | chão andando, EXP, "Você cria" ou linha velha que some contando como loot; loot de item ou dinheiro que passa em branco; item, dinheiro ou EXP lido errado |
 | descanso | Conversão de Vida, pausa, mob que o WoW seleciona sozinho e leitura de texto por 3 fios | efeito atrasado da Conversão julgado como "não fez nada"; tempo pausado contando como descanso ou como tempo no ponto; alvo solto com ESC no instante em que me bate; erro do leitor de texto quando o EXP e o loot são lidos juntos |
 | teclas | cópia da configuração dele: abrir, salvar, Iniciar; EXP por nível aprendida | alguma tecla, magia ou ajuste mudou sozinho; valor de EXP impossível guardado |
 | addon | `Beacon.Lua` num WoW simulado (Lua 5.1 do OBS) que dá erro em evento desconhecido | parou no meio, valor errado ou diferente do arquivo em `addon/` |
@@ -27,7 +28,18 @@ Os quadros ficam só no PC dele (`%APPDATA%\NvsHunting\testes`), porque têm cha
 **Provado em 20/12** com `-Fonte`: reprovou a 4.42 (Armadura renovada à toa) e a 4.41 (addon parando em `LEARNED_SPELL_IN_TAB`), e três erros
 plantados: régua de 940 px, tecla de abertura trocada e posição da barra do alvo 12 px fora.
 
-**Não pega:** o que depende da resposta do jogo (andar, travar, câmera, tempo das magias, lag), outra zona ou iluminação, luta inteira.
+**Não pega:** o que depende da resposta do jogo (andar, travar, câmera, tempo das magias, lag), outra zona ou iluminação. Para a caçada inteira há o WoW simulado, logo abaixo.
+
+## WoW simulado (`mundo.ps1` + `Mundo.cs`, 22/12)
+
+`pwsh -NoProfile -File codigo\testes\mundo.ps1 -Seg 1200 -Sementes '1,2,3' -Cenarios 'normal,perigo'` — o bot de verdade caça num mundo de mentira que
+responde às teclas (mobs, magias, vida, mana, pet, chat, farol e rota), com o relógio também simulado: 20 min de caçada em ~2 min, e a mesma semente dá a mesma
+caçada. Serve para achar defeito e para comparar duas versões (`-Fonte`); **não** decide a publicação e não prova nada sobre o jogo: custos, danos e tempos são
+aproximados pelos logs dele, e onde os mobs nascem e quem bate em quem é inventado.
+
+No fim de cada registro vem o resumo e as linhas `!!`, o que o mundo sabe e o bot não viu: "disse que pegou o loot e não pegou", "pegou o loot e não viu",
+"descansando em pé", "sentado apanhando", "briga sem alvo", "parado sem fazer nada". Com `NVS_MUNDO_GUARDA=1` ele guarda as últimas imagens do chat de cada erro
+de loot. Os registros e as imagens ficam na pasta temporária: as imagens têm pedaço de print dele, não entram no repositório.
 
 **Mexeu em como o bot enxerga?** 35 quadros são poucos: tirar ~2.000 do vídeo (`ffmpeg -i video -vf fps=1/5 -q:v 1 pasta\%05d.jpg`, demora) e rodar
 `Testes.exe massa codigo\testes %APPDATA%\NvsHunting\testes <saida> <pasta>` das duas cópias que o `testar.ps1` deixa em `%TEMP%\nvs-testes-*`
