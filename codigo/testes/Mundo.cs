@@ -136,7 +136,7 @@ namespace NvsHunting
         public static void Leu() { Relogio.Dorme(25); }   // o leitor de texto do Windows demora uns 25 ms
     }
 
-    sealed class Efeito { public string Tecla; public double Ate, Prox; public int N; }
+    sealed class Efeito { public string Tecla; public double Ini, Ate, Prox; public int N; }
     sealed class Fala { public string S; public int Cor; public double T; }   // uma linha do chat e quando entrou
     sealed class Mob
     {
@@ -150,7 +150,7 @@ namespace NvsHunting
     sealed class Cenario
     {
         public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46;
-        public bool SemPedra, SemAlma, BolsaCheia, Foge; public double Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
+        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto; public double Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
         public static Cenario De(string n)
         {
             var c = new Cenario { Nome = n };
@@ -159,6 +159,7 @@ namespace NvsHunting
             else if (n == "lento") c.Lento = 0.6;         // servidor lento: a magia aceita na hora só faz efeito 0,2 a 1 s depois
             else if (n == "foge") c.Foge = true;          // mob que foge com pouca vida e chama os outros
             else if (n == "petfraco") c.PetFraco = 5;     // o pet morre no meio da luta
+            else if (n == "torto") c.Torto = true;        // o ícone da Ruína guardado torto, como ficou no PC dele em 22/12 (Regra 88)
             else if (n == "perigo") { c.Dobro = 0.4; c.EuVitima = 0.8; c.Forte = 0.35; }
             else if (n == "resiste") c.Resistir = 0.3;
             else if (n == "semalma") { c.SemAlma = true; c.SemPedra = true; }
@@ -302,6 +303,13 @@ namespace NvsHunting
             if (Andando || EmBriga || Sentado || conj != null || canal != null) ParadoDesde = t;
         }
         void Move(double dx, double dy, double an) { X += dx; Y += dy; Andei += an; Levanta(); }
+        // os ícones em cima do mob e quanto do tempo de cada um já passou (o do Drenar Vida aparece enquanto ele canaliza)
+        public List<KeyValuePair<string, double>> Icones()
+        {
+            var l = Alvo.Efeitos.Select(e => new KeyValuePair<string, double>(e.Tecla, (t - e.Ini) / (e.Ate - e.Ini))).ToList();
+            if (canal == "vida") l.Add(new KeyValuePair<string, double>("dreno", (t - canalIni) / Math.Max(0.1, canalFim - canalIni)));
+            return l;
+        }
         void Levanta() { Sentado = false; }
         void ParaTudo(bool andando)
         {
@@ -507,7 +515,7 @@ namespace NvsHunting
                 Seguro(m); petSegue = false;
                 if (sorte.NextDouble() < Cen.Resistir) { Conte("debuff resistido"); return; }
                 var e = m.Tem(k); if (e != null) { Conte("debuff " + k + " repetido com " + (e.Ate - t > 3 ? "tempo sobrando" : "ele acabando")); } else { e = new Efeito { Tecla = k }; m.Efeitos.Add(e); }
-                e.N = 0; e.Ate = t + (k == "4" ? 18.05 : k == "3" ? 24.05 : 120); e.Prox = k == "4" ? t + 3 : k == "3" ? t + 2 : 0; return;
+                e.N = 0; e.Ini = t; e.Ate = t + (k == "4" ? 18.05 : k == "3" ? 24.05 : 120); e.Prox = k == "4" ? t + 3 : k == "3" ? t + 2 : 0; return;
             }
             if (q == "criapedra") { Almas--; Pedra = 1; Linha("Você cria: [Pedra de Vida Maior].", 1); Diz("criei a pedra"); }
             else if (q == "pet") { Almas--; Pet = true; PetVida = 1; PetX = X + 2; PetY = Y; PetAlvo = null; Diz("invoquei a súcubo"); }
@@ -568,7 +576,7 @@ namespace NvsHunting
             pin.ExpBarra(Exp);
             bool foraAlc = Alvo != null && Alvo.Vivo && AMim(Alvo) > 30;
             pin.Botoes(t < gcdAte ? (gcdAte - t) / 1.5 : 0, foraAlc, varinha && (t % 0.8) < 0.4, Pedra, t < pedraAte);
-            if (Alvo != null) { pin.QuadroAlvo(Alvo.Nome, Alvo.Vida, !Alvo.Vivo); if (Alvo.Vivo) pin.Debuffs(Alvo.Efeitos.Select(e => e.Tecla).ToList()); }
+            if (Alvo != null) { pin.QuadroAlvo(Alvo.Nome, Alvo.Vida, !Alvo.Vivo); if (Alvo.Vivo) pin.Debuffs(Icones()); }
             if (conj != null) pin.Conjura((t - conjIni) / Math.Max(0.1, conjFim - conjIni), false); else if (canal != null) pin.Conjura((canalFim - t) / Math.Max(0.1, canalFim - canalIni), true);
             if (t < erroAte && erro.Length > 0) pin.Aviso(erro);
             if (t < tontoAte) pin.Perda(tontoTexto, tontoAte - t);
@@ -610,6 +618,7 @@ namespace NvsHunting
                 }
             }
             for (int i = 0; i < 3; i++) icone[new[] { "4", "3", "2" }[i]] = Corta(d, 1185 + 24 * i, 724, 24, 26);
+            icone["dreno"] = Corta(Abre(Path.Combine(q, "pet_nivel50.png")), 1257, 724, 24, 26);
             var p1 = Abre(Path.Combine(q, "pedra_um.png")); var p0 = Abre(Path.Combine(q, "pedra_zero.png")); pedra1 = Corta(p1, 1084, 734, 42, 40); pedra0 = Corta(p0, 1084, 734, 42, 40);
             for (int y = 0; y < 38; y++) for (int x = 0; x < 38; x++) { double a = Math.Atan2(x - 18.5, 18.5 - y) / (2 * Math.PI); ang[y * 38 + x] = a < 0 ? a + 1 : a; }
         }
@@ -719,7 +728,17 @@ namespace NvsHunting
             Barra(1187, 1304, 697, 709, vida, 0, true);
             if (morto) { Barra(1187, 1304, 697, 709, 0, 0, true); Texto(Tinta("Morto", "Arial", 12, FontStyle.Bold), 1228, 696, 0xFFD200, false); }
         }
-        public void Debuffs(List<string> l) { for (int i = 0; i < l.Count && i < 6; i++) Cola(icone[l[i]], 24, 26, 1185 + 24 * i, 724); }
+        public void Debuffs(List<KeyValuePair<string, double>> l) { for (int i = 0; i < l.Count && i < 6; i++) { Cola(icone[l[i].Key], 24, 26, 1185 + 24 * i, 724); Ponteiro(1186 + 24 * i, 725, l[i].Value); } }
+        // o relógio que o WoW desenha em cima do ícone: o tempo que já passou fica escuro e um ponteiro claro gira a partir do alto
+        void Ponteiro(int x, int y, double v)
+        {
+            v = Math.Max(0, Math.Min(1, v)); double sx = Math.Sin(v * 2 * Math.PI), sy = -Math.Cos(v * 2 * Math.PI);
+            for (int j = 2; j < 20; j++) for (int i = 2; i < 20; i++)
+            {
+                double dx = i - 10.5, dy = j - 10.5, a = Math.Atan2(dx, -dy) / (2 * Math.PI); if (a < 0) a += 1; int p = (y + j) * W + x + i, c = Px[p];
+                if (dx * sx + dy * sy > 0 && Math.Abs(dx * sy - dy * sx) < 1) Px[p] = Rgb(252, 222, 112); else if (a < v) Px[p] = Rgb(Frame.R(c) * 0.5, Frame.G(c) * 0.5, Frame.B(c) * 0.5);
+            }
+        }
         public void Conjura(double v, bool canal)
         {
             Ret(852, 838, 220, 23, 0x1A1410); int n = (int)(208 * Math.Max(0, Math.Min(1, v)));
@@ -769,6 +788,9 @@ namespace NvsHunting
         static void Escreve(string s) { lock (g) { saida.WriteLine(Relogio.Agora.ToString("HH:mm:ss.f") + "  " + s); } }
         static object Campo(object o, string n) { var f = o.GetType().GetField(n, BF); if (f == null) throw new Exception("campo " + n + " não existe mais"); return f.GetValue(o); }
 
+        // o desenho da Ruína da Agonia que ficou guardado no PC dele em 22/12 04:08 (cor de cada pedaço do ícone)
+        const string RuinaTorta = "0.528;0.1906;0.2811;0.6635;0.2362;0.1;0.4375;0.3517;0.2107;0.5074;0.3052;0.1872;0.5013;0.1877;0.3108;0.3564;0.3389;0.3046;0.3683;0.3519;0.2796;0.3759;0.334;0.2898;" +
+            "0.5878;0.1209;0.291;0.3586;0.3408;0.3004;0.3539;0.3432;0.3026;0.3385;0.3326;0.3287;0.5345;0.1819;0.2833;0.4326;0.3234;0.2437;0.3387;0.3314;0.3297;0.403;0.3232;0.2736";
         // Mundo.exe <segundos> <semente> <cenário> <pasta dos quadros> <arquivo de saída> [foto]
         [STAThread]
         static int Main(string[] a)
@@ -780,6 +802,7 @@ namespace NvsHunting
             c.ObsPrints = false; c.DeathCam = false; c.OpenBag = false; c.TurnCalibrated = Relogio.Agora.ToString("yyyy-MM-dd");
             var rota = (List<MapPos>)typeof(Bot).GetMethod("ParseRoute", BF).Invoke(null, new object[] { c.Route });
             var m = new Mundo(c, Cenario.De(a[2]), semente, rota, a[3]); Palco.M = m; Relogio.Passo = m.Avanca; m.Diz = s => Escreve("            ~ " + s);
+            if (m.Cen.Torto) { string ap = Path.Combine(Environment.GetEnvironmentVariable("NVS_TESTE_DADOS"), "aprendizado.ini"); File.WriteAllLines(ap, File.ReadAllLines(ap).Where(l => !l.StartsWith("Debuff_3=")).Concat(new[] { "Debuff_3=" + RuinaTorta }).ToArray()); }
             var b = new Bot(c); b.Avoid = new Rectangle(471, 6, 979, 74); int pct = 0;
             b.OnLog += (msg, k) => { var s = b.Snap; Escreve(string.Format("[{0}]  v{1:0} m{2:0} p{3:0} a{4:0} | v{5:0} m{6:0} {7}{8}{9}  {10}", b.Step, s.Hp * 100, s.Mana * 100, s.PetHp * 100, s.TargetHp * 100, m.Vida * 100, m.Mana * 100, m.Sentado ? "s" : "", m.EmMim > 0 ? "e" + m.EmMim : "", m.Varinha ? "w" : m.Canalizando ? "c" : "", msg)); };
             if (a.Length > 5) { Relogio.Dorme(500); for (int i = 0; i < 2; i++) { var f = m.Pinta(); using (var bm = f.Crop(0, 0, f.W, f.H)) bm.Save(a[5] + i + ".png"); m.Alvo = m.Mobs.OrderBy(z => Math.Abs(z.X - m.X) + Math.Abs(z.Y - m.Y)).First(); m.Alvo.X = m.X - 12 * Math.Sin(m.Dir); m.Alvo.Y = m.Y - 12 * Math.Cos(m.Dir); foreach (var k in new[] { "4", "3", "2" }) m.Alvo.Efeitos.Add(new Efeito { Tecla = k, Ate = 99 }); } return 0; }
@@ -831,7 +854,7 @@ namespace NvsHunting
                 v = Vision.PetHp(f); Se(m.Pet ? m.PetVida < 0.06 || Math.Abs(v - m.PetVida) <= 0.05 : v < 0, "vida do pet", "leu " + P(v) + ", era " + (m.Pet ? P(m.PetVida) : "sem pet"), f, diz);
                 bool vivo = m.Alvo != null && m.Alvo.Vivo; v = Vision.TargetHp(f); Se(vivo ? m.Alvo.Vida < 0.03 || Math.Abs(v - m.Alvo.Vida) <= 0.03 : v <= 0, "vida do alvo", "leu " + P(v) + ", era " + (vivo ? P(m.Alvo.Vida) : "sem alvo vivo"), f, diz);
                 Se(Vision.TargetFramePresent(f) == (m.Alvo != null), "quadro do alvo", m.Alvo != null ? "tem alvo e não viu" : "viu alvo sem ter", f, diz);
-                int db = Vision.TargetDebuffBoxes(f).Count, dv = vivo ? Math.Min(6, m.Alvo.Efeitos.Count) : 0; Se(db == dv || dv == 0 && db == 0, "ícones no mob", "leu " + db + ", eram " + dv, f, diz);
+                int db = Vision.TargetDebuffBoxes(f).Count, dv = vivo ? Math.Min(6, m.Icones().Count) : 0; Se(db == dv || dv == 0 && db == 0, "ícones no mob", "leu " + db + ", eram " + dv, f, diz);
                 Se(Vision.Casting(f) == q.Conjura || q.ConjuraNoFim, "barra de conjuração", q.Conjura ? "tem e não viu" : "viu sem ter", f, diz);
                 Se(Vision.ErrorText(f) == q.Aviso, "aviso vermelho", q.Aviso ? "tem e não viu" : "viu sem ter", f, diz);
                 Se(Vision.CombatIcon(f) == m.EmBriga, "em combate", m.EmBriga ? "está e não viu" : "viu sem estar", f, diz);

@@ -70,6 +70,7 @@ namespace NvsHunting
                     case "virar2": Virar(true); break;
                     case "loot": Atordoado(); break;
                     case "chao": Chao(); break;
+                    case "icones": Icones(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -1195,6 +1196,48 @@ namespace NvsHunting
             using (var bm = f.Crop(0, 0, f.W, f.H)) using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(122, 3, 2)))
             { g.FillRectangle(Brushes.Black, 850, 290, 220, 490); for (int i = 0; i < 12; i++) g.FillRectangle(br, 866, 310 + 38 * i, 188, 24); return Frame.FromBitmap(bm, 0, 0); }
         }
+        // ---------- os ícones das magias em cima do mob (Regra 88) ----------
+        // o desenho da Ruína da Agonia que ficou guardado no PC dele em 22/12 04:08 (cor de cada pedaço do ícone): fica a 0,06–0,10 do de verdade
+        const string RuinaTorta = "0.528;0.1906;0.2811;0.6635;0.2362;0.1;0.4375;0.3517;0.2107;0.5074;0.3052;0.1872;0.5013;0.1877;0.3108;0.3564;0.3389;0.3046;0.3683;0.3519;0.2796;0.3759;0.334;0.2898;" +
+            "0.5878;0.1209;0.291;0.3586;0.3408;0.3004;0.3539;0.3432;0.3026;0.3385;0.3326;0.3287;0.5345;0.1819;0.2833;0.4326;0.3234;0.2437;0.3387;0.3314;0.3297;0.403;0.3232;0.2736";
+        // a mesma foto só com alguns dos ícones, na ordem dada ("0,2" = sem o do meio); o resto da fileira vira o chão que está à direita dela
+        static Frame SoIcones(Frame f, params int[] quais)
+        {
+            var px = (int[])f.Px.Clone(); int w = f.W;
+            for (int y = 722; y < 752; y++) for (int k = 0; k < 5; k++) for (int i = 0; i < 24; i++) px[y * w + 1185 + 24 * k + i] = k < quais.Length ? f.Px[y * w + 1185 + 24 * quais[k] + i] : f.Px[y * w + 1290 + i];
+            return new Frame(f.W, f.H, px, 0, 0);
+        }
+        static void Icones()
+        {
+            var fotos = new[] { "conjurando_1", "conjurando_2", "conjurando_3", "debuffs_areia", "noite_areia_clara", "noite_icones", "noite_mob_comum" }.ToDictionary(n => n, n => Abrir(Path.Combine(dados, "quadros", n + ".png")));
+            var bom = Vision.TargetDebuffSigs(fotos["noite_icones"]); var torta = RuinaTorta.Split(';').Select(v => double.Parse(v, Inv)).ToArray(); var teclas = new[] { "4", "3", "2" };
+            List<string> log; var b = BotParado(out log); var sig = ((Learning)Campo(b, "learn")).DebuffSig; var mFalta = typeof(Bot).GetMethod("MissingKeys", BF); var mPegou = typeof(Bot).GetMethod("Landed", BF);
+            Action<double[]> guarda = tres => { sig.Clear(); sig["4"] = bom[0]; sig["3"] = tres; sig["2"] = bom[2]; lock (log) log.Clear(); };
+            Func<Frame, string> falta = f => string.Join(",", ((List<string>)mFalta.Invoke(b, new object[] { Vision.TargetDebuffSigs(f) })).ToArray());
+            foreach (var par in fotos)
+            {
+                var f = par.Value; string n = par.Key;
+                // com os três no mob não falta nenhum, nem com o desenho guardado torto (na 4.69 a Ruína "sumia" e era tacada de novo)
+                guarda(bom[1]); Ok(falta(f) == "", n + ", desenho certo: disse que falta " + falta(f)); guarda(torta); Ok(falta(f) == "", n + ", desenho torto: disse que falta " + falta(f));
+                // um que saiu mesmo continua sendo visto
+                guarda(bom[1]); for (int k = 0; k < 3; k++) { var g = SoIcones(f, Enumerable.Range(0, 3).Where(z => z != k).ToArray()); Ok(falta(g) == teclas[k], n + " sem o " + teclas[k] + ": disse que falta " + falta(g)); }
+                guarda(torta); Ok(falta(SoIcones(f, 0, 2)) == "3", n + ", desenho torto, sem o 3: disse que falta " + falta(SoIcones(f, 0, 2)));
+
+                // acabou de tacar o 3 e o ícone apareceu: o desenho torto é trocado pelo que está na tela, e o certo fica como está
+                var antes = Vision.TargetDebuffSigs(SoIcones(f, 0)); var tela = SoIcones(f, 0, 1); var agora = Vision.TargetDebuffSigs(tela); Palco.Fonte = () => tela;
+                guarda(torta); bool ok = (bool)mPegou.Invoke(b, new object[] { "3", antes, agora }); double d = Vision.SigDist(sig["3"], agora[1]);
+                Ok(ok && d < 0.02, n + ": tacou a Ruína com o desenho torto guardado: pegou " + ok + ", o guardado ficou a " + Txt(d) + " do que está no mob"); Ok(falta(f) == "" && log.Count == 1, n + ": depois de acertar o desenho ainda falta " + falta(f) + " (" + log.Count + " linhas no registro)");
+                guarda(bom[1]); ok = (bool)mPegou.Invoke(b, new object[] { "3", antes, agora }); Ok(ok && sig["3"] == bom[1] && log.Count == 0, n + ": o desenho certo foi trocado à toa");
+                // um ícone que só uma olhada viu (a borda lida errado por um instante) não vira o desenho guardado
+                var outra = SoIcones(f, 0, 2); Palco.Fonte = () => outra;
+                guarda(torta); mPegou.Invoke(b, new object[] { "3", antes, agora }); Ok(sig["3"] == torta, n + ": guardou um ícone que a olhada seguinte não viu");
+                sig.Remove("3"); ok = (bool)mPegou.Invoke(b, new object[] { "3", antes, agora }); Ok(!sig.ContainsKey("3"), n + ": aprendeu um ícone que a olhada seguinte não viu");
+                Palco.Fonte = null;
+            }
+            // outra magia no lugar da Maldição (o Medo), com o Drenar Vida ao lado: a Maldição está faltando mesmo
+            var medo = Abrir(Path.Combine(dados, "quadros", "pet_nivel50.png")); guarda(bom[1]); Ok(falta(medo) == "2", "Medo no lugar da Maldição: disse que falta " + falta(medo)); guarda(torta); Ok(falta(medo).Contains("2"), "Medo no lugar da Maldição, desenho torto: disse que falta " + falta(medo));
+        }
+
         static void Chao()
         {
             Func<string, int, int, int, int, KeyValuePair<string, Rectangle>> peca = (n, x, y, w, h) => new KeyValuePair<string, Rectangle>(n, new Rectangle(x, y, w, h));

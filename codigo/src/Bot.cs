@@ -3113,7 +3113,7 @@ namespace NvsHunting
             return true;
         }
 
-        const double SigSame = 0.06, SigMatch = 0.085;
+        const double SigSame = 0.06, SigMatch = 0.085, SigGood = 0.045, SigNear = 0.13;
 
         // A tecla está no mob? null = ainda não sei como é o ícone dela.
         bool? KeyOnTarget(string key, List<double[]> icons)
@@ -3140,6 +3140,9 @@ namespace NvsHunting
             }
             // sem o ícone aprendido: confere pela quantidade (precisa de um ícone por tecla)
             if (unknown.Count > 0 && icons.Count < DebuffSeq.Length) miss.AddRange(unknown);
+            // 4.70 (Regra 88): se o mob tem um ícone parecido para cada tecla, nenhuma saiu — é o desenho guardado que está um pouco torto. (O do Drenar Vida, que
+            // aparece enquanto ele canaliza, fica a 0,21 ou mais de todos.)
+            if (miss.Count > 0 && icons.Count(ic => DebuffSeq.Any(k => { double[] sig; return learn.DebuffSig.TryGetValue(k, out sig) && Vision.SigDist(ic, sig) < SigNear; })) >= DebuffSeq.Length) miss.Clear();
             return DebuffSeq.Where(miss.Contains).ToList();
         }
 
@@ -3160,19 +3163,22 @@ namespace NvsHunting
         }
 
         // Depois de apertar a tecla: o ícone dela apareceu? Um ícone novo sozinho = é o dela (aprende/atualiza o desenho).
+        // 4.70 (Regra 88): em 22/12 04:08:07 o ícone da Ruína foi guardado torto (a borda dele, lida errado na areia da noite até a 4.65) e ficou a 0,06–0,10 do de
+        // verdade, em cima do limite de 0,085: passava no aperto, "sumia" 5 s depois e ela era tacada de novo — 150 vezes à toa em 85 mobs, ~5% de mana e
+        // ~1,7 s cada (de dia, com o ícone certo: 0 em 291 mobs). O ícone certo fica até 0,04 do guardado (340 ícones nas fotos): passou disso, vale o que
+        // acabou de aparecer. E só é guardado o que duas olhadas seguidas viram igual.
         bool Landed(string key, List<double[]> before, List<double[]> now)
         {
-            if (KeyOnTarget(key, now) == true) return true;
-            if (now.Count <= before.Count) return false;
-            var fresh = now.Where(ic => !before.Any(b => Vision.SigDist(ic, b) < SigSame)).ToList();
-            if (fresh.Count == 1 && !learn.DebuffSig.Any(kv => kv.Key != key && Vision.SigDist(fresh[0], kv.Value) < SigMatch))
-            {
-                bool had = learn.DebuffSig.ContainsKey(key);
-                learn.DebuffSig[key] = fresh[0];
-                Log((had ? "Reaprendi" : "Aprendi") + " o ícone de " + SN(key) + " em cima do mob", LogKind.Info);
-                return true;
-            }
-            return !learn.DebuffSig.ContainsKey(key) && fresh.Count > 0;
+            bool on = KeyOnTarget(key, now) == true; double[] sig; bool had = learn.DebuffSig.TryGetValue(key, out sig);
+            var fresh = now.Count > before.Count ? now.Where(ic => !before.Any(b => Vision.SigDist(ic, b) < SigSame)).ToList() : new List<double[]>();
+            bool mine = fresh.Count == 1 && !learn.DebuffSig.Any(kv => kv.Key != key && Vision.SigDist(fresh[0], kv.Value) < SigMatch);
+            if (on) { double d = mine ? Vision.SigDist(fresh[0], sig) : 0; mine = d > SigGood && d <= SigMatch; }
+            if (!mine) return on || !had && fresh.Count > 0;
+            Wait(100);
+            if (!Vision.TargetDebuffSigs(Cap()).Any(ic => Vision.SigDist(ic, fresh[0]) < 0.02)) return on;
+            learn.DebuffSig[key] = fresh[0];
+            Log((on ? "Acertei" : had ? "Reaprendi" : "Aprendi") + " o ícone de " + SN(key) + " em cima do mob" + (on ? " (o que eu tinha guardado estava torto)" : ""), LogKind.Info);
+            return true;
         }
 
         // Aplica uma tecla de ataque com debuff (3, 2...) e espera o ícone aparecer no mob antes do próximo
