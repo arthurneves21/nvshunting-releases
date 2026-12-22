@@ -150,7 +150,7 @@ namespace NvsHunting
     sealed class Cenario
     {
         public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46;
-        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto; public double Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
+        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto; public double AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
         public static Cenario De(string n)
         {
             var c = new Cenario { Nome = n };
@@ -160,6 +160,7 @@ namespace NvsHunting
             else if (n == "foge") c.Foge = true;          // mob que foge com pouca vida e chama os outros
             else if (n == "petfraco") c.PetFraco = 5;     // o pet morre no meio da luta
             else if (n == "torto") c.Torto = true;        // o ícone da Ruína guardado torto, como ficou no PC dele em 22/12 (Regra 88)
+            else if (n == "ataca") { c.AtacaCada = 60; c.EuVitima = 0.6; }   // de vez em quando um mob vem até ele (nasce ou passa do lado): é o que o "Só se defender" espera
             else if (n == "perigo") { c.Dobro = 0.4; c.EuVitima = 0.8; c.Forte = 0.35; }
             else if (n == "resiste") c.Resistir = 0.3;
             else if (n == "semalma") { c.SemAlma = true; c.SemPedra = true; }
@@ -181,7 +182,7 @@ namespace NvsHunting
         public const int W = 1920, H = 1080; public const double PorX = 69, PorY = 46;   // metros (jardas) por 1,0 do mapa — Tanaris
         readonly Random sorte; public readonly Cenario Cen; readonly Config cfg; public readonly List<Mob> Mobs = new List<Mob>(); readonly Pincel pin;
         public Action<string> Diz = s => { }; public bool DizTeclas = true;
-        double t;   // segundos simulados
+        double t, ataqueEm; public int Atacaram;   // segundos simulados
         int atrasos;   // golpes que atrasaram a magia atual (no máximo 2)
         // eu
         public double X, Y, Dir, Vida, Mana; public bool Sentado, Morto; public int Almas = 9, Pedra = 1, MortosPorMim, LootPego, LootHavia; public double Andei, Girei, Exp = 0.40, ExpGanho;
@@ -192,7 +193,7 @@ namespace NvsHunting
         // pet
         public bool Pet = true; public double PetVida = 1, PetX, PetY, PetGolpe; public Mob PetAlvo; bool petSegue;
         // tela
-        public readonly List<int> UltimosExp = new List<int>();   // um por mob que morreu
+        public readonly List<int> UltimosExp = new List<int>(); public readonly List<double> UltimosExpEm = new List<double>();   // um por mob que morreu, e quando
         string erro = ""; double erroAte = -1; int expFlut; double expFlutEm = -99; public readonly List<Fala> Chat = new List<Fala>();
         public int MouseX, MouseY; readonly HashSet<int> seguras = new HashSet<int>(); readonly Dictionary<int, string> nomes = new Dictionary<int, string>();
         public readonly Dictionary<string, int> Conta = new Dictionary<string, int>(); public double ParadoDesde, UltimoFeito;
@@ -246,6 +247,11 @@ namespace NvsHunting
         void Um(double dt)
         {
             if (Morto) return;
+            if (Cen.AtacaCada > 0 && t >= ataqueEm)
+            {
+                var v = ataqueEm == 0 || EmBriga ? null : Mobs.Where(z => z.Vivo && z.Vitima == 0 && !z.Alheio && z.EstrangeiroEm <= 0).OrderBy(AMim).FirstOrDefault(); ataqueEm = t + Cen.AtacaCada * Sorteio(0.5, 1.5);
+                if (v != null) { double la = Sorteio(0, 2 * Math.PI); v.CasaX = v.X = X + 18 * Math.Cos(la); v.CasaY = v.Y = Y + 18 * Math.Sin(la); Atacaram++; Diz("um mob veio atacar: " + v.Nome); Briga(v, sorte.NextDouble() < Cen.EuVitima ? 1 : 2); }
+            }
             for (int i = 0; i < chegando.Count; i++) if (t >= chegando[i].Key) { var a = chegando[i].Value; chegando.RemoveAt(i--); a(); }
             bool tonto = t < tontoAte;
             // girar e andar
@@ -400,9 +406,9 @@ namespace NvsHunting
             if (m == Alvo) { varinha = false; if (canal == "alma") { Almas = Math.Min(16, Almas + 1); Linha("Você cria: [Estilhaço de Alma].", 1); } canal = null; if (conj == "medo") conj = null; }
             if (PetAlvo == m) PetAlvo = Mobs.FirstOrDefault(z => z.Vivo && z.Vitima != 0 && t > z.MedoAte);
             if (m.Alheio) { Diz(m.Nome + " morreu (de outro jogador)"); return; }
-            MortosPorMim++; m.Loot = sorte.NextDouble() >= Cen.SemLoot; if (m.Loot) LootHavia++;
+            MortosPorMim++; m.Loot = sorte.NextDouble() >= Cen.SemLoot; if (m.Loot) LootHavia++; if (DizTeclas) Diz(m.Nome + " morreu (+" + m.Exp + ", " + MortosPorMim + "º" + (m == Alvo ? "" : ", não era o alvo") + ")");
             ExpGanho += m.Exp; Exp += m.Exp / 158000.0; if (Exp >= 1) { Exp -= 1; Diz("subi de nível"); }
-            expFlut = m.Exp; expFlutEm = t + 0.15; lock (UltimosExp) UltimosExp.Add(m.Exp); Linha(m.Nome + " morre, você ganha " + m.Exp + " de experiência.", 0);
+            expFlut = m.Exp; expFlutEm = t + 0.15; lock (UltimosExp) { UltimosExp.Add(m.Exp); UltimosExpEm.Add(t); } Linha(m.Nome + " morre, você ganha " + m.Exp + " de experiência.", 0);
             if (Mobs.All(z => !z.Vivo || z.Vitima == 0)) brigaAte = Math.Min(brigaAte, t + Sorteio(0.6, 2.5));
         }
         void PegaLoot(Mob m)
@@ -568,7 +574,7 @@ namespace NvsHunting
             var px = new int[W * H]; pin.Px = px;
             pin.Areia(Girei * 21.8, Andei * 18);
             var vis = new List<Tuple<double, Mob, int, int>>(); foreach (var m in Mobs) { int sx, sy; if (m.Vivo && NaTela(m, out sx, out sy)) vis.Add(Tuple.Create(AMim(m), m, sx, sy)); }
-            foreach (var v in vis.OrderByDescending(v => v.Item1)) pin.Placa(v.Item3, v.Item4, v.Item2.Vida, v.Item2 == Alvo);
+            foreach (var v in vis.OrderBy(v => v.Item2 == Alvo).ThenByDescending(v => v.Item1)) pin.Placa(v.Item3, v.Item4, v.Item2.Vida, v.Item2 == Alvo);   // a barra do alvo fica por cima das outras
             if (t >= expFlutEm && t < expFlutEm + 1.6) pin.ExpFlutuante(expFlut, (t - expFlutEm) / 1.6);
             pin.Fixos(EmBriga, !Pet, t > armaduraAte);
             pin.Barra(718, 872, 873, 886, Vida, 0, Vida < 0.995 && t % 7 < 6); pin.Barra(718, 872, 891, 902, Mana, 1, true);
@@ -809,11 +815,12 @@ namespace NvsHunting
             int pegos = 0, saques = 0; b.OnLog += (msg, k) =>   // o que ele diz do loot x o que aconteceu
             {
                 if (Palco.Guarda && msg.StartsWith("Saque: ")) Palco.Salva(a[4].Replace(".txt", "-saque" + ++saques), 1);
-                var ex = System.Text.RegularExpressions.Regex.Match(msg, @"^\+(\d+) EXP$");
+                var ex = System.Text.RegularExpressions.Regex.Match(msg, @"(?:^|\()\+(\d+) EXP(?:$|\))");
                 if (ex.Success) lock (m.UltimosExp)
                 {
                     int v = int.Parse(ex.Groups[1].Value), nn = m.UltimosExp.Count;
-                    if (nn > 0 && !m.UltimosExp.Skip(Math.Max(0, nn - 3)).Contains(v)) { Escreve("            !! leu +" + v + " EXP e era " + m.UltimosExp[nn - 1]); m.Conte("!! leu o EXP errado"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-exp" + m.Conta["!! leu o EXP errado"]), 99, new Rectangle(700, 280, 520, 320)); }
+                    var novos = m.UltimosExp.Where((z, i) => i == nn - 1 || m.T - m.UltimosExpEm[i] < 8).ToList();   // o que os mobs que morreram agora há pouco deram (a soma vale)
+                    if (nn > 0 && !novos.Contains(v) && novos.Sum() != v) { Escreve("            !! leu +" + v + " EXP e era " + m.UltimosExp[nn - 1]); m.Conte("!! leu o EXP errado"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-exp" + m.Conta["!! leu o EXP errado"]), 99, new Rectangle(700, 280, 520, 320)); }
                 }
                 if (msg.StartsWith("Mob morto!")) pegos = m.LootPego;
                 else if (msg.StartsWith("Loot pego") || msg.StartsWith("Loot: ")) { if (m.LootPego == pegos) { Escreve("            !! disse que pegou o loot e não pegou; no chat (idade em s): " + string.Join(" | ", m.Chat.Select(z => (m.T - z.T).ToString("0.0") + " " + z.S).ToArray())); m.Conte("!! disse que pegou o loot e não pegou"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-falso" + m.Conta["!! disse que pegou o loot e não pegou"])); } pegos = m.LootPego; }
@@ -869,6 +876,7 @@ namespace NvsHunting
         {
             readonly Bot b; readonly Mundo m; public readonly Dictionary<string, double> Passos = new Dictionary<string, double>(); public readonly Dictionary<string, int> Achados = new Dictionary<string, int>();
             readonly Dictionary<string, double> desde = new Dictionary<string, double>(); readonly HashSet<string> dito = new HashSet<string>();
+            int faltam;   // mobs que morreram e ele não contou (já ditos)
             public Vigia(Bot b, Mundo m) { this.b = b; this.m = m; }
             void Se(bool v, string oque, double seg, Action<string> diz)
             {
@@ -891,6 +899,9 @@ namespace NvsHunting
                 Se(m.Menu, "Menu do jogo aberto", 3, diz);
                 Se(m.Batendo > 0 && m.Sentado, "sentado apanhando", 3, diz);
                 Se(m.EmBriga && m.Batendo > 0 && !vivo, "briga sem alvo (pet apanhando ou eu)", 10, diz);
+                int falta = m.MortosPorMim - b.Kills; if (falta < faltam) faltam = Math.Max(0, falta);   // às vezes ele conta meio segundo antes de o mob morrer (barra em 0%)
+                if (falta > faltam) lock (m.UltimosExp) if (m.T - m.UltimosExpEm[m.UltimosExpEm.Count - 1] > 12)
+                { const string nc = "mob que morreu e não foi contado"; int q; Achados.TryGetValue(nc, out q); Achados[nc] = q + 1; faltam = falta; diz("            !! " + nc + " (há " + (m.T - m.UltimosExpEm[m.UltimosExpEm.Count - 1]).ToString("0") + " s, +" + m.UltimosExp[m.UltimosExp.Count - 1] + " EXP)"); }
             }
         }
     }

@@ -15,7 +15,7 @@ if (-not $Fonte) { $Fonte = Join-Path $raiz 'codigo' }
 if (-not $Saida) { $Saida = Join-Path $tmp 'saida' }
 if ($Foto -and -not [IO.Path]::IsPathRooted($Foto)) { $Foto = Join-Path $Saida $Foto }   # tem um pedaço de print dele: nunca na pasta do repositório
 $Sementes = @($Sementes | ForEach-Object { $_ -split ',' }); $Cenarios = @($Cenarios | ForEach-Object { $_ -split ',' })
-if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
+if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'ataca', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
 
 function Edit-Copy([string]$arquivo, [string]$de, [string]$para, [int]$vezes = 1) {
     $t = [IO.File]::ReadAllText($arquivo).Replace("`r`n", "`n")

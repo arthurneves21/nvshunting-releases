@@ -993,6 +993,13 @@ namespace NvsHunting
             var t = since.AddMilliseconds(500);
             return (MeAttacked && lastMeHit > t) || (PetAttacked && lastPetHit > t) || (swordsOffAt > since && SilentCombat);
         }
+        // 4.71 (Regra 90): o alvo está brigando só com o PET — a vida do pet caindo, o mob já machucado e ninguém batendo em mim
+        // (mob fugindo do Uivo não conta: a 4.01 não anda atrás dele)
+        bool OnMyPet(Frame f)
+        {
+            double th = Vision.TargetHp(f);
+            return PetAttacked && !MeAttacked && th > 0 && th < 0.995 && HostileAlive(f) && (DateTime.Now - howlAt).TotalSeconds >= 11;
+        }
 
         void ClickAt(Point p, bool right, bool shift = false)
         {
@@ -1032,7 +1039,7 @@ namespace NvsHunting
                     if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 3)
                     {
                         // sem barra de vida E sem as barras de ação = não é morte, é a tela de login/carregando (desconectou)
-                        if (Vision.FindBars(f).Count == 0)
+                        if (!Vision.InterfaceOn(f))
                         {
                             Log("O WoW parece desconectado (a interface sumiu da tela). Bot parado.", LogKind.Error);
                             RaiseAlarm("O WoW desconectou (a interface sumiu da tela). O bot parou.");
@@ -1190,17 +1197,14 @@ namespace NvsHunting
             Ref.TopRowX = pick.Value[4]; Ref.TopRowY = pick.Value[5]; Ref.TopCount = pick.Value[6];
             var bars = pick.Key;
             // 3.41: só aceita a busca se ela bater com o que medi no print dele; senão usa a medida
-            if (Math.Abs(Ref.MainRowX - Ref.MeasMainX) > 10 || Math.Abs(Ref.MainRowY - Ref.MeasMainY) > 8 || Math.Abs(Ref.SlotPitch - Ref.MeasPitch) > 4)
+            if (!Vision.CheckBars())
             {
                 Log("A busca das barras achou outra coisa (" + (bars ?? "nada") + ") — uso as posições medidas no seu print (2 barras, principal em 684,798, botões a cada 42 px). Se você mudou as barras de lugar, me mande um print.", LogKind.Info);
-                Ref.MainRowX = Ref.MeasMainX; Ref.MainRowY = Ref.MeasMainY; Ref.SlotPitch = Ref.MeasPitch; Ref.IconSize = Ref.MeasIcon;
-                Ref.TopRowX = Ref.MeasMainX; Ref.TopRowY = Ref.MeasTopY; Ref.TopCount = 12;
                 bars = null;
             }
             if (votes.Select(v => v.Value[3] + "/" + v.Value[2] + "/" + v.Value[6]).Distinct().Count() > 1) Log("Leitura das barras variou entre quadros — fiquei com a que mais repetiu", LogKind.Info);
             try { using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(Config.Dir, "barras_inicio.png"), System.Drawing.Imaging.ImageFormat.Png); } catch { }
             if (bars != null) Log(bars, LogKind.Good);
-            else Log("Não achei barras de 12 botões separados — usando as posições da 1ª gravação.", LogKind.Info);
             var barRect = Rectangle.FromLTRB(Vision.SlotCenter(f, false, 0).X - f.L(Ref.IconSize), Math.Min(Vision.SlotCenter(f, true, 0).Y, Vision.SlotCenter(f, false, 0).Y) - f.L(Ref.IconSize),
                                              Vision.SlotCenter(f, false, 11).X + f.L(Ref.IconSize), Vision.SlotCenter(f, false, 0).Y + f.L(Ref.IconSize));
             if (bars != null && (barRect.IntersectsWith(Rectangle.FromLTRB(f.X(Ref.TargetBannerX0, Anchor.Center), f.Y(Ref.TargetBannerY0), f.X(Ref.TargetBarRight, Anchor.Center), f.Y(Ref.TargetBarY)))
@@ -1210,7 +1214,7 @@ namespace NvsHunting
             var regions = new[]
             {
                 Tuple.Create("as coordenadas do minimapa", Rectangle.FromLTRB(f.X(Ref.CoordX0, Anchor.Right), f.Y(Ref.CoordY0), f.X(Ref.CoordX1, Anchor.Right), f.Y(Ref.CoordY1))),
-                Tuple.Create("os buffs", Rectangle.FromLTRB(f.X(Ref.BuffX0, Anchor.Right), f.Y(Ref.BuffY0), f.X(Ref.BuffX1, Anchor.Right), f.Y(Ref.BuffY1))),
+                Tuple.Create("os buffs", Rectangle.FromLTRB(f.X(Ref.BuffWarnX0, Anchor.Right), f.Y(Ref.BuffY0), f.X(Ref.BuffX1, Anchor.Right), f.Y(Ref.BuffY1))),
                 Tuple.Create("o chat de Saque", Rectangle.FromLTRB(f.X(Ref.ChatX0, Anchor.Right), f.Y(Ref.ChatY0), f.X(Ref.ChatX1, Anchor.Right), f.Y(Ref.ChatY1))),
                 Tuple.Create("a barra de EXP", Rectangle.FromLTRB(f.X(Ref.XpBarLeft, Anchor.Center), f.Y(Ref.XpBarY - 6), f.X(Ref.XpBarRight, Anchor.Center), f.Y(Ref.XpBarY + 6))),
                 Tuple.Create("as barras de vida / ações", Rectangle.FromLTRB(f.X(640, Anchor.Center), f.Y(670), f.X(1375, Anchor.Center), f.Y(940))),
@@ -2747,7 +2751,8 @@ namespace NvsHunting
         {
             Step = MeAttacked ? "Você está sendo atacado — pegando o alvo" : "O pet está sendo atacado — pegando o alvo";
             // the mob fighting the pet already lost life: click its bar directly (faster than TAB)
-            var f0 = CapNow();
+            var f0 = CapNow(); int kills0 = Kills;
+            CatchMissedKill(f0); if (Kills > kills0) return;   // 4.71 (Regra 91): quem batia já morreu (o pet matou, ou caiu no meio da abertura). O EXP roxo some em 2 s e a procura com TAB leva 4: o mob não era contado e o corpo ficava para trás
             if ((DateTime.Now - targetDroppedAt).TotalMilliseconds < 300 && Vision.TargetHp(f0) > 0) { Wait(150); f0 = Cap(); }   // 4.58 (Regra 53): o alvo que acabei de soltar ainda está na tela
             var hurt = DamagedPlate(f0);
             // 3.41 (morte de 23:10: o TAB escolheu o Rastejante lá de trás e o bot andou até ele, com o Andarilho batendo
@@ -2776,6 +2781,7 @@ namespace NvsHunting
             {
                 Key("TAB"); Wait(250);
                 var f = Cap();
+                CatchMissedKill(f); if (Kills > kills0) return;
                 if (Vision.TargetHp(f) > 0 && !Vision.TargetFriendly(f)) targetLatch = true;   // 3.81: o TAB só seleciona inimigo
                 if (!HostileAlive(f)) continue;
                 // 3.41: o TAB pega o de trás com frequência — alvo longe (fora do alcance aprendido) não serve, tenta o próximo
@@ -3740,13 +3746,13 @@ namespace NvsHunting
             walked = 0;
             StuckReset();
             double d0 = -1; int sinceD0 = 0, lost = 0, turnsInRow = 0;
-            var walkStart = DateTime.Now;
+            var walkStart = DateTime.Now; bool onPet = OnMyPet(CapNow());   // 4.71 (Regra 90): indo ajudar o pet, a vida DELE caindo não é motivo para parar no caminho
             while (true)
             {
                 var f = CapNow();
                 if (!HostileAlive(f)) return false;
                 // 3.12 (pedido de 08/12: "andou com mob batendo"): levou dano andando até o mob = para e luta daqui
-                if (walked > 0 && HitSince(walkStart)) { Log("Levei dano andando até o mob — paro de andar e luto daqui", LogKind.Warn); return true; }
+                if (walked > 0 && (onPet ? MeAttacked && lastMeHit > walkStart.AddMilliseconds(500) : HitSince(walkStart))) { Log("Levei dano andando até o mob — paro de andar e luto daqui", LogKind.Warn); return true; }
                 if (Rooted) { Log("Preso no lugar — não dá para andar até o mob; ataco daqui", LogKind.Warn); return true; }   // 3.27
                 var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                 if (tp != null)
@@ -3855,19 +3861,26 @@ namespace NvsHunting
                 // NÃO anda até o alvo. Espera até 6 s ele chegar; se não chegou, é que não é ele quem bate: larga e o laço
                 // pega o mais perto.
                 Step = "Esperando o mob chegar";
-                var until = DateTime.Now.AddSeconds(6);
-                while (DateTime.Now < until)
+                var since = DateTime.Now; bool onPet = false;
+                while (!onPet && (DateTime.Now - since).TotalSeconds < 6)
                 {
                     Wait(250);
                     f = Cap();
                     if (!HostileAlive(f)) return false;
                     tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                     if (InRangeNow(f, tp) != false) return true;
+                    onPet = tp != null && (DateTime.Now - since).TotalSeconds > 1.5 && OnMyPet(f);   // sem ver a barra dele não ando às cegas
                 }
-                Log("O mob selecionado não veio até mim — não ando até ele; largo e pego quem está batendo", LogKind.Info);
-                if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(20)));
-                ClearTarget();
-                return false;
+                if (!onPet)
+                {
+                    Log("O mob selecionado não veio até mim — não ando até ele; largo e pego quem está batendo", LogKind.Info);
+                    if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(20)));
+                    ClearTarget();
+                    return false;
+                }
+                // 4.71 (Regra 90; 9 vezes de 14 a 16/12, ex.: 16/12 11:42:12–11:42:57): o mob brigava só com o pet, longe de mim, e o bot ficava parado
+                // esperando ele vir, largava e escolhia o mesmo de novo — até 50 s, e o pet morreu em quase todas. Ninguém bate em mim: vai até ele.
+                Log("O mob está brigando só com o pet, fora do meu alcance — vou até ele ajudar", LogKind.Action);
             }
             if (pullNoWalk && !aggro)
             {
@@ -5666,17 +5679,19 @@ namespace NvsHunting
         int xpDoubt;
         int FloatXp(Frame f)
         {
-            int n = GameText.ReadFloatXp(f), usual = 0;
+            int n = GameText.ReadFloatXp(f), usual = UsualGain();
             if (n <= 0) return 0;
-            lock (recentGains) if (recentGains.Count > 0) usual = recentGains.OrderBy(x => x).ElementAt(recentGains.Count / 2);
-            if (usual == 0 || UsualXp(n, usual)) { xpDoubt = 0; return n; }
+            if (usual == 0 || SeenGain(n)) { xpDoubt = 0; return n; }
             if (n != xpDoubt) { xpDoubt = n; return 0; }
             xpDoubt = 0;
+            if (UsualXp(n, usual)) return n;
             // 4.66 (Regra 74; 22/12 02:23:36: "+2050 EXP", eram 205): o número errado também pode vir duas vezes seguidas — a linha do chat desempata
             var l = GameText.ReadXpLines(f); int c = l.Count > 0 ? GameText.ParseXp(l[l.Count - 1]) : 0;
             return c > 0 && UsualXp(c, usual) ? c : n;
         }
         static bool UsualXp(int n, int usual) { return n >= usual * 0.45 && n <= usual * 2.6; }
+        int UsualGain() { lock (recentGains) return recentGains.Count == 0 ? 0 : recentGains.OrderBy(x => x).ElementAt(recentGains.Count / 2); }   // o que os últimos mobs deram (0 = ainda não sei)
+        bool SeenGain(int n) { lock (recentGains) return recentGains.Contains(n); }   // 4.71 (22/12: "+83" e "+361", que mob nenhum dali dá): cada nível de mob dá sempre o mesmo número — número novo pede uma 2ª olhada
 
         // 1.80: rede de segurança pelo "EXP: 139" roxo que sobe do mob morto (print do usuário de 06/12).
         // A cada volta do laço: se esse texto aparece e nenhum kill foi contado nos últimos 6 s, o mob morreu sem o bot
@@ -5760,7 +5775,20 @@ namespace NvsHunting
                     // s > 0: só as linhas que entraram embaixo; s = -1: chat estava vazio/apagado → a última linha de EXP
                     var lines = s > 0 ? GameText.ReadXpLines(f, now.Length - s - 4) : GameText.ReadXpLines(f);
                     if (s < 0 && lines.Count > 1) lines = lines.GetRange(lines.Count - 1, 1);
-                    int got = lines.Sum(l => GameText.ParseXp(l));
+                    int got = lines.Sum(l => GameText.ParseXp(l)), usual = UsualGain();
+                    // 4.71 (Regra 89; 22/12 03:47:59: "+3 EXP", eram uns 180): o número do chat também vem cortado (1 a 2 vezes por dia). Número que nenhum dos últimos
+                    // mobs deu = junta o chat e o "EXP: N" roxo desta olhada e da seguinte e fica com o já conhecido, senão com um número normal, senão com o que mais se repete.
+                    // A 2ª olhada também lê só as linhas novas (no chat inteiro, com a nova ilegível, valia a do mob anterior). Mob que dá pouco EXP mesmo repete o número e continua valendo.
+                    if (got > 0 && usual > 0 && lines.Any(l => !SeenGain(GameText.ParseXp(l))))
+                    {
+                        var reads = new List<List<int>> { lines.Select(l => GameText.ParseXp(l)).ToList(), new List<int> { GameText.ReadFloatXp(f) } };
+                        Wait(250);
+                        double c2; var f2 = Cap(); var now2 = GameText.ChatInk(f2); int s2 = GameText.ChatScroll(chatBase, now2, out c2);
+                        var again = s2 > 0 ? GameText.ReadXpLines(f2, now2.Length - s2 - 4) : s < 0 ? GameText.ReadXpLines(f2) : new List<string>();
+                        reads.Add(again.Skip(again.Count - lines.Count).Select(l => GameText.ParseXp(l)).ToList()); reads.Add(new List<int> { GameText.ReadFloatXp(f2) });
+                        reads.RemoveAll(v => v.Count != lines.Count || v.Any(n => n <= 0));
+                        if (reads.Count > 0) got = reads.OrderByDescending(v => v.All(n => SeenGain(n))).ThenByDescending(v => v.All(n => UsualXp(n, usual))).ThenByDescending(v => reads.Count(o => o.SequenceEqual(v))).First().Sum();
+                    }
                     if (got > 0)
                     {
                         killGaveXp = true;
@@ -6029,8 +6057,9 @@ namespace NvsHunting
                 while (DateTime.Now < end)
                 {
                     Wait(Math.Min(300, Math.Max(1, (int)(end - DateTime.Now).TotalMilliseconds)));
+                    var f = Cap(); CatchMissedKill(f);   // 4.71 (Regra 91): o pet matou o 2º mob enquanto eu voltava do corpo: não era contado e o corpo dele ficava para trás
                     if (!HasPos) continue;
-                    var p = GameText.ReadCoords(Cap());
+                    var p = GameText.ReadCoords(f);
                     if (p.HasValue && p0.HasValue && p.Value.Dist(p0.Value) >= 0.05) { p0 = p; lastMove = DateTime.Now; }
                     else if ((DateTime.Now - lastMove).TotalSeconds > 1.2) { Key("SPACE"); lastMove = DateTime.Now; end = end.AddMilliseconds(500); }
                 }
@@ -6338,7 +6367,7 @@ namespace NvsHunting
             if (h == IntPtr.Zero) return "!O mouse está em cima do Nvs Hunting. Coloque o mouse em cima do ícone dentro do WoW e aperte a tecla de novo.";
             var f = Wow.Capture(h);
             if (f == null) return "!Não consegui capturar a janela debaixo do mouse (" + proc + ").";
-            Vision.LocateBars(f);
+            Vision.LocateBars(f); Vision.CheckBars();   // 4.71 (Regra 92): sem o conferidor, F7/F8 no meio da caçada trocava o lugar das barras pelo da fileira de cima
             Native.POINT c; Native.GetCursorPos(out c);
             int x = c.X - f.OX, y = c.Y - f.OY;
             if (!f.In(x, y)) return "!O mouse não está dentro do WoW.";

@@ -42,7 +42,7 @@ responde às teclas (mobs, magias, vida, mana, pet, chat, farol e rota), com o r
 caçada. Serve para achar defeito e para comparar duas versões (`-Fonte`); **não** decide a publicação e não prova nada sobre o jogo: custos, danos e tempos são
 aproximados pelos logs dele, e onde os mobs nascem e quem bate em quem é inventado. Cenários: `normal`, `dois`, `perigo`, `resiste`, `semalma`, `tonto` (o mob atordoa por
 6 s, como o Observador Silicouro), `costas` (mob que chega por trás), `outros`, `bolsa`, `vazio`, `armadura`, `fraco`, `pausa`,
-`lento` (servidor com atraso), `foge` (mob que corre machucado), `petfraco` (pet que morre) e `torto` (o ícone da Ruína da Agonia guardado torto). Qualquer um deles aceita um chão depois de `@`, como `normal@neve`: `noite`, `grama`, `vermelho`,
+`lento` (servidor com atraso), `foge` (mob que corre machucado), `petfraco` (pet que morre), `torto` (o ícone da Ruína da Agonia guardado torto) e `ataca` (fora da luta, um mob vem bater nele ou só no pet). Qualquer um deles aceita um chão depois de `@`, como `normal@neve`: `noite`, `grama`, `vermelho`,
 `neve`, `marrom`, `laranja`, `cinza` e `roxo`.
 
 No fim de cada registro vem o resumo e as linhas `!!`, o que o mundo sabe e o bot não viu: "disse que pegou o loot e não pegou", "pegou o loot e não viu",

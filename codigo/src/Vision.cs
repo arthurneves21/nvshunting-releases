@@ -152,6 +152,7 @@ namespace NvsHunting
         // Buffs (right anchored), coordinates text under the minimap, combat-log chat frame.
         // 1.66: BuffX0 1100→1500 — no print de 06/12 os buffs dele ficam em x 1605..1670 (cabem mais ~3 à esquerda) e a régua do app vai até 1490.
         public const int BuffX0 = 1150, BuffX1 = 1700, BuffY0 = 0, BuffY1 = 95;   // 3.56: antes 1500..1700 x 0..40 — com 6 buffs a Armadura (1º ícone, x 1464) ficava fora (print 10/12 23:38); agora cabe ~15 ícones e a 2ª fileira
+        public const int BuffWarnX0 = 1460;   // 4.71 (Regra 92): o aviso "a janela está cobrindo os buffs" saía em todo Iniciar com a régua, que vai até x 1450 — conta só o lugar dos 6 primeiros
         // 1.93: aviso de perda de controle no meio da tela ("Silenciado / 1,9 segundos" entre duas faixas vermelhas — print de 07/12:
         // faixas de ~190 px, ~60 px uma da outra). Procura numa área larga em volta do centro; tamanhos em pixels de referência.
         public const int LocX0 = 560, LocX1 = 1360, LocY0 = 140, LocY1 = 780, LocMinLine = 140, LocGapMin = 35, LocGapMax = 120;
@@ -1290,7 +1291,7 @@ namespace NvsHunting
                     var b = lines[j];
                     int dy = b.Y - a.Y;
                     if (dy < a.Pitch * 0.7) continue;
-                    if (dy > a.Pitch * 1.05) break;
+                    if (dy > a.Pitch) break;   // 4.71 (Regra 92; 22/12 08:42): era 1,05 — com a borda de cima dos botões de baixo sumida na areia, a borda de baixo da fileira DE CIMA (44 px antes) virava ela: botão de "42 px", 4 px fora do lugar, e o número da pedra não era lido a caçada toda. Botão nunca é mais alto que o passo entre eles
                     if (Math.Abs(b.Mid - a.Mid) > 3 || Math.Abs(b.Pitch - a.Pitch) > 1.5) continue;
                     used[i] = used[j] = true;
                     bars.Add(new Bar { Cx = a.Mid, Cy = (a.Y + b.Y) / 2.0, Pitch = a.Pitch, Size = dy - 2, Count = Math.Min(a.Count, b.Count) });
@@ -1336,6 +1337,24 @@ namespace NvsHunting
             }
             return string.Format("Barras de ação achadas: {0} barra(s), principal em {1},{2}, ícones de {3} px, fileira de cima em {4},{5}.",
                 bars.Count, Ref.MainRowX, Ref.MainRowY, Ref.IconSize, Ref.TopRowX, Ref.TopRowY);
+        }
+
+        // 3.41: só aceita a busca se ela bater com o que medi no print dele; senão usa a medida (devolve false)
+        public static bool CheckBars()
+        {
+            if (Math.Abs(Ref.MainRowX - Ref.MeasMainX) <= 10 && Math.Abs(Ref.MainRowY - Ref.MeasMainY) <= 8 && Math.Abs(Ref.SlotPitch - Ref.MeasPitch) <= 4) return true;
+            Ref.MainRowX = Ref.MeasMainX; Ref.MainRowY = Ref.MeasMainY; Ref.SlotPitch = Ref.MeasPitch; Ref.IconSize = Ref.MeasIcon;
+            Ref.TopRowX = Ref.MeasMainX; Ref.TopRowY = Ref.MeasTopY; Ref.TopCount = 12;
+            return false;
+        }
+
+        // 4.71 (Regra 92): a interface do WoW está na tela? Farol do addon ou uma fileira de 12 bordas de botão. Só as barras não servem: em 11 de 366 fotos
+        // da tela com o farol à vista elas não eram achadas, e morrer ali virava "o WoW desconectou" (sem vídeo, sem guardar o lugar perigoso).
+        public static bool InterfaceOn(Frame f)
+        {
+            MapPos p; double fa; if (Beacon.Read(f, out p, out fa)) return true;
+            for (int y = (int)(f.H * 0.35); y < f.H; y++) if (BarLineAt(f, y).HasValue) return true;
+            return false;
         }
 
         // Quanto a cena mudou entre dois quadros (média da diferença de brilho numa grade do meio da tela,

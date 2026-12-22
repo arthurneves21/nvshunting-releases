@@ -158,6 +158,20 @@ namespace NvsHunting
                     using (var g = Graphics.FromImage(bm)) g.DrawImage(grama, 1020, 885, 160, 60);
                     double sv = Vision.PetHp(Frame.FromBitmap(bm, 0, 0)); Ok(sv < 0, "pet_nivel50 só com grama no lugar do pet: pet " + Txt(sv));
                 }
+                // 4.71 (Regra 92): 22/12 08:42:08, "ícones de 42 px" — sem a borda de cima das duas fileiras, a borda de baixo da fileira de cima virava a de cima da outra
+                using (var bm = new Bitmap(p50))
+                using (var g = Graphics.FromImage(bm)) using (var escuro = new SolidBrush(Color.FromArgb(30, 30, 30)))
+                {
+                    var mConf = typeof(Vision).GetMethod("CheckBars", BF); var mTela = typeof(Vision).GetMethod("InterfaceOn", BF);
+                    foreach (int y in new[] { 734, 779 }) g.FillRectangle(escuro, 640, y - 2, 550, 5);
+                    var f = Frame.FromBitmap(bm, 0, 0); string r = Vision.LocateBars(f); Ok(r == null || Ref.IconSize < Ref.SlotPitch, "barras sem a borda de cima: botão de " + Ref.IconSize + " px a cada " + Ref.SlotPitch + " (na tela 34 a cada 42)");
+                    if (mConf != null) mConf.Invoke(null, null); int pedra = Vision.SlotDigit(f, true, 10); Ok(pedra == 1, "barras sem a borda de cima: número da pedra lido como " + pedra + " (na tela 1)");
+                    // sem nenhuma borda à vista mas com o farol do addon na tela: ele ainda está no jogo (morreu), não desconectou
+                    foreach (int y in new[] { 771, 815 }) g.FillRectangle(escuro, 640, y - 2, 550, 5);
+                    f = Frame.FromBitmap(bm, 0, 0); Ok(mTela == null ? Vision.FindBars(f).Count > 0 : (bool)mTela.Invoke(null, new object[] { f }), "farol na tela e barras escondidas: disse que o WoW desconectou");
+                    g.Clear(Color.Black); f = Frame.FromBitmap(bm, 0, 0); Ok(mTela == null || !(bool)mTela.Invoke(null, new object[] { f }), "tela preta: disse que a interface do WoW está lá");
+                    Ref.MainRowX = Ref.TopRowX = Ref.MeasMainX; Ref.MainRowY = Ref.MeasMainY; Ref.TopRowY = Ref.MeasTopY; Ref.SlotPitch = Ref.MeasPitch; Ref.IconSize = Ref.MeasIcon; Ref.TopCount = 12;
+                }
             }
             // 4.52: print de 21/12 13:38 no deserto com 3 debuffs (Corrupção, Ruína, Maldição) a cada 24 px — a areia e as células de 23 px
             // davam 4 e as assinaturas tortas
@@ -668,6 +682,7 @@ namespace NvsHunting
                 ganhos.Clear(); ganhos.AddRange(new[] { 400, 420, 410 }); um = le(); int dois = le(); Ok(um == 0 && dois == 170, "EXP: número muito menor que o de costume deu " + um + " e depois " + dois + " (certo 0 e 170)");
                 ganhos.Clear(); ganhos.AddRange(new[] { 50, 55, 60 }); um = le(); dois = le(); Ok(um == 0 && dois == 170, "EXP: número muito maior que o de costume deu " + um + " e depois " + dois + " (certo 0 e 170)");
                 ganhos.Clear(); um = le(); Ok(um == 170, "EXP: a primeira leitura da caçada deu " + um + " (certo 170)");
+                ganhos.Clear(); ganhos.AddRange(new[] { 183, 161, 205 }); um = le(); dois = le(); Ok(um == 0 && dois == 170, "EXP: número que nenhum dos últimos mobs deu saiu " + um + " e depois " + dois + " (certo 0 e 170)");
                 ganhos.Clear(); ganhos.Add(400); um = le(); dois = le(); Ok(um == 0 && dois == 170, "EXP: na segunda morte da caçada deu " + um + " e depois " + dois + " (certo 0 e 170)");
                 // 4.66 (Regra 74): 22/12 02:23:36, "+2050 EXP" (eram 205) — o número errado veio duas vezes; a linha do chat desempata
                 var comChat = Abrir(Path.Combine(q, "noite_chat.png"));   // foto da tela dele: a última linha do chat diz 183
@@ -677,6 +692,45 @@ namespace NvsHunting
                     { gr.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; gr.FillRectangle(chao, 700, 280, 520, 320); gr.DrawString("EXP: 1830", fo, tinta, 850, 400); }
                     var normal = roxo; roxo = Frame.FromBitmap(bm, 0, 0); ganhos.Clear(); ganhos.AddRange(new[] { 170, 185, 201 }); um = le(); dois = le(); roxo = normal;
                     Ok(um == 0 && dois == 183, "EXP: 1830 no roxo e 183 no chat deu " + um + " e depois " + dois + " (certo 0 e 183)");
+                }
+            }
+            // 4.71 (Regra 89): 22/12 03:47:59, "+3 EXP" (eram uns 180) — a linha do chat lida cortada; longe do de costume, vale a olhada seguinte no chat inteiro
+            {
+                var mXp = typeof(Bot).GetMethod("ReadXpCore", BF); fundo = ar; brilho = 1; linhas = new List<NoChat> { new NoChat { P = E[0], T = 4930 }, new NoChat { P = E[1], T = 4950 } };
+                Func<Frame> quieta = () => TelaChat(px, fundo, new Point(100, 300), brilho, linhas, agora);   // fundo parado: a mesma linha é lida sempre igual
+                Func<List<int[]>, int[]> valor = p =>   // o que o bot lê quando a linha entra: na parte nova do chat e no chat inteiro
+                {
+                    agora = 5000; var antes = GameText.ChatInk(quieta()); var l = new NoChat { P = p, T = agora }; linhas.Add(l); var f = quieta(); var depois = GameText.ChatInk(f); double c; int s = GameText.ChatScroll(antes, depois, out c); var tudo = GameText.ReadXpLines(f); linhas.Remove(l);
+                    return new[] { s > 0 ? GameText.ReadXpLines(f, depois.Length - s - 4).Sum(z => GameText.ParseXp(z)) : 0, tudo.Count > 0 ? GameText.ParseXp(tudo[tudo.Count - 1]) : 0 };
+                };
+                int inteiro = valor(E[0])[0], curto = 0; List<int[]> cortada = null;   // apaga um pedaço do número até a leitura virar outro, bem menor
+                for (int x = 0; x < ChW && cortada == null; x += 3) for (int w = 6; w <= 14; w += 4) { var p = E[0].Where(z => z[0] < x || z[0] >= x + w).ToList(); var v = valor(p); if (v[0] > 0 && v[0] == v[1] && v[0] < inteiro * 0.45) { cortada = p; curto = v[0]; break; } }
+                Ok(inteiro > 50 && cortada != null, "EXP no chat: não consegui montar a linha cortada (inteira " + inteiro + ")");
+                if (cortada != null) foreach (var t in new[] { new { n = "só a 1ª olhada veio cortada", depois = E[0], costume = inteiro, certo = inteiro }, new { n = "mob que dá pouco mesmo", depois = cortada, costume = inteiro, certo = curto }, new { n = "1º mob da caçada", depois = cortada, costume = 0, certo = curto },
+                    new { n = "a 1ª olhada veio com um número errado que podia ser", depois = E[0], costume = curto * 3 / 2, certo = inteiro } })
+                {
+                    ganhos.Clear(); if (t.costume > 0) ganhos.AddRange(new[] { t.costume - 10, t.costume, t.costume, t.costume + 10 }); if (t.costume > 0 && t.certo == inteiro) ganhos.Add(inteiro); int vez = 0; long antes = b.Xp; agora = 5000;
+                    Por(b, "chatBase", GameText.ChatInk(quieta())); var entrou = new NoChat { P = cortada, T = 5000.1 }; linhas.Add(entrou);
+                    Func<Frame> tira = () => { agora += 0.3; if (vez++ == 1) entrou.P = t.depois; return quieta(); }; Action<int> espera = ms => agora += ms / 1000.0;
+                    mXp.Invoke(b, new object[] { tira, espera, 3.0, false }); linhas.Remove(entrou); Ok(b.Xp - antes == t.certo, "EXP no chat, " + t.n + ": contou " + (b.Xp - antes) + " (certo " + t.certo + "; a linha cortada diz " + curto + ")");
+                }
+                if (cortada != null)   // simulador, 22/12: o chat ilegível nas duas olhadas e o "EXP: 188" roxo certo na mesma tela — contava +10
+                {
+                    ganhos.Clear(); ganhos.AddRange(new[] { 161, 183, 205 }); long antes = b.Xp; agora = 5000; Por(b, "chatBase", GameText.ChatInk(quieta())); if (b.GetType().GetField("xpDoubt", BF) != null) Por(b, "xpDoubt", 0);
+                    var entrou = new NoChat { P = cortada, T = 5000.1 }; linhas.Add(entrou); var tela170 = Abrir(Path.Combine(q, "corpo_1.png"));
+                    Func<Frame> tira = () => { agora += 0.3; var fr = quieta(); for (int y = 280; y < 600; y++) for (int x = 700; x < 1220; x++) px[y * 1920 + x] = tela170.Get(x, y); return fr; };
+                    mXp.Invoke(b, new object[] { tira, (Action<int>)(ms => agora += ms / 1000.0), 3.0, false }); linhas.Remove(entrou);
+                    Ok(b.Xp - antes == 170, "EXP com o chat cortado (" + curto + ") e 170 no roxo: contou " + (b.Xp - antes));
+                    // a linha nova some na 2ª olhada e a do mob anterior dá um número conhecido: vale o 170 do roxo, não a linha velha
+                    int velha = valor(E[1])[0]; linhas.Clear(); linhas.Add(new NoChat { P = E[0], T = 4930 }); linhas.Add(new NoChat { P = E[1], T = 4950 }); agora = 5000;
+                    ganhos.Clear(); ganhos.AddRange(new[] { velha, velha, 205 }); antes = b.Xp; Por(b, "chatBase", GameText.ChatInk(quieta())); if (b.GetType().GetField("xpDoubt", BF) != null) Por(b, "xpDoubt", 0); int olhada = 0; entrou = new NoChat { P = cortada, T = 5000.1 }; linhas.Add(entrou);
+                    mXp.Invoke(b, new object[] { (Func<Frame>)(() => { if (olhada++ == 1) entrou.P = E[1].Where(z => z[0] < 20).ToList(); return tira(); }), (Action<int>)(ms => agora += ms / 1000.0), 3.0, false }); linhas.Remove(entrou);
+                    Ok(velha > 50 && b.Xp - antes == 170, "EXP com a linha nova ilegível, a do mob anterior em " + velha + " e 170 no roxo: contou " + (b.Xp - antes));
+                    for (int y = 280; y < 600; y++) for (int x = 700; x < 1220; x++) px[y * 1920 + x] = 0;
+                    // mob de nível novo (número que ainda não saiu), com o 170 do mob anterior ainda "em dúvida": vale o do chat
+                    ganhos.Clear(); ganhos.AddRange(new[] { 161, 170, 205 }); antes = b.Xp; agora = 5000; Por(b, "chatBase", GameText.ChatInk(quieta())); if (b.GetType().GetField("xpDoubt", BF) != null) Por(b, "xpDoubt", 170);
+                    entrou = new NoChat { P = E[0], T = 5000.1 }; linhas.Add(entrou); mXp.Invoke(b, new object[] { (Func<Frame>)(() => { agora += 0.3; return quieta(); }), (Action<int>)(ms => agora += ms / 1000.0), 3.0, false }); linhas.Remove(entrou);
+                    Ok(b.Xp - antes == inteiro, "EXP de um nível novo com a dúvida do mob anterior: contou " + (b.Xp - antes) + " (certo " + inteiro + ")");
                 }
             }
             foreach (var t in new[] { new { s = "EXP: 170", n = 170 }, new { s = "EXP: 19()", n = 190 }, new { s = "EXP: 205.0", n = 205 }, new { s = "EXP: 1.050", n = 1050 }, new { s = "EXP: 1050", n = 1050 }, new { s = ": 75", n = 0 }, new { s = "XP99", n = 99 } })
@@ -992,6 +1046,23 @@ namespace NvsHunting
                 bool acabou = fio.Join(6000); double seg = (DateTime.Now - ini).TotalSeconds; ushort primeira; lock (Palco.Teclas) primeira = Palco.Teclas.FirstOrDefault(t => t == e || t == q || t == quatro);
                 Ok(acabou && virou && primeira == e, "mob nas minhas costas: " + (primeira == quatro ? "apertou a magia de novo antes de virar" : "não resolveu") + " (" + seg.ToString("0.0", Inv) + " s)" + diario());
                 Por(b, "state", RunState.Stopped); fio.Join(3000);
+            }
+            // 4.71 (Regra 90; 16/12 11:42:12–11:42:57): o mob brigava só com o pet, fora do alcance — o bot ficava parado esperando ele vir e o pet morria
+            {
+                var mAprox = typeof(Bot).GetMethod("Approach", BF); ushort w = (ushort)(Input.Scan("W") & 0xFF);
+                Func<double, double, Frame[]> cena = (alvo, perco) => Enumerable.Range(0, 16).Select(i => Briga(Eu(0.90 - perco * i, 0.80, Alvo(alvo)), true, 0.90 - 0.025 * i)).ToArray();   // uma tela a cada 0,5 s
+                foreach (var t in new[] { new { n = "só o pet apanha", q = cena(0.80, 0), anda = true }, new { n = "eu também apanho", q = cena(0.80, 0.02), anda = false }, new { n = "o alvo está de vida cheia", q = cena(1, 0), anda = false } })
+                {
+                    b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); var ap = (Learning)Campo(b, "learn"); ap.InRange.Clear(); ap.InRange.AddRange(new[] { 0.01, 0.01, 0.01 }); ap.OutRange.Clear(); ap.OutRange.AddRange(new[] { 0.02, 0.02, 0.02 });
+                    lock (Palco.Teclas) Palco.Teclas.Clear(); var ini = DateTime.Now; var q = t.q; Palco.Fonte = () => q[Math.Min(15, (int)((DateTime.Now - ini).TotalSeconds / 0.5))]; bb = b;
+                    fio = new Thread(() => { try { mAprox.Invoke(bb, new object[] { null, true, -1 }); } catch { } }) { IsBackground = true }; fio.Start();
+                    Func<int> passos = () => { lock (Palco.Teclas) return Palco.Teclas.Count(z => z == w); };
+                    while (fio.IsAlive && (DateTime.Now - ini).TotalSeconds < 7.5 && passos() < 4) Thread.Sleep(50);
+                    double seg = (DateTime.Now - ini).TotalSeconds; int p = passos(); bool parou; lock (log) parou = log.Any(z => z.StartsWith("Levei dano andando"));
+                    if (t.anda) Ok(p >= 4 && seg < 6 && !parou, "mob fora do alcance e " + t.n + ": em " + seg.ToString("0.0", Inv) + " s deu " + p + " passo(s) para ajudar o pet" + diario());
+                    else Ok(p == 0 && Palco.Apertou("ESC"), "mob fora do alcance e " + t.n + ": " + (p > 0 ? "andou até ele" : "não largou o alvo") + diario());
+                    Por(b, "state", RunState.Stopped); fio.Join(3000);
+                }
             }
             Palco.Fonte = null;
         }
@@ -1313,6 +1384,24 @@ namespace NvsHunting
                     typeof(Bot).GetMethod("CatchMissedKill", BF).Invoke(b, new object[] { tela }); int falta = (int)Campo(b, "lootPending"); Palco.Fonte = null;
                     Ok(b.Kills == 1 && falta == (cheia ? 0 : 1), "mob que morreu fora da luta" + (cheia ? ", bolsa cheia" : "") + ": contou " + b.Kills + " mob(s) e marcou " + falta + " corpo(s) para buscar [" + string.Join(" | ", log.ToArray()) + "]");
                 }
+            // Regra 91: o pet matou o 2º mob enquanto o bot voltava do corpo do 1º (o EXP roxo fica ~2 s na tela). O roxo do 1º, que acabou de morrer, não conta de novo
+            if (WinOcr.Available)
+                foreach (double faz in new[] { 8.0, 1.0 })
+                {
+                    List<string> log; var b = BotParado(out log); ((Config)Campo(b, "cfg")).AutoLoot = true; Por(b, "deadSince", DateTime.MaxValue); Por(b, "killAt", DateTime.Now.AddSeconds(-faz)); var ini = DateTime.Now;
+                    var sem = Abrir(Path.Combine(dados, "quadros", "sem_mob_parado.png")); var com = Abrir(Path.Combine(dados, "quadros", "corpo_1.png")); Palco.Fonte = () => { double s = (DateTime.Now - ini).TotalSeconds; return s > 0.4 && s < 1.6 ? com : sem; };
+                    typeof(Bot).GetMethod("ForwardJumpingIfStuck", BF).Invoke(b, new object[] { 2000 }); int falta = (int)Campo(b, "lootPending"); Palco.Fonte = null; int certo = faz > 6 ? 1 : 0;
+                    Ok(b.Kills == certo && falta == certo, "EXP roxo na volta do corpo, " + faz.ToString("0", Inv) + " s depois do último mob: contou " + b.Kills + " mob(s) e marcou " + falta + " corpo(s) (certo " + certo + ") [" + string.Join(" | ", log.ToArray()) + "]");
+                }
+            // ... e quando ele morre enquanto o bot ainda procura quem está batendo (TAB): já na tela ao começar, no meio da procura, e o roxo do mob anterior
+            if (WinOcr.Available)
+                foreach (var caso in new[] { new[] { 8.0, 0 }, new[] { 8.0, 0.6 }, new[] { 1.0, 0 } })
+                {
+                    List<string> log; var b = BotParado(out log); ((Config)Campo(b, "cfg")).AutoLoot = true; Por(b, "deadSince", DateTime.MaxValue); Por(b, "killAt", DateTime.Now.AddSeconds(-caso[0])); var ini = DateTime.Now;
+                    var sem = Abrir(Path.Combine(dados, "quadros", "sem_mob_parado.png")); var com = Abrir(Path.Combine(dados, "quadros", "corpo_1.png")); Palco.Fonte = () => { double s = (DateTime.Now - ini).TotalSeconds; return s >= caso[1] && s < caso[1] + 1.2 ? com : sem; };
+                    typeof(Bot).GetMethod("AcquireAttacker", BF).Invoke(b, null); int falta = (int)Campo(b, "lootPending"); Palco.Fonte = null; int certo = caso[0] > 6 ? 1 : 0;
+                    Ok(b.Kills == certo && falta == certo, "EXP roxo aos " + caso[1].ToString("0.0", Inv) + " s da procura por quem ataca, " + caso[0].ToString("0", Inv) + " s depois do último mob: contou " + b.Kills + " mob(s) e marcou " + falta + " corpo(s) (certo " + certo + ") [" + string.Join(" | ", log.ToArray()) + "]");
+                }
         }
 
         static void Iguais(string quando, SortedDictionary<string, string> a, SortedDictionary<string, string> b)
@@ -1497,8 +1586,12 @@ namespace NvsHunting
                 int n0 = guardados.Count; for (int i = 0; i < 20; i++) desenha.Invoke(m, null);
                 Ok(n0 > 20 && !(bool)quebrou.GetValue(null), qual + ": os desenhos guardados não estão valendo (" + n0 + ", erro " + quebrou.GetValue(null) + ")");
                 Ok(guardados.Count <= n0 + 3, qual + ": guarda desenho novo a cada quadro (" + n0 + " → " + guardados.Count + ")");
-                var a = Pixels(m); quebrou.SetValue(null, true); desenha.Invoke(m, null); var b = Pixels(m); quebrou.SetValue(null, false);
-                int dif = 0, tinta = 0; for (int i = 0; i < a.Length; i += 4) { int d = 0; for (int c = 0; c < 4; c++) d = Math.Max(d, Math.Abs(a[i + c] - b[i + c])); if (d > 24) dif++; if (b[i + 3] > 40) tinta++; }
+                int dif = 0, tinta = 0;
+                for (int vez = 0; vez < 4 && (vez == 0 || dif * 50 >= tinta); vez++)   // os brilhos andam com o relógio: com o PC ocupado entre um desenho e o outro, eles mudam de lugar — diferença de verdade aparece nas 4 vezes
+                {
+                    if (vez > 0) Espera(150); desenha.Invoke(m, null); var a = Pixels(m); quebrou.SetValue(null, true); desenha.Invoke(m, null); var b = Pixels(m); quebrou.SetValue(null, false); dif = tinta = 0;
+                    for (int i = 0; i < a.Length; i += 4) { int d = 0; for (int c = 0; c < 4; c++) d = Math.Max(d, Math.Abs(a[i + c] - b[i + c])); if (d > 24) dif++; if (b[i + 3] > 40) tinta++; }
+                }
                 Ok(tinta > 5000 && dif * 50 < tinta, qual + ": o desenho guardado ficou diferente do direto em " + dif + " de " + tinta + " pixels");
             }
             for (int i = 0; i < 700; i++) { bot.Xp += 137; if (i % 7 == 0) bot.Kills++; desenha.Invoke(m, null); }   // números mudando: os velhos têm de sair da memória
@@ -1547,6 +1640,9 @@ namespace NvsHunting
             var m = new MainForm(cfg); var bot = (Bot)Campo(m, "bot");
             Por(bot, "huntStart", DateTime.Now.AddHours(-3.3)); bot.Xp = 32000; bot.Kills = 257; Por(bot, "Step", "Voltando ao ponto inicial (farol)"); Por(m, "compact", true);
             Ok(MainForm.FloatW <= 840, "a régua tem " + MainForm.FloatW + " px de largura — passou de 840 e pode cobrir os buffs (erro da 4.36)");
+            // 4.71 (Regra 92): o aviso "a janela está cobrindo os buffs" saía em todo Iniciar com a régua no lugar dela
+            var cAviso = typeof(Ref).GetField("BuffWarnX0", BF); int aviso = cAviso == null ? Ref.BuffX0 : (int)cAviso.GetValue(null), fim = 960 + (int)(MainForm.FloatW * (float)m.GetType().GetProperty("Sb", BF).GetValue(m, null)) / 2;
+            Ok(fim <= aviso, "a régua vai até x " + fim + " e o aviso de \"cobrindo os buffs\" começa em " + aviso);
             var pf = m.GetType().GetMethod("PaintFloat", BF); var fundo = Color.FromArgb(42, 91, 51); int w = MainForm.FloatW * 2, h = MainForm.FloatH * 2;
             m.Height = (int)(64 * (float)m.GetType().GetProperty("CurZ", BF).GetValue(m, null));
             var v = new[] { new long[] { 565081, 32050 }, new long[] { 12345678, 9995099 }, new long[] { -1, -1 } };
