@@ -840,8 +840,21 @@ namespace NvsHunting
             return true;
         }
 
+        // 4.74 (Regra 102): por ~5 s depois de alguns loots o aviso "Você recebeu: …" do WoW fica na frente das minhas barras e da do pet (ver Vision.BarsCovered):
+        // enquanto isso valem a vida, a mana e o pet de antes dele. Passou de 12 s (dois avisos seguidos), é outra coisa: volta a valer o que se lê.
+        double[] barsSeen; DateTime barsSeenAt = DateTime.MinValue; bool barsHidden, barsHeld;
+        void HoldBars(Frame f)
+        {
+            bool covered = Vision.BarsCovered(f), hold = covered && barsSeen != null && (DateTime.Now - barsSeenAt).TotalSeconds < 12;
+            f.Held = hold ? barsSeen : null;
+            if (hold && !barsHeld) Log("Aviso de item do WoW na frente das minhas barras — até ele sair, uso a vida, a mana e o pet de antes", LogKind.Info);
+            if (barsHeld && !hold) { meHist.Clear(); petHist.Clear(); }   // a Conversão de Vida feita atrás dele não é golpe; quem bate de verdade aparece no golpe seguinte
+            barsHeld = hold; barsHidden = covered;
+        }
+
         void Sense(Frame f)
         {
+            HoldBars(f);
             ScanCc(f);
             if (Vision.CombatIcon(f)) { if (lastCombatAt <= swordsOffAt || (DateTime.Now - lastCombatAt).TotalSeconds > 3) litSince = DateTime.Now; lastCombatAt = DateTime.Now; }
             else swordsOffAt = DateTime.Now;
@@ -889,6 +902,7 @@ namespace NvsHunting
                 }   // queda grande de verdade (não tremida da leitura)
             }
             double mana = Vision.PlayerMana(f);
+            if (!barsHidden) { barsSeen = new[] { hp, mana, pet }; barsSeenAt = DateTime.Now; }
             // 3.48 (10/12 11:29: parou "morto" com 50 de 2.780 de vida — a barra de ~2% não é lida — e a mana em 2–3% SUBINDO;
             // gravou um lugar perigoso e uma morte falsa). Morto no WoW fica com a mana zerada (vídeos das mortes de 09/12 e 10/12:
             // "0 / 2.500" nas duas barras). Agora morte = sem barra de vida E sem barra de mana. Rede de segurança: sem barra de

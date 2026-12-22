@@ -16,6 +16,7 @@ namespace NvsHunting
         public readonly int OX, OY;        // client origin on screen
         public readonly double S;          // UI scale relative to the 1920x1080 reference
         public long At; public int Sent;   // 4.61: quando foi tirada e quantas teclas já tinham saído (Bot.CapNow)
+        public double[] Held;              // 4.74 (Regra 102): vida, mana e pet lidos antes de um aviso do WoW parar na frente das barras (Bot.HoldBars)
 
         public Frame(int w, int h, int[] px, int ox, int oy)
         {
@@ -130,6 +131,8 @@ namespace NvsHunting
         public const int CastBarLeft = 858, CastBarRight = 1065, CastBarY = 849;
         // Mana (barra azul embaixo da vida, y868-874) — medida nos prints de 30/11 e 03/12.
         public const int PlayerManaY = 897;   // 3.96: antes 871 (quadro aumentado em 15/12)
+        // 4.74 (Regra 102): as duas linhas claras da moldura das barras do personagem (embaixo da vida e embaixo da mana), na metade da esquerda e na da direita
+        public const int EdgeMidY = 889, EdgeBaseY = 904, EdgeL0 = 722, EdgeL1 = 800, EdgeR0 = 836, EdgeR1 = 870;
         // 3.41: barras de ação MEDIDAS no print do usuário (barras_inicio.png, 09/12 23:06, 1920x1080): fileira de cima (F1–F4,
         // a-1..a-8) com moldura em y 735–773, fileira de baixo (1..=) em y 780–817; 12 botões, divisórias a cada ~42,3 px,
         // 1º botão centrado em x 684. A busca automática errava a cada Iniciar ("1 barra em 682,752" = pegava a de cima como principal).
@@ -217,6 +220,7 @@ namespace NvsHunting
         // azul (356 fotos); no cenário através da barra, de 0,66 para cima. Só corta o que ficou longe do resto (a compressão do vídeo borra a cor perto das letras).
         public static double PlayerMana(Frame f)
         {
+            if (f.Held != null) return f.Held[1];
             double v = BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue, 2, false); if (v < 0) return v;
             double sure = BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue, 3, false);
             return v - sure > 0.08 ? sure : v;
@@ -655,7 +659,29 @@ namespace NvsHunting
             return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false, false);   // a mesma conta de sempre, sem exigir o começo
         }
 
+        // 4.74 (Regra 102; foto de 22/12 14:36:12, e mais 18 vezes desde 15/12): logo depois de alguns loots, por ~5 s, o aviso "Você recebeu: …" do WoW para em cima do fim das minhas barras
+        // e do começo da do pet: 100% de vida virava 63 a 74%, a mana virava 83 ou 100% (o azul do ícone do item) e o pet "sumia" — o bot achava que estava apanhando e invocava
+        // outro pet. O que não muda nunca é a moldura das barras: opaca e da mesma cor em 529 fotos dele (dia, noite, luta, descanso). Metade da esquerda no
+        // lugar e a da direita com outra cor = tem alguma coisa na frente; aí vale o que se lia antes (Frame.Held).
+        public static bool BarsCovered(Frame f)
+        {
+            if (Math.Abs(f.S - 1) > 0.001) return false;   // em outra resolução uma linha de 1 px não cai sempre no mesmo lugar
+            Func<int, int, int, int, int, int, int> off = (x0, x1, y, r, g, b) =>
+            {
+                int sr = 0, sg = 0, sb = 0, n = 0, yy = f.Y(y);
+                for (int x = f.X(x0, Anchor.Center); x <= f.X(x1, Anchor.Center); x++) { int c = f.Get(x, yy); sr += Frame.R(c); sg += Frame.G(c); sb += Frame.B(c); n++; }
+                return Math.Max(Math.Abs(sr / n - r), Math.Max(Math.Abs(sg / n - g), Math.Abs(sb / n - b)));
+            };
+            int midL = off(Ref.EdgeL0, Ref.EdgeL1, Ref.EdgeMidY, 113, 88, 59), baseL = off(Ref.EdgeL0, Ref.EdgeL1, Ref.EdgeBaseY, 149, 117, 79);   // com a vida baixa a tela pulsa em vermelho e a moldura inteira muda até 6
+            return midL <= 8 && baseL <= 8 && (off(Ref.EdgeR0, Ref.EdgeR1, Ref.EdgeMidY, 112, 87, 58) > midL + 8 || off(Ref.EdgeR0, Ref.EdgeR1, Ref.EdgeBaseY, 157, 126, 87) > baseL + 8);
+        }
+
         public static double PlayerHp(Frame f)
+        {
+            double v = PlayerHpSeen(f);   // o aviso começa em 63% da barra: abaixo de 60% o que se lê é de verdade
+            return f.Held == null || f.Held[0] < 0 || v < 0.6 ? v : Math.Max(0.6, f.Held[0]);
+        }
+        static double PlayerHpSeen(Frame f)
         {
             double old = BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerBarY, IsBarGreen, 1, false);
             if (old < 0) return HpUnderText(f);
@@ -742,6 +768,7 @@ namespace NvsHunting
         // grama de Feralas, ~66,110,57, não passa): precisa começar colada na borda esquerda e ter ≥ 4 colunas seguidas.
         public static double PetHp(Frame f)
         {
+            if (f.Held != null) return f.Held[2];
             double v = BarFill(f, Ref.PetBarLeft, Ref.PetBarRight, Ref.PetBarY, IsBarGreen, 1, true);
             if (v >= 0) return v;
             int y = f.Y(Ref.PetBarY), x0 = f.X(Ref.PetBarLeft, Anchor.Center), dy = Math.Max(2, f.L(5)), run = 0, first = -1;

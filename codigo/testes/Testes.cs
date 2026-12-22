@@ -71,6 +71,7 @@ namespace NvsHunting
                     case "varinha": Varinha(); break;
                     case "loot": Atordoado(); break;
                     case "loot2": Largado(); break;
+                    case "aviso": Aviso(); break;
                     case "chao": Chao(); break;
                     case "icones": Icones(); break;
                     case "teclas": Teclas(); break;
@@ -1502,6 +1503,62 @@ namespace NvsHunting
                 Ok(disse("Pegou 1 loot(s)") && w.FEm[w.FEm.Count - 1] == onde && falta() == 0, "loot, " + cena + ": não voltou para pegar o corpo em " + (w.T - calmo).ToString("0.0", Inv) + " s" + tudo());
             }
             Palco.Ao = null; Palco.Fonte = null;
+        }
+
+        // ---------- 4.74 (Regra 102): o aviso "Você recebeu: …" do WoW parado na frente das barras ----------
+        // aviso_item.png = o aviso da foto de 22/12 14:36:12 (item azul); entra = o quanto dele já apareceu (ele nasce e some aos poucos)
+        static Frame ComAviso(Frame o, double entra = 1)
+        {
+            Frame a; if (!abertos.TryGetValue("aviso_item", out a)) abertos["aviso_item"] = a = Abrir(Path.Combine(dados, "quadros", "aviso_item.png"));
+            var px = (int[])o.Px.Clone(); Func<int, int, double> mistura = (de, para) => de + (para - de) * entra;
+            for (int y = 0; y < a.H; y++) for (int x = 0; x < a.W; x++)
+                {
+                    int i = (846 + y) * o.W + 834 + x, c = px[i], n = a.Px[y * a.W + x];
+                    px[i] = Cor(mistura(Frame.R(c), Frame.R(n)), mistura(Frame.G(c), Frame.G(n)), mistura(Frame.B(c), Frame.B(n)));
+                }
+            return new Frame(o.W, o.H, px, 0, 0);
+        }
+        static void Aviso()
+        {
+            var mCobre = typeof(Vision).GetMethod("BarsCovered", BF); Func<Frame, bool> tapado = f => mCobre != null && (bool)mCobre.Invoke(null, new object[] { f });
+            // sem o aviso nunca diz que tem (55 fotos dele); com o aviso em cima da mesma foto, diz — menos nas que vieram de vídeo, onde a cor da moldura já não é exata
+            int certas = 0, fotos = 0;
+            foreach (var p in Directory.GetFiles(Path.Combine(dados, "quadros"), "*.png").Where(z => !z.EndsWith("aviso_item.png")))
+            {
+                var f = Abrir(p); if (f.W != 1920 || f.H != 1080) continue; fotos++;
+                Ok(!tapado(f), "aviso do WoW: viu um aviso que não existe em " + Path.GetFileName(p)); if (tapado(ComAviso(f))) certas++;
+            }
+            Ok(certas >= 36, "aviso do WoW: com ele na frente, percebeu só em " + certas + " de " + fotos + " fotos");
+
+            // o bot olhando a tela: vida 95%, mana 60%, pet inteiro; o aviso fica 5 s e some aos poucos no último segundo
+            var mCap = typeof(Bot).GetMethod("Cap", BF); var fundo = Abrir(Path.Combine(dados, "quadros", "areia_sem_alvo.png")); var limpa = Eu(0.95, 0.60, fundo); double pet0 = Vision.PetHp(limpa); Ok(pet0 > 0.95, "aviso do WoW: o quadro do teste não serve (pet " + Txt(pet0) + ")");
+            var some = Enumerable.Range(0, 11).Select(i => ComAviso(limpa, i / 10.0)).ToArray(); var caiu = Enumerable.Range(0, 6).Select(i => ComAviso(Eu(0.95 - 0.10 * i, 0.60, fundo))).ToArray(); var troca = Eu(0.83, 0.75, fundo); var trocou = ComAviso(troca);
+            foreach (var cena in new[] { "5 s de aviso", "apanhando de verdade atrás do aviso", "aviso que não sai mais", "aviso desde o começo", "Conversão de Vida atrás do aviso" })
+            {
+                List<string> log; var b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); double piorVida = 0, piorMana = 0, piorPet = 0, vida = -1; bool atacado = false, semPet = false; int avisou = 0; var rel = System.Diagnostics.Stopwatch.StartNew(); double ini = cena == "aviso desde o começo" ? 0 : 0.6;
+                Palco.Fonte = () =>
+                {
+                    double t = rel.Elapsed.TotalSeconds - ini; if (t < 0) return limpa;
+                    if (cena == "apanhando de verdade atrás do aviso") return caiu[Math.Min(5, (int)(t / 0.4))];
+                    if (cena == "aviso que não sai mais") return some[10];
+                    if (cena == "Conversão de Vida atrás do aviso") return t < 0.8 ? some[10] : t < 1.5 ? trocou : troca;
+                    return t < 0.2 ? some[(int)(t * 50)] : t < 4 ? some[10] : t < 5 ? some[(int)((5 - t) * 10)] : limpa;
+                };
+                double ate = cena == "5 s de aviso" ? 6.5 : 3;
+                while (rel.Elapsed.TotalSeconds < ate)
+                {
+                    if (cena == "aviso que não sai mais" && rel.Elapsed.TotalSeconds > 1.5 && mCobre != null) Por(b, "barsSeenAt", DateTime.Now.AddSeconds(-20));
+                    mCap.Invoke(b, null); var s = b.Snap; vida = s.Hp; piorVida = Math.Max(piorVida, Math.Abs(s.Hp - 0.95)); piorMana = Math.Max(piorMana, Math.Abs(s.Mana - 0.60)); piorPet = Math.Max(piorPet, Math.Abs(s.PetHp - pet0));
+                    atacado |= (DateTime)Campo(b, "lastMeHit") > DateTime.MinValue || (DateTime)Campo(b, "lastPetHit") > DateTime.MinValue; semPet |= (DateTime)Campo(b, "petMissingSince") < DateTime.MaxValue; Thread.Sleep(35);
+                }
+                lock (log) avisou = log.Count(z => z.StartsWith("Aviso de item")); string li = " (vida errou até " + Txt(piorVida) + ", mana " + Txt(piorMana) + ", pet " + Txt(piorPet) + "; avisou " + avisou + "×)";
+                if (cena == "5 s de aviso") { Ok(piorVida < 0.03 && piorMana < 0.03 && piorPet < 0.05, cena + ": leu errado as barras atrás dele" + li); Ok(!atacado, cena + ": achou que estava apanhando" + li); Ok(!semPet, cena + ": achou que o pet tinha sumido" + li); Ok(avisou == 1, cena + ": devia contar no Ao vivo uma vez" + li); }
+                else if (cena == "apanhando de verdade atrás do aviso") Ok(atacado && Math.Abs(vida - 0.45) < 0.03, cena + ": não viu a vida cair para 45% (leu " + Txt(vida) + ")" + li);
+                else if (cena == "aviso que não sai mais") Ok(vida < 0.80, cena + ": continuou com a leitura velha depois de 12 s (vida " + Txt(vida) + ")");
+                else if (cena == "Conversão de Vida atrás do aviso") Ok(!atacado && Math.Abs(vida - 0.83) < 0.03, cena + ": achou que era golpe (vida " + Txt(vida) + ")" + li);
+                else Ok(vida > 0.55, cena + ": quebrou sem ter leitura de antes (vida " + Txt(vida) + ")" + li);
+            }
+            Palco.Fonte = null;
         }
 
         // ---------- 4.69: chão da cor do que o bot procura na tela, barra de mob na beirada da área e mob que morreu fora da luta ----------
