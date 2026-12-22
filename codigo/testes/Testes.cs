@@ -260,6 +260,19 @@ namespace NvsHunting
                     x = tira.Invoke(b, null); Thread.Sleep(45); if (agora.Invoke(b, null) == x) velha = false;
                 }
                 Ok(reusou, "imagem repetida: tirou outra cópia da tela logo depois da primeira"); Ok(tecla, "imagem repetida: usou uma imagem de antes da tecla"); Ok(velha, "imagem repetida: usou uma imagem velha");
+                // 4.62 (Regra 63): o clique confere o Menu do jogo na imagem que acabou de ser tirada (menu aberto = fecha antes de clicar); depois de uma tecla tira outra
+                if (b.GetType().GetMethod("JustTaken", BF) != null)
+                {
+                    int copias = 0; Palco.Fonte = () => { copias++; return new Frame(1920, 1080, new int[1920 * 1080], 0, 0); }; Por(b, "worker", Thread.CurrentThread); var clica = b.GetType().GetMethod("ClickAt", BF);
+                    bool economizou = false, tirouOutra = true;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        tira.Invoke(b, null); int c0 = copias; clica.Invoke(b, new object[] { new Point(900, 400), false, false }); if (copias == c0) economizou = true;
+                        tira.Invoke(b, null); Input.Up("F12"); c0 = copias; clica.Invoke(b, new object[] { new Point(900, 400), false, false }); if (copias == c0) tirouOutra = false;
+                    }
+                    Ok(economizou, "clique: tirou outra cópia da tela com uma recém-tirada na mão"); Ok(tirouOutra, "clique: conferiu o Menu do jogo numa imagem de antes da tecla");
+                    Por(b, "worker", null);
+                }
                 b = BotParado(out log); lock (Palco.Teclas) Palco.Teclas.Clear();
             }
 
@@ -431,11 +444,12 @@ namespace NvsHunting
         }
         static void Luta(bool consertos)   // em duas partes, para rodarem ao mesmo tempo: o que foi consertado e o que não podia mudar
         {
-            List<string> log = null; Bot b = null; bool acabou = false; var mLuta = typeof(Bot).GetMethod("Fight", BF);
+            List<string> log = null; Bot b = null; bool acabou = false; var mLuta = typeof(Bot).GetMethod("Fight", BF); Action<Config> antes = null;
             Func<Func<double, Frame>, double, string> luta = (tela, limite) =>
             {
                 b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); Por(b, "castBarSeen", true);
                 var cf = (Config)Campo(b, "cfg"); cf.KeyChannel = cf.KeyDrainLife = "ALT+2"; cf.DrainManaPct = 50; cf.KeyDrainSoul = "";   // só Drenar Vida, como na luta de 20/12
+                if (antes != null) antes(cf);
                 lock (Palco.Teclas) Palco.Teclas.Clear();
                 var ini = DateTime.Now; Palco.Fonte = () => tela((DateTime.Now - ini).TotalSeconds);
                 var bb = b; var fio = new Thread(() => { try { mLuta.Invoke(bb, new object[] { null }); } catch { } }) { IsBackground = true }; fio.Start();
@@ -462,7 +476,19 @@ namespace NvsHunting
                     q = luta(s => s < 1.5 ? vivo10 : outroExp, 6);
                     Ok(!acabou && b.Kills == 1 && b.Xp == 170 && !Palco.Apertou("TAB"), "o mob morreu e o WoW selecionou outro: " + q);
                 }
-                Palco.Fonte = null; return;
+                // 4.62: vida baixa, na regra "só Drenar Vida", com a barra "Canalizando" na tela o tempo todo (o canal pegou)
+                Func<string, int> apertos = k => { lock (Palco.Teclas) return Palco.Teclas.Count(t => t == (ushort)(Input.Scan(k) & 0xFF)); };
+                var mob20 = Canal(Eu(0.40, 0.60, vivo20)); var mob60 = Canal(Eu(0.40, 0.60, Alvo(0.60))); var critico = Canal(Eu(0.25, 0.60, vivo20));
+                Ok(Vision.ChannelBar(mob20) > 0.5 && Math.Abs(Vision.PlayerHp(critico) - 0.25) < 0.03, "vida baixa: os quadros do teste não servem");
+                antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = "3"; cf.KeyStone = ""; };
+                q = luta(s => mob20, 4);   // (Regra 61) mob quase morto e sem a Ruína: não refaz, só drena
+                Ok(!Palco.Apertou("3") && Palco.Apertou("2"), "vida baixa e mob com 20%: refez a Ruína em vez de drenar: " + q);
+                q = luta(s => mob60, 4);
+                Ok(Palco.Apertou("3"), "vida baixa e mob com 60%: não manteve a Ruína no mob: " + q);
+                antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = ""; cf.KeyStone = "ALT+7"; cf.KeyMakeStone = "ALT+6"; cf.StoneHp = 30; Por(b, "stoneHave", true); Por(b, "stoneCdUntil", DateTime.Now.AddSeconds(60)); };
+                q = luta(s => critico, 7);   // (Regra 62) pedra em recarga: um canal inteiro, sem recomeçar no meio
+                Ok(!Palco.Apertou("7") && (bool)Campo(b, "stoneHave") && apertos("2") == 1, "pedra em recarga e vida em 25%: recomeçou o Drenar Vida (" + apertos("2") + " apertos em 7 s): " + q);
+                antes = null; Palco.Fonte = null; return;
             }
             // a faixa que some por menos de 1 s num mob vivo não encerra a luta, e alvo amigo continua sendo largado com ESC
             var pisca = Alvo(0.20, FaixaMorto);
@@ -477,6 +503,15 @@ namespace NvsHunting
             q = luta(s => s < 1.5 || Palco.Apertou(((Config)Campo(b, "cfg")).LastTargetKey) ? vivo20 : outro, 6);
             Ok(!acabou && b.Kills == 0 && log.Any(x => x.StartsWith("De volta ao mob com ")), "o alvo trocou de verdade e não voltou ao machucado: " + q);
             Palco.Fonte = null;
+        }
+
+        static Frame Canal(Frame fundo)   // com a barra verde "Canalizando" na tela, pela metade
+        {
+            using (var bm = fundo.Crop(0, 0, fundo.W, fundo.H)) using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(40, 160, 50)))
+            {
+                int x0 = fundo.X(Ref.CastBarLeft, Anchor.Center), x1 = fundo.X(Ref.CastBarRight, Anchor.Center);
+                g.FillRectangle(br, x0, fundo.Y(Ref.CastBarY) - 5, (int)((x1 - x0) * 0.6), 11); return Frame.FromBitmap(bm, 0, 0);
+            }
         }
 
         // ---------- descanso: Conversão de Vida, pausa e a leitura de texto por dois fios ----------

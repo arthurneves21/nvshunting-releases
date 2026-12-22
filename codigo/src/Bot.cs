@@ -620,8 +620,9 @@ namespace NvsHunting
         {
             Gate();
             var f = lastFrame;
-            return f != null && f.Sent == Input.Sent && Stopwatch.GetTimestamp() - f.At < Stopwatch.Frequency / 40 ? f : Cap();
+            return JustTaken(f) ? f : Cap();
         }
+        static bool JustTaken(Frame f) { return f != null && f.Sent == Input.Sent && Stopwatch.GetTimestamp() - f.At < Stopwatch.Frequency / 40; }   // 25 ms, sem tecla no meio
 
         Frame lastFrame;
         public Frame LastFrame { get { return lastFrame; } }   // 4.40 teste: o Status lê o ouro da última imagem do WoW, sem capturar de novo
@@ -956,7 +957,8 @@ namespace NvsHunting
         {
             Gate();
             // 3.42: nunca clica com o Menu do jogo aberto (o clique na plaquinha caía em "AddOns"/"Macros")
-            if (Thread.CurrentThread == worker) { try { CloseGameMenu(Wow.Capture(wowHwnd)); } catch { } }
+            // 4.62 (Regra 63): a imagem em que o mob acabou de ser achado serve para essa conferência — o clique sai ~40 ms antes, com o mob ainda ali
+            if (Thread.CurrentThread == worker) { try { var m = lastFrame; CloseGameMenu(JustTaken(m) ? m : Wow.Capture(wowHwnd)); } catch { } }
             if (right) standAt = DateTime.Now;   // 3.28: botão direito (magia/pet/loot) levanta
             Input.MoveTo(p.X, p.Y);
             Thread.Sleep(70);
@@ -3335,8 +3337,8 @@ namespace NvsHunting
             int lastDx = int.MaxValue, lastDir = 0, lostPlate = 0;
             for (int i = 0; i < 14; i++)
             {
-                if (!HostileAlive(Cap())) return true;
                 var f = Cap();
+                if (!HostileAlive(f)) return true;
                 var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
                 if (tp == null)
                 {
@@ -5031,7 +5033,10 @@ namespace NvsHunting
                 // 3.53: sem mana, na regra dos 40% também vai de 1 (a luta liga o 1 quando isto devolve false)
                 if (ManaOut(f)) { WarnOnce("drainnomana", "Sem mana para " + lifeName + " — usando o " + cfg.KeyLoop + " até ter 10% de mana", 20); return false; }
                 string keep = (cfg.DrainKeepKey ?? "").Trim();
-                if (keep.Length > 0 && DateTime.Now >= keepNext && MissingKeys(Vision.TargetDebuffSigs(f)).Contains(keep, StringComparer.OrdinalIgnoreCase))
+                // 4.62 (Regra 61): com o mob em 25% ou menos a luta normal não refaz debuff (3.39), mas esta regra ainda refazia — e refazer custa de 2 a
+                // 6 s sem drenar (giro para achar o mob, recusa do WoW…). Aconteceu na última luta (ou na anterior) de 6 das 12 mortes de 12 a 18/12: em
+                // 14/12 22:42:44, vida 7% e mob 9%, 3 tentativas da Ruína e morreu com o mob em ~2%; em 18/12 13:40:21, vida 32% → 15% e de novo a 11%.
+                if (keep.Length > 0 && targetHp > 0.25 && DateTime.Now >= keepNext && MissingKeys(Vision.TargetDebuffSigs(f)).Contains(keep, StringComparer.OrdinalIgnoreCase))
                 {
                     keepNext = DateTime.Now.AddSeconds(4);
                     Log(SN(keep) + " saiu do mob — aplicando de novo e volto a drenar", LogKind.Action);
@@ -5218,7 +5223,9 @@ namespace NvsHunting
                 if (t < lastT - 0.004) { lastT = t; lastProgress = DateTime.Now; }
                 if (me > best + 0.004) { if (best >= 0) lastProgress = DateTime.Now; best = me; }
                 if (HardCc || Silenced) return false;
-                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext) return false;   // pedra primeiro
+                // pedra primeiro. 4.62 (Regra 62): menos com ela em recarga — a luta não aperta, e o canal era largado e recomeçado a cada ~1,8 s até a
+                // recarga acabar: metade da cura e o dobro da mana, justo com a vida abaixo do limite da pedra
+                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext && !StoneCooling(g)) return false;
                 if (Vision.ErrorText(g) && (DateTime.Now - start).TotalMilliseconds > 400)
                 {
                     string ek = ErrorKind(g);
