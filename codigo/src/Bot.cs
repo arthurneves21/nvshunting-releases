@@ -4173,7 +4173,7 @@ namespace NvsHunting
             if (swapped)
             {
                 // 4.57 (Regra 49): igual ao 2º mob da Sedução (NextControlledAdd): o corpo fica para a volta do loot e a luta seguinte começa já
-                if (cfg.AutoLoot && WinOcr.Available && !BagFull) lootPending++;
+                if (cfg.AutoLoot && WinOcr.Available && !BagFull) LeaveCorpse();
                 addControlledAt = DateTime.MinValue;
                 var done = closeFight; closeFight = null;
                 if (done != null) done(1500);
@@ -4223,7 +4223,7 @@ namespace NvsHunting
             Wait(220);
             if (!HostileAlive(Cap())) { ClearTarget(); return false; }
             Log("Principal morto — agora o 2º mob (o da Sedução/Medo)", LogKind.Action);
-            if (cfg.AutoLoot && WinOcr.Available && !mainLootedFirst) lootPending++;
+            if (cfg.AutoLoot && WinOcr.Available && !mainLootedFirst) LeaveCorpse();
             if (!string.IsNullOrEmpty(cfg.KeyPetAttack) && Vision.PetHp(Cap()) > 0)
             {
                 Key(cfg.KeyPetAttack);
@@ -5795,7 +5795,7 @@ namespace NvsHunting
             DebuffsOn = new string[0];
             GainXp(n);
             Log("Vi o EXP roxo subir (+" + n + " EXP) — mob morto que a luta não tinha contado (" + Kills + ")", LogKind.Good);
-            if (cfg.AutoLoot && WinOcr.Available && !BagFull) lootPending++;   // 4.69 (Regra 85): o corpo ficava para trás (uns 21 mobs desde 14/12) — agora é a mesma volta do loot dos outros
+            if (cfg.AutoLoot && WinOcr.Available && !BagFull) LeaveCorpse(true);   // 4.69 (Regra 85): o corpo ficava para trás (uns 21 mobs desde 14/12) — agora é a mesma volta do loot dos outros
             // 3.66 (vídeo 18:31:32–18:31:42): esse 2º mob morreu batendo em mim; 2 s depois o "fui atacado" ainda valia (dano
             // dele), o TAB pegou um mob LONGE, virou a câmera 180° e o G da volta do loot achou esse mob em vez dos corpos.
             meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue; petHist.Clear(); lastPetHit = DateTime.MinValue;
@@ -5897,6 +5897,21 @@ namespace NvsHunting
         }
 
         int lootPending;                 // corpses left behind because another mob attacked
+        // 4.73 (Regra 103; 22/12 11:56: "ele está esquecendo loot algumas vezes, flagrei várias"): apanhando com a vida abaixo de 60% o loot para no meio (é o
+        // combinado: luta primeiro, loot depois), mas ninguém anotava o corpo. De 11 a 22/12 ficaram 51 assim, e em 21 deles não havia outro mob: era o último
+        // golpe do que acabava de morrer, e o bot descansava 1 min do lado do corpo cheio. O mesmo quando um mob vivo toma o lugar do corpo no quadro do alvo.
+        // Agora todo corpo largado entra na volta do loot, que sai assim que ninguém estiver batendo.
+        bool lootCut;                    // o loot deste corpo parou no meio
+        int lootPresses;                 // quantos F este corpo já levou
+        int leftKill = -1, leftTries;    // a conta de mobs quando ficou o último corpo (se outro morreu depois, o G acha esse outro) e as voltas já tentadas
+        bool leftLoose;                  // mob que morreu fora da minha luta: talvez nem tenha sido meu alvo
+        readonly List<double> leftFacings = new List<double>();   // para onde eu olhava quando ficou cada corpo: ele está nessa frente
+        void LeaveCorpse(bool loose = false)
+        {
+            if (++lootPending == 1) leftFacings.Clear();
+            leftKill = Kills; leftTries = 0; leftLoose = loose;
+            MapPos p; double fa; if (!loose && lastFrame != null && Beacon.Read(lastFrame, out p, out fa) && !double.IsNaN(fa)) leftFacings.Add(fa);
+        }
         DateTime killAt = DateTime.MinValue;
         bool[][] lootChatBase;           // chat na olhada anterior do loot: saque novo = o chat rolou com linha amarela/verde
 
@@ -5954,12 +5969,13 @@ namespace NvsHunting
         // 3.60 (11/12: "falhando loot até depois de 1 mob só" — caçada das 10:27, 13 de 23 corpos com "O G não selecionou o
         // corpo"/"O corpo não está mais selecionado", e o print logo depois mostrava o corpo SELECIONADO, "Morto"): esperava
         // só 300 ms depois do G e o quadro do alvo ainda não tinha aparecido. Agora acompanha até 1,2 s depois de cada G.
-        bool SelectCorpse()
+        bool SelectCorpse(out bool alive)   // alive = no lugar do corpo veio um mob vivo
         {
+            alive = false;
             for (int i = 0; i < 2; i++)
             {
                 var g = CapNow();
-                if (HostileAlive(g)) { ClearTarget(); return false; }          // pegou um mob vivo: não é o corpo
+                if (HostileAlive(g)) { ClearTarget(); alive = true; return false; }          // pegou um mob vivo: não é o corpo
                 if ((Vision.TargetFramePresent(g) || Vision.TargetCorpseFrame(g)) && Vision.TargetHp(g) <= 0) return true;
                 if (string.IsNullOrEmpty(cfg.LastTargetKey)) return false;
                 Key(cfg.LastTargetKey);
@@ -5968,7 +5984,7 @@ namespace NvsHunting
                 {
                     Wait(100);
                     var h = Cap();
-                    if (HostileAlive(h)) { ClearTarget(); return false; }
+                    if (HostileAlive(h)) { ClearTarget(); alive = true; return false; }
                     if ((Vision.TargetFramePresent(h) || Vision.TargetCorpseFrame(h)) && Vision.TargetHp(h) <= 0) return true;
                 }
             }
@@ -6035,15 +6051,18 @@ namespace NvsHunting
             Log(string.Format("Canibalizar: vida {0:0}% → {1:0}%", me * 100, last * 100), LogKind.Good);
         }
 
-        int ClickMoveLoot(Point? plate)
+        // 4.73 (Regra 103): free = um F só, sem alvo (na volta do loot, para o corpo que não é o do último mob).
+        int ClickMoveLoot(Point? plate, bool free = false)
         {
             var moves = new List<int>();   // ms andados por cada F
-            bool got = false, anyMove = false;
+            bool got = false, anyMove = false, alive = false; lootCut = false; lootPresses = 0;
             Step = "Indo até o corpo (Mover por clique)";
-            for (int press = 1; press <= 2 && !got; press++)
+            for (int press = 1; press <= (free ? 1 : 2) && !got; press++)
             {
-                if (!SelectCorpse())
+                if (free) ClearTarget();
+                else if (!SelectCorpse(out alive))
                 {
+                    if (alive) break;
                     var d = Cap();   // 3.60: diagnóstico — o que o bot viu no quadro do alvo
                     Log((press == 1 ? "O G não selecionou o corpo" : "O corpo não está mais selecionado") + string.Format(" (quadro do alvo: {0}, barra: {1})", Vision.TargetFramePresent(d) || Vision.TargetCorpseFrame(d) ? "sim" : "não", Vision.TargetHp(d) < 0 ? "?" : ((int)(Vision.TargetHp(d) * 100)).ToString() + "%"), LogKind.Warn);   // Warn = sai print na pasta prints
                     break;
@@ -6054,11 +6073,12 @@ namespace NvsHunting
                 if (ms > 0) moves.Add(ms);
                 if (got || MustFightNow) break;
             }
+            lootCut = !got && (alive || MustFightNow && lootPresses < 2);
             // 3.70 (pedido de 11/12 21:25: "depois do loot ele tem que ver se dá para canibalizar"): tenta também quando foi até o
             // corpo e não veio loot (mob sem loot) — o personagem está do lado do corpo do mesmo jeito.
             if ((got || anyMove) && !MustFightNow) Cannibalize();
             int total = moves.Sum();
-            if (total >= 700)
+            if (total >= 700 && !MustFightNow)   // 4.73: com a vida baixa e um mob batendo, luta daqui mesmo (a volta leva de 3 a 5 s de costas para ele)
             {
                 Log(string.Format("Andei {0:0.0} s até o corpo — voltando para onde eu estava", total / 1000.0), LogKind.Action);
                 Step = "Voltando do corpo";
@@ -6068,7 +6088,7 @@ namespace NvsHunting
                 Hold(cfg.TurnRightKey, half);
             }
             if (got) return 1;
-            Log("Não peguei loot desse corpo (2× F)", LogKind.Info);
+            if (!lootCut && !free) Log("Não peguei loot desse corpo (2× F)", LogKind.Info);
             return anyMove ? 2 : 0;
         }
 
@@ -6097,7 +6117,7 @@ namespace NvsHunting
             double noise = Vision.SceneDiff(a, b);
             double thr = Math.Max(noise * 2.2, noise + 1.5);   // cena escura andando dá ~2,5-4 (medido nos prints)
             var start = DateTime.Now;
-            Key(cfg.InteractKey);
+            Key(cfg.InteractKey); lootPresses++;
             DateTime lastMoving = DateTime.MinValue, lootAt = DateTime.MinValue, nextLootCheck = DateTime.Now.AddMilliseconds(300);
             var prev = Cap();
             while ((DateTime.Now - start).TotalSeconds < 12)
@@ -6111,12 +6131,14 @@ namespace NvsHunting
                     nextLootCheck = DateTime.Now.AddMilliseconds(450);
                     if (LootNow()) { got = true; lootAt = DateTime.Now; break; }
                 }
-                if (MustFightNow) break;
+                // 4.73 (Regra 103): o F já dado termina o serviço — o loot entra de 1,0 a 1,4 s depois dele, e o personagem anda sozinho até lá de qualquer
+                // jeito. Só larga antes disso com a vida abaixo de 45% (ou sem ler a vida).
+                if (MustFightNow && ((DateTime.Now - start).TotalSeconds > 1.8 || Vision.PlayerHp(cur) < 0.45)) break;
                 double since = (DateTime.Now - (moved ? lastMoving : start)).TotalSeconds;
                 // um F só por vez (o ClickMoveLoot decide se aperta de novo): parado ou chegou → espera o loot entrar
                 if ((!moved && since > 1.5) || (moved && since > 0.8))
                 {
-                    if (LootAppeared(1200)) { got = true; lootAt = DateTime.Now; }
+                    if (LootAppeared(MustFightNow ? 450 : 1200)) { got = true; lootAt = DateTime.Now; }
                     break;
                 }
             }
@@ -6219,15 +6241,21 @@ namespace NvsHunting
             if ((meL >= 0 && meL < 0.30) || (mnL >= 0 && mnL < 0.15 && mobNear))
             {
                 // 3.48: não abandona mais — fica para a volta do loot, que só sai depois de descansar até os mínimos
-                if (WinOcr.Available) lootPending++;
+                if (WinOcr.Available) LeaveCorpse();
                 Log(string.Format("Vida {0} / mana {1:0}% — não vou até o corpo agora (risco de pegar outro mob); pego depois de descansar", meL >= 0 ? (meL * 100).ToString("0") + "%" : "baixa", mnL * 100), LogKind.Warn);
                 return;
             }
             bool[][] before = WinOcr.Available ? GameText.ChatInk(CapNow()) : null;
             lootConfirmed = false;
-            int pendingBefore = lootPending;
+            int pendingBefore = lootPending; lootCut = false;
             LootInner(plate);
             if (before == null) return;
+            if (lootCut && !lootConfirmed && lootPending == pendingBefore && !BagFull)
+            {
+                LeaveCorpse();
+                Log(MustFightNow ? "Ainda estou apanhando e a vida está baixa — largo este corpo agora e volto para pegar o loot depois"
+                    : "Um mob vivo entrou no lugar do corpo — volto para pegar o loot depois", LogKind.Warn);
+            }
             // Conferência (05/12): se nada de saque entrou no chat, tenta de novo uma vez — G (corpo) + F.
             if (!lootConfirmed && lootPending == pendingBefore && !MustFightNow && !BagFull)
             {
@@ -6258,12 +6286,13 @@ namespace NvsHunting
                 }
             }
             // 3.14b: conferir bolsa cheia e somar ouro/itens (OCR do chat) num fio de fundo — o bot já segue para o próximo mob
-            var hwnd = wowHwnd; var before2 = before;
+            // 4.73 (Regra 103): corpo largado logo depois do F — o loot ainda pode entrar sozinho (1,0 a 1,4 s depois dele): olha mais tarde e, se entrou, não tem o que buscar
+            var hwnd = wowHwnd; var before2 = before; bool left = lootCut && lootPresses > 0 && lootPending > pendingBefore;
             new Thread(() =>
             {
                 try
                 {
-                    Thread.Sleep(500);
+                    Thread.Sleep(left ? 1500 : 500);
                     var f = Wow.Capture(hwnd);
                     if (f == null) return;
                     if (Vision.ErrorText(f))
@@ -6290,7 +6319,8 @@ namespace NvsHunting
                     if (cu > 0 || it > 0)
                     {
                         Copper += cu; Items += it;
-                        Log("Saque: " + (cu > 0 ? History.Money(cu) : "") + (cu > 0 && it > 0 ? " · " : "") + (it > 0 ? it + " item(ns)" : ""), LogKind.Good);
+                        Log("Saque: " + (cu > 0 ? History.Money(cu) : "") + (cu > 0 && it > 0 ? " · " : "") + (it > 0 ? it + " item(ns)" : "") + (left ? " (o corpo que larguei: não preciso voltar)" : ""), LogKind.Good);
+                        if (left && lootPending > 0) lootPending--;
                     }
                 }
                 catch { }
@@ -6315,7 +6345,7 @@ namespace NvsHunting
             Wait(400); Cap();
             if (MustFightNow)
             {
-                lootPending++;
+                LeaveCorpse();
                 Log("Outro mob atacando e vida baixa — luto primeiro e pego o loot depois", LogKind.Info);
                 return;
             }
@@ -6329,12 +6359,12 @@ namespace NvsHunting
                 var g = Cap();
                 if (!(Vision.TargetFramePresent(g) && Vision.TargetHp(g) <= 0)) { Key(cfg.LastTargetKey); Wait(250); }
                 g = CapNow();
-                if (HostileAlive(g)) ClearTarget();                   // pegou um mob vivo: não é o corpo
+                if (HostileAlive(g)) { ClearTarget(); lootCut = cfg.ClickMoveLoot; }   // pegou um mob vivo: não é o corpo
                 else if (cfg.ClickMoveLoot && WinOcr.Available)
                 {
                     int r = ClickMoveLoot(plate);
                     if (r == 1) return;                                 // pegou
-                    if (r == 2) return;                                 // andou até o corpo e não tinha loot
+                    if (r == 2 || lootCut) return;                      // andou até o corpo e não tinha loot, ou parou no meio
                     // o F não andou: "Mover por clique" desligado no WoW? Não sai andando atrás do corpo.
                     WarnOnce("clickmove", "O F não fez o personagem andar (corpo colado sem loot, ou \"Mover por clique\" desligado no WoW: Opções → Controles).", 300);
                     return;
@@ -6409,17 +6439,39 @@ namespace NvsHunting
         void LootSweep()
         {
             Log("Procurando loot que ficou para trás (" + lootPending + ")", LogKind.Action);
-            int found = 0;
+            int found = 0, all = lootPending; leftTries++;
             lootChatBase = GameText.ChatInk(Cap());   // 4.64: compara com o chat de agora, não com o do último corpo
-            // 1º: G (último inimigo = o corpo) + F, que com "Mover por clique" anda até ele
-            if (!string.IsNullOrEmpty(cfg.LastTargetKey) && cfg.ClickMoveLoot)
+            if (cfg.ClickMoveLoot)
             {
-                Key(cfg.LastTargetKey); Wait(300);
-                var g = Cap();
-                if (HostileAlive(g)) ClearTarget();
-                else if (Vision.TargetFramePresent(g) && ClickMoveLoot(null) == 1) found++;
+                lootPresses = 0;
+                // G (último inimigo) + F, que com "Mover por clique" anda até o corpo. 4.73 (Regra 103): o G só acha o ÚLTIMO — se outro mob morreu depois do
+                // corpo que ficou, é nesse outro, já saqueado, que ele cai
+                Action last = () => { if (found < all && leftKill == Kills && !MustFightNow && !string.IsNullOrEmpty(cfg.LastTargetKey) && ClickMoveLoot(null) == 1) found++; };
+                // F sem alvo, olhando para onde eu olhava quando o corpo ficou: o WoW pega o corpo com loot que está na frente ("SoftTargetInteract 3", ligado no
+                // WoW dele). Só vira para as direções guardadas (a mais nova primeiro): não sai girando nem andando atrás de corpo (pedido dele, 1.50)
+                Action front = () =>
+                {
+                    var dirs = new List<double>();
+                    for (int i = leftFacings.Count - 1; i >= 0; i--) if (!dirs.Any(d => Math.Abs(Math.IEEERemainder(leftFacings[i] - d, 360)) < 25)) dirs.Add(leftFacings[i]);
+                    if (dirs.Count == 0) dirs.Add(double.NaN);   // sem o farol do addon: só para onde já estou olhando
+                    foreach (double dir in dirs)
+                    {
+                        if (found >= all || MustFightNow) return;
+                        if (!double.IsNaN(dir)) TurnToFacing(dir, 12);
+                        while (found < all && !MustFightNow && ClickMoveLoot(null, true) == 1) { found++; Log("F sem alvo: peguei o corpo que tinha ficado", LogKind.Good); }
+                    }
+                };
+                if (leftLoose) { front(); last(); }
+                else { last(); if (all > 1 || lootPresses == 0) front(); }
             }
-            if (found == 0 && !cfg.ClickMoveLoot) found = ScanLoot(true);
+            else found = ScanLoot(true);
+            if (found < all && MustFightNow && leftTries < 3)
+            {
+                lootPending = all - found;
+                Log("Voltaram a me bater — o loot que ficou para trás espera", LogKind.Info);
+                return;
+            }
+            LootMissed += Math.Max(0, all - found);
             Shot(found > 0 ? "volta_loot_ok" : "volta_loot_nada");
             Log(found > 0 ? "Pegou " + found + " loot(s) em volta" : "Nenhum corpo com loot ao alcance", found > 0 ? LogKind.Good : LogKind.Info);
             lootPending = 0;

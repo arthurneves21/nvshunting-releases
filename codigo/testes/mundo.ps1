@@ -1,10 +1,11 @@
 # WoW de mentira: o bot de verdade caça num mundo simulado (testes\Mundo.cs), com o tempo andando muito mais rápido que o normal.
-#   pwsh -NoProfile -File codigo\testes\mundo.ps1 [-Seg 1800] [-Sementes '1,2,3'] [-Cenarios 'normal,perigo'] [-Fonte <pasta codigo>] [-Juntos 4] [-Foto <início do nome>] [-Ajuste "Chave=valor"] [-Saida <pasta>]
+#   pwsh -NoProfile -File codigo\testes\mundo.ps1 [-Seg 1800] [-Sementes '1,2,3'] [-Cenarios 'normal,perigo'] [-Fonte <pasta codigo>] [-Juntos 4] [-Foto <início do nome>] [-Ajuste "Chave=valor"] [-Saida <pasta>] [-Aprendizado <arquivo>]
 # (as listas vão entre aspas: sem elas o pwsh separa os números e eles caem nos outros parâmetros)
-# Cenários: normal, dois, perigo, resiste, semalma, tonto, costas, outros, bolsa, vazio, armadura, fraco, pausa, lento, foge, petfraco, torto, ataca, rochas, morro, semfarol, semrota, semclique, urso, seco, ou "todos".
+# Cenários: normal, dois, perigo, resiste, semalma, tonto, costas, outros, bolsa, vazio, armadura, fraco, pausa, lento, foge, petfraco, torto, ataca, chega, rochas, morro, semfarol, semrota, semclique, urso, seco, ou "todos".
+# -Aprendizado: um aprendizado.ini parado no tempo. Para comparar duas versões enquanto ele caça: sem isso a 2ª versão começa sabendo mais que a 1ª e a mesma semente dá outra caçada.
 # Dois ou mais juntos com +: "dois+rochas". Qualquer um pode ser em outro chão: "normal@noite" (noite, grama, vermelho, neve, marrom, laranja, cinza, roxo).
 # Como no testar.ps1, trabalha numa CÓPIA do código com teclado, mouse, tela, relógio e pasta de dados trocados: não toca no WoW nem no config.ini.
-param([int]$Seg = 1800, [string[]]$Sementes = @('1'), [string[]]$Cenarios = @('normal'), [string]$Fonte = '', [int]$Juntos = 4, [string]$Foto = '', [string[]]$Ajuste = @(), [string]$Saida = '')
+param([int]$Seg = 1800, [string[]]$Sementes = @('1'), [string[]]$Cenarios = @('normal'), [string]$Fonte = '', [int]$Juntos = 4, [string]$Foto = '', [string[]]$Ajuste = @(), [string]$Saida = '', [string]$Aprendizado = '')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -15,7 +16,7 @@ if (-not $Fonte) { $Fonte = Join-Path $raiz 'codigo' }
 if (-not $Saida) { $Saida = Join-Path $tmp 'saida' }
 if ($Foto -and -not [IO.Path]::IsPathRooted($Foto)) { $Foto = Join-Path $Saida $Foto }   # tem um pedaço de print dele: nunca na pasta do repositório
 $Sementes = @($Sementes | ForEach-Object { $_ -split ',' }); $Cenarios = @($Cenarios | ForEach-Object { $_ -split ',' })
-if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'ataca', 'rochas', 'morro', 'semfarol', 'semrota', 'semclique', 'urso', 'seco', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
+if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'ataca', 'chega', 'rochas', 'morro', 'semfarol', 'semrota', 'semclique', 'urso', 'seco', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
 
 function Edit-Copy([string]$arquivo, [string]$de, [string]$para, [int]$vezes = 1) {
     $t = [IO.File]::ReadAllText($arquivo).Replace("`r`n", "`n")
@@ -43,7 +44,8 @@ foreach ($f in Get-ChildItem $s -Filter *.cs) {   # o relógio: tudo que pergunt
 Get-Content (Join-Path $dele 'config.ini') -Encoding utf8 | Where-Object { $l = $_; $l -notmatch '^(Tg|WowDir)' -and -not ($Ajuste | Where-Object { $l.StartsWith(($_ -split '=')[0] + '=') }) } | Set-Content (Join-Path $dados 'config.ini') -Encoding utf8BOM
 if ($Ajuste) { Add-Content (Join-Path $dados 'config.ini') $Ajuste -Encoding utf8 }
 Copy-Item (Join-Path $dele 'site') $dados -Recurse
-if (Test-Path (Join-Path $dele 'aprendizado.ini')) { Copy-Item (Join-Path $dele 'aprendizado.ini') $dados }
+if (-not $Aprendizado) { $Aprendizado = Join-Path $dele 'aprendizado.ini' }
+if (Test-Path $Aprendizado) { Copy-Item $Aprendizado (Join-Path $dados 'aprendizado.ini') }
 $res = 'buff.png', 'frame_win.png', 'frame_bar.png', 'potion_back.png', 'potion_front.png' | ForEach-Object { "/resource:$Fonte\assets\$_,$_" }
 $txt = & $csc /nologo /target:exe /platform:x64 /optimize+ /debug:pdbonly /codepage:65001 /warn:0 /main:NvsHunting.Simulador "/out:$tmp\Mundo.exe" $res /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll "$s\*.cs" (Join-Path $PSScriptRoot 'Mundo.cs')
 if ($LASTEXITCODE -ne 0) { $txt | Select-String 'error' | Select-Object -First 15 | ForEach-Object { "$_" }; throw 'não compilou' }

@@ -70,6 +70,7 @@ namespace NvsHunting
                     case "virar2": Virar(true); break;
                     case "varinha": Varinha(); break;
                     case "loot": Atordoado(); break;
+                    case "loot2": Largado(); break;
                     case "chao": Chao(); break;
                     case "icones": Icones(); break;
                     case "teclas": Teclas(); break;
@@ -1426,6 +1427,81 @@ namespace NvsHunting
                 var ar = new object[] { false, false }; try { mWalk.Invoke(b, ar); } finally { Palco.Ao = null; Palco.Fonte = null; }
                 Ok(nF == 1 && f1a >= ce.ate && f1a < ce.ate + 1.1, "loot, " + ce.nome + ": o F saiu " + nF + " vez(es), a primeira em " + f1a.ToString("0.0") + " s");
             }
+        }
+
+        // ---------- 4.73 (Regra 103): o corpo que o bot largou no meio do loot ----------
+        // um WoW que só tem o que importa para o loot: as minhas barras, o quadro do alvo (nada, um corpo ou um mob vivo) e o chat, onde a linha do saque entra 1,1 s depois do F
+        sealed class WowCorpo
+        {
+            readonly Dictionary<string, Frame> telas = new Dictionary<string, Frame>(), fundos = new Dictionary<string, Frame>(); readonly List<NoChat> linhas; readonly List<int[]> saque; readonly Frame areia; double loot = -1;
+            public readonly System.Diagnostics.Stopwatch Rel = System.Diagnostics.Stopwatch.StartNew(); public double T { get { return Rel.Elapsed.TotalSeconds; } }
+            public string Alvo = "corpo", Ultimo = "corpo"; public Func<double, double> Vida = t => 0.70; public Func<string, bool> TemLoot = a => a == "corpo"; public Action<int> DepoisDoF = n => { };
+            public readonly List<double> F = new List<double>(), G = new List<double>(); public readonly List<string> FEm = new List<string>();
+            public WowCorpo()
+            {
+                areia = Abrir(Path.Combine(dados, "quadros", "areia_sem_alvo.png")); saque = LinhaChat(areia, 1025); linhas = new List<NoChat> { new NoChat { P = LinhaChat(areia, 989), T = -40 }, new NoChat { P = saque, T = -38 } };
+                fundos[""] = areia; fundos["corpo"] = Abrir(Path.Combine(dados, "quadros", "corpo_1.png")); fundos["vivo"] = Testes.Alvo(1.0);
+                ushort sf = (ushort)(Input.Scan(new Config().InteractKey) & 0xFF), sg = (ushort)(Input.Scan(new Config().LastTargetKey) & 0xFF), se = (ushort)(Input.Scan("ESC") & 0xFF);
+                Palco.Ao = (s, desce) =>
+                {
+                    if (!desce) return;
+                    lock (F)
+                    {
+                        if (s == sf) { F.Add(T); FEm.Add(Alvo); if (TemLoot(Alvo)) { loot = T + 1.1; TemLoot = a => false; } DepoisDoF(F.Count); }
+                        else if (s == sg) { G.Add(T); Alvo = Ultimo; }
+                        else if (s == se) Alvo = "";
+                    }
+                };
+                Palco.Fonte = Tela;
+            }
+            Frame Tela()
+            {
+                lock (F)
+                {
+                    double t = T; if (loot >= 0 && t >= loot) { linhas.Add(new NoChat { P = saque, T = loot }); loot = -1; }
+                    int v = (int)Math.Round(Vida(t) * 100); string k = Alvo + v; Frame f; if (!telas.TryGetValue(k, out f)) telas[k] = f = Eu(v / 100.0, 0.60, fundos[Alvo]);
+                    return TelaChat((int[])f.Px.Clone(), areia, new Point(100, 300), 1, linhas, t);
+                }
+            }
+        }
+        static void Largado()
+        {
+            if (!WinOcr.Available) { Ok(false, "loot: o leitor de texto do Windows não está ligado — não deu para testar"); return; }
+            var mLoot = typeof(Bot).GetMethod("Loot", BF); var mIdle = typeof(Bot).GetMethod("Idle", BF); var mCap = typeof(Bot).GetMethod("Cap", BF);
+            foreach (var cena in new[] { "o último golpe", "vida baixa e o F já dado", "um mob vivo no lugar do corpo", "outro mob morreu depois", "corpo vazio", "vida em 42%", "largado com o loot chegando" })
+            {
+                List<string> log; var b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.ClickMoveLoot = true; cf.AutoLoot = true; cf.AutoBuff = false; cf.KeyStone = ""; cf.OnlyDefend = true; Por(b, "deadSince", DateTime.MaxValue);
+                var w = new WowCorpo(); Func<string> tudo = () => { lock (log) return " [" + string.Join(" | ", log.ToArray()) + "] F em " + string.Join(", ", w.F.Select((z, i) => z.ToString("0.0", Inv) + " (" + (w.FEm[i] == "" ? "sem alvo" : w.FEm[i]) + ")").ToArray()); };
+                Func<string, bool> disse = s => { lock (log) return log.Any(z => z.StartsWith(s)); }; Func<int> falta = () => (int)Campo(b, "lootPending");
+                Action<double, Func<bool>> parado = (seg, ate) => { double fim = w.T + seg; while (w.T < fim && !ate()) { mIdle.Invoke(b, new[] { mCap.Invoke(b, null) }); Thread.Sleep(40); } };
+                double tomba = cena == "vida em 42%" || cena == "largado com o loot chegando" ? 0.42 : cena == "um mob vivo no lugar do corpo" ? 0.85 : 0.58; double ate2 = cena == "um mob vivo no lugar do corpo" ? 2 : 3.2;   // perde 2% a cada 0,5 s, de 0,3 s até ate2 segundos depois da morte
+                bool apanha = cena != "corpo vazio" && cena != "outro mob morreu depois"; double de = cena == "vida baixa e o F já dado" ? 1.35 : 0.3;
+                w.Vida = t => !apanha || t < de ? tomba : tomba - 0.02 * (Math.Floor((Math.Min(t, ate2) - de) / 0.5) + 1);
+                if (cena == "corpo vazio" || cena == "vida em 42%") w.TemLoot = a => false;   // em 42% ele larga o corpo e luta: o loot desse F não sai
+                if (cena == "o último golpe") w.TemLoot = a => a == "corpo" && w.T > 2.2;   // 22/12: a morte foi dada 2 s antes da hora e o urso ainda bateu: o 1º F não pega nada
+                if (cena == "um mob vivo no lugar do corpo") { w.TemLoot = a => false; w.DepoisDoF = n => { if (n == 1) { w.Alvo = w.Ultimo = "vivo"; } }; }
+                for (int i = 0; i < 3; i++) { mCap.Invoke(b, null); Thread.Sleep(30); }
+                w.Rel.Restart(); b.Kills = 1; Por(b, "killAt", DateTime.Now); foreach (var h in new[] { "meHist", "petHist" }) ((IList)Campo(b, h)).Clear(); Por(b, "lastMeHit", DateTime.MinValue); Por(b, "lastPetHit", DateTime.MinValue);
+                if (cena == "outro mob morreu depois")
+                {   // o corpo que ficou é o do 1º mob; o último inimigo (o que o G seleciona) já foi saqueado
+                    var mDeixa = typeof(Bot).GetMethod("LeaveCorpse", BF); if (mDeixa != null) mDeixa.Invoke(b, new object[] { false }); else Por(b, "lootPending", 1);
+                    b.Kills = 2; w.TemLoot = a => a == ""; Por(b, "killAt", DateTime.Now.AddSeconds(-20)); parado(12, () => falta() == 0);
+                    Ok(disse("Pegou 1 loot(s)") && w.FEm.Count == 1 && w.FEm[0] == "" && falta() == 0, "loot, " + cena + ": não pegou o corpo que tinha ficado" + tudo()); continue;
+                }
+                mLoot.Invoke(b, new object[] { null }); int fs = w.F.Count, ficou = falta();
+                if (cena == "corpo vazio") { Ok(ficou == 0 && fs == 2, "loot, " + cena + ": devia dar 2 F e seguir" + tudo()); continue; }
+                if (cena == "vida baixa e o F já dado") { Ok(ficou == 0 && fs == 1 && disse("Loot pego"), "loot, " + cena + ": largou o corpo com o loot chegando" + tudo()); continue; }
+                Ok(ficou == 1 && fs <= 1, "loot, " + cena + ": o corpo largado não ficou anotado (" + ficou + " para depois, " + fs + " F)" + tudo());
+                if (cena == "largado com o loot chegando")
+                {   // o F já tinha saído: a linha do saque entra no chat depois que ele largou, e o corpo não precisa de volta
+                    double z = w.T; while (w.T < z + 4 && falta() > 0) { mCap.Invoke(b, null); Thread.Sleep(40); }
+                    Ok(falta() == 0 && w.F.Count == 1, "loot, " + cena + ": o loot entrou e mesmo assim ficou um corpo para buscar" + tudo()); continue;
+                }
+                if (cena == "um mob vivo no lugar do corpo") { w.Alvo = ""; w.Ultimo = "corpo"; b.Kills = 2; }   // lutei com ele e ele morreu: o G agora acha o corpo dele, já saqueado
+                string onde = cena == "um mob vivo no lugar do corpo" ? "" : "corpo"; w.TemLoot = a => a == onde; w.DepoisDoF = n => { }; if (cena == "vida em 42%") w.Vida = t => 0.50; double calmo = w.T; parado(14, () => falta() == 0);
+                Ok(disse("Pegou 1 loot(s)") && w.FEm[w.FEm.Count - 1] == onde && falta() == 0, "loot, " + cena + ": não voltou para pegar o corpo em " + (w.T - calmo).ToString("0.0", Inv) + " s" + tudo());
+            }
+            Palco.Ao = null; Palco.Fonte = null;
         }
 
         // ---------- 4.69: chão da cor do que o bot procura na tela, barra de mob na beirada da área e mob que morreu fora da luta ----------

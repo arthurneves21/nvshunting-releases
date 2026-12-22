@@ -150,7 +150,7 @@ namespace NvsHunting
     sealed class Cenario
     {
         public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46; public bool Urso;
-        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto, SemFarol, Seco; public int Rochas = 0; public bool Morro, SemRota, SemClique; public double AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
+        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto, SemFarol, Seco; public int Rochas = 0; public bool Morro, SemRota, SemClique; public double Chega = 0, AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
         public static Cenario De(string n)
         {
             var c = new Cenario { Nome = n };
@@ -167,6 +167,7 @@ namespace NvsHunting
             else if (n == "petfraco") c.PetFraco = 5;     // o pet morre no meio da luta
             else if (n == "torto") c.Torto = true;        // o ícone da Ruína guardado torto, como ficou no PC dele em 22/12 (Regra 88)
             else if (n == "ataca") { c.AtacaCada = 60; c.EuVitima = 0.6; }   // de vez em quando um mob vem até ele (nasce ou passa do lado): é o que o "Só se defender" espera
+            else if (n == "chega") { c.Chega = 0.4; c.EuVitima = 0.6; }   // quatro em cada dez vezes outro mob ataca de 0,2 a 1,2 s depois de cada morte, bem na hora do loot
             else if (n == "perigo") { c.Dobro = 0.4; c.EuVitima = 0.8; c.Forte = 0.35; }
             else if (n == "resiste") c.Resistir = 0.3;
             else if (n == "semalma") { c.SemAlma = true; c.SemPedra = true; }
@@ -194,7 +195,7 @@ namespace NvsHunting
         public const int W = 1920, H = 1080; public const double PorX = 69, PorY = 46;   // metros (jardas) por 1,0 do mapa — Tanaris
         readonly Random sorte; public readonly Cenario Cen; readonly Config cfg; public readonly List<Mob> Mobs = new List<Mob>(); readonly Pincel pin;
         public Action<string> Diz = s => { }; public bool DizTeclas = true;
-        double t, ataqueEm; public int Atacaram;   // segundos simulados
+        double t, ataqueEm, chegaEm = -1; public int Atacaram;   // segundos simulados
         int atrasos;   // golpes que atrasaram a magia atual (no máximo 2)
         // eu
         public double X, Y, Dir, Vida, Mana; public bool Sentado, Morto; public int Almas = 9, Pedra = 1, MortosPorMim, LootPego, LootHavia; public double Andei, Girei, Exp = 0.40, ExpGanho;
@@ -251,7 +252,8 @@ namespace NvsHunting
         }
         static double Dist(double ax, double ay, double bx, double by) { return Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
         double AMim(Mob m) { return Dist(m.X, m.Y, X, Y); }
-        bool NaMinhaFrente(Mob m) { double fx = -Math.Sin(Dir), fy = -Math.Cos(Dir), d = AMim(m); return d < 0.3 || ((m.X - X) * fx + (m.Y - Y) * fy) / d > 0.0; }
+        double Angulo(Mob m) { return Math.Acos(Math.Max(-1, Math.Min(1, ((m.X - X) * -Math.Sin(Dir) + (m.Y - Y) * -Math.Cos(Dir)) / Math.Max(0.01, AMim(m))))) * 180 / Math.PI; }
+        bool NaMinhaFrente(Mob m, double min = 0.0) { double fx = -Math.Sin(Dir), fy = -Math.Cos(Dir), d = AMim(m); return d < 0.3 || ((m.X - X) * fx + (m.Y - Y) * fy) / d > min; }
         void Erro(string s) { erro = s; erroAte = t + 2.05; Conte("aviso: " + s); if (DizTeclas) Diz("aviso na tela: " + s); }
         void Linha(string s, int cor) { Chat.Add(new Fala { S = s, Cor = cor, T = t }); if (Chat.Count > 14) Chat.RemoveAt(0); }
         public bool EmBriga { get { return t < brigaAte; } }
@@ -273,6 +275,11 @@ namespace NvsHunting
             {
                 var v = ataqueEm == 0 || EmBriga ? null : Mobs.Where(z => z.Vivo && z.Vitima == 0 && !z.Alheio && z.EstrangeiroEm <= 0).OrderBy(AMim).FirstOrDefault(); ataqueEm = t + Cen.AtacaCada * Sorteio(0.5, 1.5);
                 if (v != null) { double la = Sorteio(0, 2 * Math.PI); v.CasaX = v.X = X + 18 * Math.Cos(la); v.CasaY = v.Y = Y + 18 * Math.Sin(la); Atacaram++; Diz("um mob veio atacar: " + v.Nome); Briga(v, sorte.NextDouble() < Cen.EuVitima ? 1 : 2); }
+            }
+            if (chegaEm > 0 && t >= chegaEm)
+            {
+                chegaEm = -1; var v = Mobs.Where(z => z.Vivo && z.Vitima == 0 && !z.Alheio && z.EstrangeiroEm <= 0).OrderBy(AMim).FirstOrDefault();
+                if (v != null) { double la = Sorteio(0, 2 * Math.PI); v.CasaX = v.X = X + 6 * Math.Cos(la); v.CasaY = v.Y = Y + 6 * Math.Sin(la); Atacaram++; Diz("outro mob chegou logo depois da morte: " + v.Nome); Briga(v, sorte.NextDouble() < Cen.EuVitima ? 1 : 2); }
             }
             for (int i = 0; i < chegando.Count; i++) if (t >= chegando[i].Key) { var a = chegando[i].Value; chegando.RemoveAt(i--); a(); }
             bool tonto = t < tontoAte;
@@ -444,6 +451,7 @@ namespace NvsHunting
             if (m == Alvo) { varinha = false; if (canal == "alma") { Almas = Math.Min(16, Almas + 1); Linha("Você cria: [Estilhaço de Alma].", 1); } canal = null; if (conj == "medo") conj = null; }
             if (PetAlvo == m) PetAlvo = Mobs.FirstOrDefault(z => z.Vivo && z.Vitima != 0 && t > z.MedoAte);
             if (m.Alheio) { Diz(m.Nome + " morreu (de outro jogador)"); return; }
+            if (Cen.Chega > 0 && sorte.NextDouble() < Cen.Chega) chegaEm = t + Sorteio(0.2, 1.2);
             MortosPorMim++; m.Loot = sorte.NextDouble() >= Cen.SemLoot; if (m.Loot) LootHavia++; if (DizTeclas) Diz(m.Nome + " morreu (+" + m.Exp + ", " + MortosPorMim + "º" + (m == Alvo ? "" : ", não era o alvo") + ")");
             ExpGanho += m.Exp; Exp += m.Exp / 158000.0; if (Exp >= 1) { Exp -= 1; Diz("subi de nível"); }
             expFlut = m.Exp; expFlutEm = t + 0.15; lock (UltimosExp) { UltimosExp.Add(m.Exp); UltimosExpEm.Add(t); } Linha(m.Nome + " morre, você ganha " + m.Exp + " de experiência.", 0);
@@ -493,7 +501,15 @@ namespace NvsHunting
                 }
                 else if (Alvo != null && !Alvo.Vivo) { if (AMim(Alvo) < 60) { indo = Alvo; indoLootEm = -1; } }
                 else if (Alvo != null) { indo = null; Conte("F num mob vivo"); }
-                else Conte("F sem alvo");
+                else   // "SoftTargetInteract 3": sem alvo, o corpo com loot mais perto, a até 10 m e quase na frente (±37°)
+                {
+                    var c = Mobs.Where(z => !z.Vivo && z.Loot && AMim(z) < 10 && NaMinhaFrente(z, 0.8)).OrderBy(AMim).FirstOrDefault();
+                    if (c != null) { indo = c; indoLootEm = -1; Conte("F sem alvo achou um corpo"); } else
+                    {
+                        Conte("F sem alvo e sem corpo na frente"); var q = Mobs.Where(z => !z.Vivo && z.Loot && AMim(z) < 40).OrderBy(AMim).FirstOrDefault();
+                        Diz(q == null ? "F sem alvo: nenhum corpo com loot por perto" : "F sem alvo: o corpo com loot mais perto está a " + AMim(q).ToString("0.0", CultureInfo.InvariantCulture) + " m, a " + Angulo(q).ToString("0") + "° de onde eu olho");
+                    }
+                }
                 return;
             }
             if (E(k, cfg.KeyPetAttack)) { if (Pet && Alvo != null && Alvo.Vivo) { PetAlvo = Alvo; petSegue = false; } return; }
