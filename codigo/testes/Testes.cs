@@ -536,6 +536,46 @@ namespace NvsHunting
                 foreach (var x in fios) x.Start(); foreach (var x in fios) x.Join();
                 Ok(leituras > 5 && erros == 0 && vazias == 0 && (int)typeof(WinOcr).GetField("fastFails", BF).GetValue(null) == 0, "leitura de texto por 3 fios juntos: " + leituras + " leituras, " + erros + " erros, " + vazias + " erradas " + erro);
             }
+            // 4.59 (Regra 55): magia recusada na hora não levanta o personagem — quem estava sentado continua (o X é liga/desliga); em pé, senta
+            if (WinOcr.Available)
+            {
+                Func<Frame, string, bool, Frame> aviso = (f, texto, semPet) =>
+                {
+                    using (var bm = f.Crop(0, 0, f.W, f.H)) using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(255, 30, 30)))
+                    using (var fo = new Font("Arial", 19, FontStyle.Bold, GraphicsUnit.Pixel)) using (var sf = new StringFormat { Alignment = StringAlignment.Center })
+                    {
+                        if (semPet) g.FillRectangle(Brushes.Black, f.X(Ref.PetBarLeft, Anchor.Center) - 20, f.Y(Ref.PetBarY) - 20, f.L(Ref.PetBarRight - Ref.PetBarLeft) + 40, 40);
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; g.DrawString(texto, fo, br, f.X(960, Anchor.Center), f.Y(120), sf);
+                        return Frame.FromBitmap(bm, 0, 0);
+                    }
+                };
+                var pedraZero = Abrir(Path.Combine(dados, "quadros", "pedra_zero.png")); Vision.LocateBars(pedraZero);
+                var jaTem = aviso(pedraZero, "Você não pode carregar mais itens desse tipo.", false); var semAlma = aviso(antes, "Reagente ausente: Fragmento de Alma", true);
+                Ok(Vision.ErrorText(jaTem) && Vision.ErrorText(semAlma) && Vision.PetHp(semAlma) <= 0 && GameText.ReadErrorText(semAlma).Contains("Reagente"), "aviso vermelho: os quadros do teste não servem (" + GameText.ReadErrorText(jaTem) + " | " + GameText.ReadErrorText(semAlma) + ")");
+                foreach (string qual in new[] { "MakeStone", "SummonPet" })
+                    foreach (bool sentado in new[] { true, false })
+                    {
+                        b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.KeyMakeStone = "ALT+6"; cf.KeyStone = "ALT+7"; cf.KeyPet = "ALT+3"; cf.SitRest = true; cf.KeySit = "X";
+                        Por(b, "deadSince", DateTime.MaxValue); Por(b, "petReagentWarned", true); var tela = qual == "MakeStone" ? jaTem : semAlma; Palco.Fonte = () => tela;
+                        Por(b, "sitAt", DateTime.Now.AddSeconds(sentado ? -5 : -20)); Por(b, "standAt", DateTime.Now.AddSeconds(-10));
+                        lock (Palco.Teclas) Palco.Teclas.Clear();
+                        typeof(Bot).GetMethod(qual, BF).Invoke(b, qual == "MakeStone" ? new object[] { pedraZero } : null);
+                        Ok(Palco.Apertou(qual == "MakeStone" ? "6" : "3"), qual + ": não tentou [" + string.Join(" | ", log.ToArray()) + "]");
+                        typeof(Bot).GetMethod("SitIfResting", BF).Invoke(b, null);
+                        Ok(Palco.Apertou("X") != sentado, qual + " recusado com ele " + (sentado ? "sentado: apertou X de novo (fica em pé)" : "em pé: não sentou") + " [" + string.Join(" | ", log.ToArray()) + "]");
+                    }
+
+                // 4.59 (Regra 54): o caminho de reserva do leitor de texto (grava um PNG) com erro devolve lista vazia, não derruba quem está lendo
+                var fOff = typeof(WinOcr).GetField("fastOff", BF); object eraOff = fOff.GetValue(null); string tmp = Environment.GetEnvironmentVariable("TMP"), tmp2 = Environment.GetEnvironmentVariable("TEMP");
+                try
+                {
+                    fOff.SetValue(null, true); Ok(GameText.ReadErrorText(semAlma).Contains("Reagente"), "leitor de texto: o caminho de reserva não lê");
+                    string nada = Path.Combine(Path.GetTempPath(), "nvs_pasta_que_nao_existe", "x"); Environment.SetEnvironmentVariable("TMP", nada); Environment.SetEnvironmentVariable("TEMP", nada);
+                    string leu = null; try { leu = GameText.ReadErrorText(semAlma); } catch (Exception e) { leu = "ERRO " + e.Message; }
+                    Ok(leu == "", "leitor de texto: sem poder gravar o PNG deu \"" + leu + "\" em vez de lista vazia");
+                }
+                finally { fOff.SetValue(null, eraOff); Environment.SetEnvironmentVariable("TMP", tmp); Environment.SetEnvironmentVariable("TEMP", tmp2); }
+            }
             Palco.Fonte = null;
         }
 

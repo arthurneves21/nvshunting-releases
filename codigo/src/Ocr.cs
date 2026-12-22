@@ -122,10 +122,10 @@ namespace NvsHunting
                 catch (Exception e) { fastRetryAt = Environment.TickCount + 60000; int nf = fastFails + 1; fastFails = nf; if (nf >= 5) fastOff = true; lines.Clear(); Error = "OCR rápido indisponível: " + (e.InnerException ?? e).Message; }
             }
             string path = Path.Combine(Path.GetTempPath(), "nvshunting_ocr_" + System.Threading.Thread.CurrentThread.ManagedThreadId + ".png");
-            bmp.Save(path, ImageFormat.Png);
             object stream = null;
             try
             {
+                bmp.Save(path, ImageFormat.Png);
                 var file = Await(tFile.GetMethod("GetFileFromPathAsync").Invoke(null, new object[] { path }), tFile);
                 stream = Await(tFile.GetMethod("OpenAsync", new[] { tMode }).Invoke(file, new[] { Enum.ToObject(tMode, 0) }), tStream);
                 var dec = Await(tDecoder.GetMethod("CreateAsync", new[] { tStream }).Invoke(null, new[] { stream }), tDecoder);
@@ -135,6 +135,8 @@ namespace NvsHunting
                 foreach (var l in ls) lines.Add((string)tLine.GetProperty("Text").GetValue(l, null));
                 var d = sb as IDisposable; if (d != null) d.Dispose();
             }
+            // 4.59 (Regra 54): este caminho (o de reserva) ainda soltava o erro, e quem lia o loot ou o EXP largava o serviço no meio
+            catch (Exception e) { lines.Clear(); Error = "OCR: " + (e.InnerException ?? e).Message; }
             finally
             {
                 var d = stream as IDisposable; if (d != null) d.Dispose();

@@ -869,7 +869,7 @@ namespace NvsHunting
         {
             Gate();
             // 3.28: qualquer tecla de ação (magia, interagir…) levanta o personagem; mirar (TAB/ESC/último alvo) não
-            if (!string.Equals(k, cfg.KeySit, StringComparison.OrdinalIgnoreCase) && k != "TAB" && k != "ESC" && !string.Equals(k, cfg.LastTargetKey, StringComparison.OrdinalIgnoreCase)) standAt = DateTime.Now;
+            if (!string.Equals(k, cfg.KeySit, StringComparison.OrdinalIgnoreCase) && k != "TAB" && k != "ESC" && !string.Equals(k, cfg.LastTargetKey, StringComparison.OrdinalIgnoreCase)) { standBefore = standAt; standAt = DateTime.Now; }
             var parts = k.Split('+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
             if (parts.Length <= 1) { Input.Down(k); Thread.Sleep(holdMs); Input.Up(k); return; }
             for (int i = 0; i < parts.Length - 1; i++) { Input.Down(parts[i]); Thread.Sleep(25); }
@@ -898,8 +898,12 @@ namespace NvsHunting
         // 3.28 (pedido de 09/12: "ta descansando? senta" — sentado recupera ~33% mais vida): aperta Sentar quando o descanso
         // começa e de novo só se ele fez algo que levanta (magia, andar, girar). A tecla do WoW é de ligar/desligar: não aperta
         // duas vezes seguidas.
-        DateTime sitAt = DateTime.MinValue, standAt = DateTime.MinValue;
+        DateTime sitAt = DateTime.MinValue, standAt = DateTime.MinValue, standBefore = DateTime.MinValue;
         bool sitLogged;
+        // 4.59 (Regra 55): magia que o WoW RECUSA na hora ("Reagente ausente", "já tenho a pedra") não levanta o personagem. O Key() anotava que
+        // levantou e o SitIfResting apertava o X de novo — que o punha em pé pelo resto do descanso (14 a 21/12: 114 descansos a 0,39 %/s de vida,
+        // contra 0,48–0,50 %/s dos outros). Volta a valer o que valia antes do aperto: sentado continua sentado, em pé senta.
+        void CastRefused() { standAt = standBefore; }
         void SitIfResting()
         {
             if (!cfg.SitRest || string.IsNullOrEmpty(cfg.KeySit) || InCombat || UnderAttack || HardCc) return;
@@ -1498,6 +1502,7 @@ namespace NvsHunting
                         string m = WinOcr.Available ? GameText.ReadErrorText(g) : "";
                         bool noShard = m.IndexOf("Reagente", StringComparison.OrdinalIgnoreCase) >= 0 || m.IndexOf("Estilha", StringComparison.OrdinalIgnoreCase) >= 0;
                         if (!noShard) { Log("O WoW não deixou invocar" + (m.Length > 0 ? ": \"" + m + "\"" : "") + " (em movimento?) — tento de novo em 30 s", LogKind.Warn); petRetryAfter = DateTime.Now.AddSeconds(30); return; }
+                        CastRefused();
                         if (!petReagentWarned)
                         {
                             petReagentWarned = true;
@@ -4265,7 +4270,7 @@ namespace NvsHunting
             Step = "Criando a Pedra de Vida";
             Log("Sem Pedra de Vida — criando outra (tecla " + cfg.KeyMakeStone + (Shards > 0 ? ", " + Shards + " almas" : "") + ")", LogKind.Action);
             WaitGcd();
-            int s0 = Shards;
+            int s0 = Shards; bool began = false;
             Key(cfg.KeyMakeStone); lastSpellAt = DateTime.Now;
             int cast = CastMs(cfg.KeyMakeStone);
             var end = DateTime.Now.AddMilliseconds(Math.Max(3500, cast + 800));
@@ -4276,13 +4281,14 @@ namespace NvsHunting
                 var g = Cap();
                 if (UnderAttack) { Log("Atacado criando a pedra — luto primeiro", LogKind.Warn); makeStoneNext = DateTime.Now.AddSeconds(5); return true; }
                 if (StoneCount(g) > 0) { shown = true; break; }   // 4.53: a pedra apareceu no botão = criada
-                if (Vision.Casting(g)) continue;                  // 4.53: está conjurando — um aviso de antes ainda na tela não quer dizer nada
+                if (Vision.Casting(g)) { began = true; continue; }   // 4.53: está conjurando — um aviso de antes ainda na tela não quer dizer nada
                 if (Vision.ErrorText(g))
                 {
                     string m = WinOcr.Available ? GameText.ReadErrorText(g).ToLowerInvariant() : "";
                     // "você já tem" / "não pode carregar mais" = já tem pedra; sem reagente = sem alma
                     if (m.Contains("já") || m.Contains("mais") || m.Contains("carreg"))
                     {
+                        if (!began) CastRefused();
                         int have = StoneCount(g);
                         stoneHave = have != 0;   // 4.53: com o botão em 0 não conta com ela na emergência (a tecla não usa a pedra da bolsa)
                         // 3.84 (print de 14/12 20:55, nível 41): o WoW diz "já tem", mas o botão da pedra mostra 0/apagado e eu não usei
@@ -4297,7 +4303,7 @@ namespace NvsHunting
                         if (StoneCooling(g)) stoneCdUntil = DateTime.Now.AddMinutes(2);
                         Log("O WoW diz que já tenho a Pedra de Vida", LogKind.Info); return true;
                     }
-                    if (m.Contains("fragment") || m.Contains("reagente") || m.Contains("alma")) { Shards = 0; Log("Sem fragmento de alma para a Pedra de Vida", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(2); return true; }
+                    if (m.Contains("fragment") || m.Contains("reagente") || m.Contains("alma")) { if (!began) CastRefused(); Shards = 0; Log("Sem fragmento de alma para a Pedra de Vida", LogKind.Warn); makeStoneNext = DateTime.Now.AddMinutes(2); return true; }
                     // 3.58: 11/12 10:38 "sem mana suficiente" era contado como "já tenho a pedra" → ficou esperando a recarga de uma
                     // pedra que não existia. Sem mana = continua sem pedra; tenta de novo em 20 s (o descanso enche a mana).
                     if (m.Contains("mana")) { makeStoneNext = DateTime.Now.AddSeconds(20); Log("Sem mana para criar a Pedra de Vida — tento de novo quando a mana subir", LogKind.Info); return true; }
