@@ -1681,6 +1681,14 @@ namespace NvsHunting
                 var comDica = new Frame(areia.W, areia.H, px, 0, 0); Ok(!tapado(comDica) && Math.Abs(Vision.PlayerHp(comDica) - 0.87) < 0.03, "a dica dos pontos de talento embaixo das barras passou por aviso na frente delas (vida " + Txt(Vision.PlayerHp(comDica)) + ")");
                 Ok(tapado(ComAviso(comDica)), "aviso do WoW: com a dica dos pontos de talento embaixo, não percebeu o aviso na frente das barras");
             }
+            // 4.77 (Regra 114): a janelinha com "Aceitar" e "Cancelar" (recorte da tela dele de 22/12 16:44:58, na estalagem; a do convite de grupo e a do duelo têm os mesmos botões) não tem mob
+            foreach (var q in new[] { "areia_sem_alvo", "alvo_cheio_3", "neve_sol", "dois_mobs_1" })
+            {
+                var jan = Abrir(Path.Combine(dados, "quadros", "janela_aceitar.png")); var b0 = Abrir(Path.Combine(dados, "quadros", q + ".png")); var px = (int[])b0.Px.Clone();
+                for (int y = 0; y < jan.H; y++) Array.Copy(jan.Px, y * jan.W, px, (137 + y) * b0.W + 801, jan.W);
+                var com = new Frame(b0.W, b0.H, px, 0, 0); Func<Frame, string> barras = z => string.Join(" ", Vision.FindNameplates(z).Select(n => n.FullCx + "," + n.Cy).ToArray());
+                Ok(barras(com) == barras(b0) && !Vision.ErrorText(com), "a janelinha do WoW com Aceitar e Cancelar em cima de " + q + ": barras de mob [" + barras(com) + "] e sem ela [" + barras(b0) + "], aviso vermelho " + Vision.ErrorText(com));
+            }
 
             // o bot olhando a tela: vida 95%, mana 60%, pet inteiro; o aviso fica 5 s e some aos poucos no último segundo
             var mCap = typeof(Bot).GetMethod("Cap", BF); var fundo = Abrir(Path.Combine(dados, "quadros", "areia_sem_alvo.png")); var limpa = Eu(0.95, 0.60, fundo); double pet0 = Vision.PetHp(limpa); Ok(pet0 > 0.95, "aviso do WoW: o quadro do teste não serve (pet " + Txt(pet0) + ")");

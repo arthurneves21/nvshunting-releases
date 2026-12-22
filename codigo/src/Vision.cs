@@ -1089,12 +1089,23 @@ namespace NvsHunting
                 res.Add(np);
             }
             if (!extras) { res.Sort((a, c) => c.Cy.CompareTo(a.Cy)); return res; }
+            // 4.77 (Regra 114; foto de 22/12 16:44:58): os botões vermelhos das janelinhas do WoW ("Aceitar", "Cancelar": convite de grupo, duelo, estalagem) passavam por
+            // barra de mob. O botão é mais alto (13 px; a barra tem de 5 a 10 em 2.100 fotos dele) e tem letra dentro (7 a 8% dele; na barra comum, menos de 1%)
+            res.RemoveAll(n => !n.IsTarget && n.Y1 - n.Y0 + 1 >= f.L(12) && PlateLetters(f, n) >= 0.04);
             // 4.44: ícone de debuff (vermelho, ~16 px) logo acima de uma barra não é outro mob
             res.RemoveAll(n => !n.IsTarget && n.X1 - n.X0 + 1 <= f.L(18) && res.Any(p => p != n && p.Cy - n.Cy >= f.L(18) && p.Cy - n.Cy <= f.L(36)
                 && n.X0 >= p.FullCx - full / 2 - f.L(6) && n.X0 <= p.FullCx + full / 2));
             if (!res.Any(n => n.IsTarget)) { var t = TargetPlateByFrame(f, x0, y0, x1, y1); if (t != null) { res.RemoveAll(n => Math.Abs(n.Cy - t.Cy) <= f.L(8) && n.X0 <= t.FullCx + full / 2 && n.X1 >= t.FullCx - full / 2); res.Add(t); } }
             res.Sort((a, c) => c.Cy.CompareTo(a.Cy));
             return res;
+        }
+
+        // quanto do retângulo é letra (dourada, branca ou cinza)
+        static double PlateLetters(Frame f, Nameplate np)
+        {
+            int all = 0, ink = 0;
+            for (int y = np.Y0; y <= np.Y1; y++) for (int x = np.X0; x <= np.X1; x++) { int c = f.Get(x, y); all++; if (Frame.R(c) >= 110 && Frame.G(c) >= 0.55 * Frame.R(c)) ink++; }
+            return all > 0 ? ink / (double)all : 0;
         }
 
         // 4.69 (Regra 87): em cima da neve as letras do aviso vermelho passavam como barra de mob (28 dos 46 avisos reais dele colados num chão claro), e a copa de
