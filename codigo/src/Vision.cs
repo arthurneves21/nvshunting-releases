@@ -501,6 +501,11 @@ namespace NvsHunting
         public static bool ErrorText(Frame f)
         {
             int x0 = f.X(760, Anchor.Center), x1 = f.X(1160, Anchor.Center), y0 = f.Y(112), y1 = f.Y(150);
+            // 4.60 (Regra 58): sem vermelho bastante na faixa do aviso não há aviso, com ou sem barra de mob — nem procura as barras
+            // (a procura olha 820 mil pontos da tela e era feita a cada leitura da luta)
+            int any = 0;
+            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { int c = f.Get(x, y); if (Frame.R(c) > 150 && Frame.G(c) < 75 && Frame.B(c) < 80) any++; }
+            if (any < f.L(110)) return false;
             // 1.96: a barra de vida de um mob longe pode estar na mesma altura do texto (print de 07/12: "O alvo precisa estar
             // à sua frente." do lado da barrinha de um mob). Antes isso fazia o bot ignorar a mensagem inteira; agora só os
             // pixels da barra ficam de fora da conta.
@@ -827,14 +832,21 @@ namespace NvsHunting
             x0 = Math.Max(0, x0); x1 = Math.Min(f.W - 1, x1);
             int minRun = f.L(5);
             var runs = new List<int[]>(); // y, xs, xe
+            var px = f.Px;
             for (int y = y0; y <= y1; y++)
             {
-                int start = -1, lastRed = -1, maxGap = f.L(3);
+                int start = -1, lastRed = -1, maxGap = f.L(3), row = y * f.W;
                 for (int x = x0; x <= x1 + maxGap + 1; x++)
                 {
-                    bool red = x <= x1 && IsPlateRed(f.Px[y * f.W + x]);
-                    if (red) { if (start < 0) start = x; lastRed = x; }
-                    else if (start >= 0 && x - lastRed > maxGap)
+                    if (start < 0)   // 4.60 (Regra 58): fora de um trecho vermelho só interessa achar o próximo (a mesma conta de IsPlateRed)
+                    {
+                        while (x <= x1) { int c = px[row + x], r = (c >> 16) & 255; if (r >= 45) { int g = (c >> 8) & 255, b = c & 255; if (r >= 2.2 * (g > b ? g : b) + 12) break; } x++; }
+                        if (x > x1) break;
+                        start = lastRed = x; continue;
+                    }
+                    bool red = x <= x1 && IsPlateRed(px[row + x]);
+                    if (red) lastRed = x;
+                    else if (x - lastRed > maxGap)
                     {
                         if (lastRed - start + 1 >= minRun) runs.Add(new[] { y, start, lastRed });
                         start = -1;
@@ -923,14 +935,19 @@ namespace NvsHunting
         // Só é procurada quando nenhuma barra de alvo foi achada.
         static Nameplate TargetPlateByFrame(Frame f, int x0, int y0, int x1, int y1)
         {
-            int full = f.L(Ref.NpWidth), minRun = (int)(full * 0.75), gapMax = f.L(10);
+            int full = f.L(Ref.NpWidth), minRun = (int)(full * 0.75), gapMax = f.L(10); var px = f.Px;
             for (int y = y1; y >= y0; y--)
             {
-                int start = -1, last = -1, hits = 0;
+                int start = -1, last = -1, hits = 0, row = y * f.W;
                 for (int x = x0; x <= x1 + gapMax + 1; x++)
                 {
-                    bool on = x <= x1 && IsFrameYellow(f.Px[y * f.W + x]);
-                    if (on) { if (start < 0) { start = x; hits = 0; } last = x; hits++; continue; }
+                    while (x <= x1)   // 4.60 (Regra 58): a mesma conta de IsFrameYellow, sem chamar uma função por ponto
+                    {
+                        int c = px[row + x], r = (c >> 16) & 255, g = (c >> 8) & 255;
+                        if (r > 130 && g > 120 && r - (c & 255) > 45 && r - g < 60 && g - r < 60) { if (start < 0) { start = x; hits = 0; } last = x; hits++; }
+                        else if (start >= 0) break;
+                        x++;
+                    }
                     if (start < 0 || x - last <= gapMax) continue;
                     int w = last - start + 1;
                     if (w >= minRun && hits >= 0.85 * w) { var np = FrameAt(f, start, last, y, full); if (np != null) return np; }
@@ -1018,43 +1035,68 @@ namespace NvsHunting
         }
 
         // Best match of a template inside a client rectangle (step px), returns score and centre.
-        public static double Search(Frame f, Tpl t, int x0, int y0, int x1, int y1, int step, out Point centre)
+        // 4.60 (Regra 57): a nota é a mesma do Ncc, mas a média e o tamanho de cada janela saem de somas já prontas (antes cada um dos ~30 mil
+        // lugares copiava e refazia tudo). corner = canto da janela com a melhor nota.
+        static double Search(Frame f, Tpl t, int x0, int y0, int x1, int y1, int step, out Point corner)
         {
-            double best = -2; centre = Point.Empty;
-            for (int y = Math.Max(0, y0); y + t.H <= Math.Min(f.H, y1); y += step)
-                for (int x = Math.Max(0, x0); x + t.W <= Math.Min(f.W, x1); x += step)
+            double best = -2; corner = Point.Empty;
+            x0 = Math.Max(0, x0); y0 = Math.Max(0, y0); x1 = Math.Min(f.W, x1); y1 = Math.Min(f.H, y1);
+            int w = x1 - x0, h = y1 - y0, n = t.W * t.H * 3, tw = t.W, th = t.H; if (w < tw || h < th) return best;
+            var px = f.Px; var v = t.V; int line = w + 1;
+            var sum = new int[line * (h + 1)]; var sq = new long[line * (h + 1)];   // soma e soma dos quadrados de R, G e B de tudo o que fica acima e à esquerda
+            for (int y = 0; y < h; y++)
+            {
+                int o = (y0 + y) * f.W + x0, i = (y + 1) * line + 1, s = 0; long q = 0;
+                for (int x = 0; x < w; x++, i++)
                 {
-                    double s = Ncc(f, t, x, y);
-                    if (s > best) { best = s; centre = new Point(x + t.W / 2, y + t.H / 2); }
+                    int c = px[o + x], r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255; s += r + g + b; q += r * r + g * g + b * b;
+                    sum[i] = sum[i - line] + s; sq[i] = sq[i - line] + q;
+                }
+            }
+            for (int y = 0; y + th <= h; y += step)
+                for (int x = 0; x + tw <= w; x += step)
+                {
+                    int a = y * line + x, d = a + th * line;
+                    double m = sum[d + tw] - sum[d] - sum[a + tw] + sum[a], size = Math.Sqrt(Math.Max(0, sq[d + tw] - sq[d] - sq[a + tw] + sq[a] - m * m / n)), dot = 0;
+                    for (int j = 0, k = 0; j < th; j++)
+                        for (int i = (y0 + y + j) * f.W + x0 + x, e = i + tw; i < e; i++, k += 3) { int c = px[i]; dot += ((c >> 16) & 255) * v[k] + ((c >> 8) & 255) * v[k + 1] + (c & 255) * v[k + 2]; }
+                    double score = dot / (size < 1e-6 ? 1e-6 : size);
+                    if (score > best) { best = score; corner = new Point(x0 + x, y0 + y); }
                 }
             // refine around the best position
-            if (step > 1 && best > -2)
+            if (step > 1)
             {
-                int bx = centre.X - t.W / 2, by = centre.Y - t.H / 2;
+                int bx = corner.X, by = corner.Y;
                 for (int y = by - step; y <= by + step; y++)
                     for (int x = bx - step; x <= bx + step; x++)
                     {
                         if (x < 0 || y < 0 || x + t.W > f.W || y + t.H > f.H) continue;
                         double s = Ncc(f, t, x, y);
-                        if (s > best) { best = s; centre = new Point(x + t.W / 2, y + t.H / 2); }
+                        if (s > best) { best = s; corner = new Point(x, y); }
                     }
             }
             return best;
         }
 
         // Buff icon (template made from a buff-sized icon) present in the buff row.
+        // 4.60 (Regra 57): procurar o ícone na fileira toda gastava ~330 ms do processador, a cada 3 s fora de luta, com o bot parado esse tempo. Quem
+        // chama só pergunta "tem um lugar com nota ≥ 0,6?": olha primeiro onde o ícone estava da última vez; se ali não passar, procura na fileira toda.
+        public const double BuffOk = 0.6;
+        static readonly Dictionary<Bitmap, Rectangle> buffAt = new Dictionary<Bitmap, Rectangle>();   // ícone → onde estava (canto e tamanho)
         public static double BuffScore(Frame f, Bitmap buffIcon, int refBuffSize)
         {
-            double best = -2;
+            int trim = Math.Max(1, buffIcon.Width / 8); Rectangle at; bool known; double best = -2;
+            lock (buffAt) known = buffAt.TryGetValue(buffIcon, out at);
+            if (known && at.Right <= f.W && at.Bottom <= f.H) { double s = Ncc(f, Tpl.From(buffIcon, at.Width, at.Height, trim), at.X, at.Y); if (s >= BuffOk) return s; }
             foreach (double k in new[] { 0.92, 1.0, 1.08 })
             {
                 int sz = Math.Max(8, (int)Math.Round(refBuffSize * f.S * k)) - 2 * f.L(3);
                 if (sz < 8) continue;
-                var t = Tpl.From(buffIcon, sz, sz, Math.Max(1, buffIcon.Width / 8));
                 Point p;
-                double s = Search(f, t, f.X(Ref.BuffX0, Anchor.Right), f.Y(Ref.BuffY0), f.X(Ref.BuffX1, Anchor.Right), f.Y(Ref.BuffY1), 2, out p);
-                best = Math.Max(best, s);
+                double s = Search(f, Tpl.From(buffIcon, sz, sz, trim), f.X(Ref.BuffX0, Anchor.Right), f.Y(Ref.BuffY0), f.X(Ref.BuffX1, Anchor.Right), f.Y(Ref.BuffY1), 2, out p);
+                if (s > best) { best = s; at = new Rectangle(p.X, p.Y, sz, sz); }
             }
+            if (best >= BuffOk) lock (buffAt) buffAt[buffIcon] = at;
             return best;
         }
 

@@ -112,7 +112,8 @@ namespace NvsHunting
                 int deb = Vision.TargetDebuffCount(f); if (c[4] != "-") Ok(deb == int.Parse(c[6]), n + ": debuffs " + deb + " (na tela " + c[6] + ")");
                 Sim(n, "conjurando", c[7], Vision.Casting(f));
                 var placas = Vision.FindNameplates(f); Ok(placas.Count == int.Parse(c[8]), n + ": barras de mob " + placas.Count + " (na tela " + c[8] + ")");
-                double sc = Vision.BuffScore(f, buff, 25); Sim(n, "buff", c[9], sc >= 0.6);
+                double sc = Vision.BuffScore(f, new Bitmap(buff), 25); Sim(n, "buff", c[9], sc >= 0.6);   // ícone "novo": procura na fileira toda
+                bool lem = Vision.BuffScore(f, buff, 25) >= 0.6; Ok(lem == sc >= 0.6, n + ": com o lugar do ícone guardado a resposta do buff mudou para " + (lem ? "sim" : "não"));   // 4.60 (Regra 57)
                 Sim(n, "erro vermelho", c[10], Vision.ErrorText(f));
                 Ok(!Vision.GameMenuOpen(f), n + ": viu o Menu do jogo aberto");
 
@@ -341,17 +342,21 @@ namespace NvsHunting
 
             // 4.54 (Regra 39): "Subiu de nível!" só com a barra de EXP zerada em 2 leituras E a interface na tela (o WoW caindo não vale)
             var mNivel = typeof(Bot).GetMethod("TrackLevel", BF);
-            if (typeof(Bot).GetField("levelDropAt", BF) != null)
             {
-                Func<bool, Frame> pinta = semInterface =>
+                Func<bool, double, bool, Frame> pinta2 = (semInterface, exp, brilho) =>
                 {
                     using (var bm = new Bitmap(Path.Combine(dados, "quadros", "debuffs_areia.png")))
                     {
                         using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(24, 20, 16)))
-                        { g.FillRectangle(br, 376, 934, 610, 9); if (semInterface) g.FillRectangle(br, 600, 840, 720, 88); }
+                        {
+                            g.FillRectangle(br, 376, 934, 610, 9); if (semInterface) g.FillRectangle(br, 600, 840, 720, 88);
+                            using (var ro = new SolidBrush(Color.FromArgb(80, 42, 112))) g.FillRectangle(ro, 383, 934, (int)(592 * exp), 7);
+                            if (brilho) using (var az = new SolidBrush(Color.FromArgb(120, 150, 230))) g.FillRectangle(az, 890, 938, 12, 4);
+                        }
                         return Frame.FromBitmap(bm, 0, 0);
                     }
                 };
+                Func<bool, Frame> pinta = semInterface => pinta2(semInterface, 0, false);
                 var cheia = Abrir(Path.Combine(dados, "quadros", "debuffs_areia.png")); var zerada = pinta(false); var caiu = pinta(true);
                 Ok(Vision.XpLevelFill(cheia) > 0.5 && Vision.XpLevelFill(zerada) == 0 && Vision.PlayerHp(zerada) > 0, "nível: os quadros do teste não servem (" + Txt(Vision.XpLevelFill(cheia)) + ", " + Txt(Vision.XpLevelFill(zerada)) + ")");
                 Ok(Vision.XpLevelFill(caiu) < 0, "sem a interface na tela a barra de EXP deu " + Txt(Vision.XpLevelFill(caiu)));
@@ -361,9 +366,16 @@ namespace NvsHunting
                     foreach (var q in quadrosN) { Por(b, "nextLevelRead", DateTime.MinValue); mNivel.Invoke(b, new object[] { q }); }
                     return b.LevelUps;
                 };
-                Ok(niveis(new[] { cheia, caiu, caiu, caiu }) == 0, "o WoW caiu e o bot disse que subiu de nível");
-                Ok(niveis(new[] { cheia, zerada, cheia, cheia }) == 0, "uma leitura errada da barra de EXP virou nível novo");
-                Ok(niveis(new[] { cheia, zerada, zerada, zerada }) == 1, "subiu de nível de verdade e não contou 1 vez");
+                Ok(niveis(new[] { cheia, cheia, caiu, caiu, caiu }) == 0, "o WoW caiu e o bot disse que subiu de nível");
+                Ok(niveis(new[] { cheia, cheia, zerada, cheia, cheia }) == 0, "uma leitura errada da barra de EXP virou nível novo");
+                Ok(niveis(new[] { cheia, cheia, zerada, zerada, zerada }) == 1, "subiu de nível de verdade e não contou 1 vez");
+                // 4.60 (Regra 56): 21/12 21:40:09, com a barra em ~6% — um brilho azulado lá na frente vale como fim da barra por uma leitura
+                var pouca = pinta2(false, 0.06, false); var brilho6 = pinta2(false, 0.06, true); double p6 = Vision.XpLevelFill(pouca);
+                Ok(Math.Abs(p6 - 0.06) < 0.01 && Vision.XpLevelFill(brilho6) > 0.8, "nível: os quadros do brilho não servem (" + Txt(p6) + ", " + Txt(Vision.XpLevelFill(brilho6)) + ")");
+                int nb = niveis(new[] { pouca, pouca, brilho6, pouca, pouca, pouca }); Ok(nb == 0 && Math.Abs(b.LevelFill - p6) < 0.005, "um brilho na barra de EXP virou nível novo (" + nb + "×)");
+                nb = niveis(new[] { pouca, pouca, brilho6 }); Ok(nb == 0 && Math.Abs(b.LevelFill - p6) < 0.005, "um brilho na barra de EXP foi mostrado como " + Txt(b.LevelFill) + " do nível");
+                nb = niveis(new[] { brilho6, pouca, pouca, pouca }); Ok(nb == 0, "um brilho na primeira leitura da caçada virou nível novo (" + nb + "×)");
+                nb = niveis(new[] { pouca, pouca, cheia, cheia, cheia }); Ok(nb == 0 && b.LevelFill > 0.5, "ganhou muito EXP de uma vez (missão) e a barra ficou em " + Txt(b.LevelFill));
             }
 
             // 4.56 (Regra 44): "Pausado — nenhuma tecla é enviada até continuar". Pausar pelo botão do app tira o WoW da frente; clicar no jogo ainda

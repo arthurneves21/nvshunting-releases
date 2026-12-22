@@ -716,7 +716,7 @@ namespace NvsHunting
         bool MeHitForSure { get { return cfg.OnlyDefend ? (DateTime.Now - lastMeHitStrong).TotalSeconds < 4 : MeAttacked; } }   // minha vida caindo de verdade
 
         // ---------------- previsão de nível (barra roxa de EXP) ----------------
-        double levelStart = -1, levelLast = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue, levelDropAt = DateTime.MinValue;
+        double levelStart = -1, levelLast = -1, levelJump = -1; int levelUps; DateTime nextLevelRead = DateTime.MinValue;
         public double LevelFill = -1;              // 0..1 do nível atual (-1 = sem barra)
         public int LevelUps { get { return levelUps; } }   // 4.25: níveis subidos nesta caçada
         public double LevelEtaHours = double.NaN;  // horas até subir (NaN = ainda calculando)
@@ -727,15 +727,14 @@ namespace NvsHunting
             nextLevelRead = DateTime.Now.AddSeconds(5);
             double v = Vision.XpLevelFill(f);
             if (v < 0) return;
-            if (levelStart < 0) { levelStart = v; levelLast = v; }
-            if (v < levelLast - 0.5)
-            {
-                // 4.54 (Regra 39): 6 avisos falsos entre 11 e 17/12 — o WoW caía (a interface some) e a barra era lida como 0%. Uma queda só
-                // vale se continuar igual 1,5 s depois.
-                if (levelDropAt == DateTime.MinValue) { levelDropAt = DateTime.Now; nextLevelRead = DateTime.Now.AddSeconds(1.5); return; }
-                levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!");
-            }
-            levelDropAt = DateTime.MinValue;
+            // 4.54 (Regra 39): 6 avisos falsos entre 11 e 17/12 — o WoW caía (a interface some) e a barra era lida como 0%: a queda só vale se
+            // continuar igual 1,5 s depois. 4.60 (Regra 56): 21/12 21:40:09, "Subiu de nível!" andando, com a barra em ~6% o tempo todo nos prints — uma
+            // leitura alta errada entrava na hora e as duas certas depois dela viravam queda. Agora todo salto (para cima, para baixo ou a primeira
+            // leitura da caçada) só vale se a leitura seguinte der o mesmo.
+            if ((levelLast < 0 || Math.Abs(v - levelLast) > 0.1) && (levelJump < 0 || Math.Abs(v - levelJump) > 0.05)) { levelJump = v; nextLevelRead = DateTime.Now.AddSeconds(1.5); return; }
+            levelJump = -1;
+            if (levelStart < 0) levelStart = v;
+            if (v < levelLast - 0.5) { levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!"); }
             levelLast = v; LevelFill = v;
             double progress = levelUps + v - levelStart, h = clock.Elapsed.TotalHours;   // 3.29: só o tempo desde o Iniciar (o nível começa a contar daqui)
             LevelEtaHours = progress > 0.004 && h > 0.05 ? (1 - v) / (progress / h) : double.NaN;
