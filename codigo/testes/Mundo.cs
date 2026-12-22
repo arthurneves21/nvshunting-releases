@@ -150,7 +150,7 @@ namespace NvsHunting
     sealed class Cenario
     {
         public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46; public bool Urso;
-        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto, SemFarol, Seco; public int Rochas = 0; public bool Morro, SemRota, SemClique; public double Chega = 0, AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
+        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto, SemFarol, Seco; public int Rochas = 0; public bool Morro, SemRota, SemClique, SemExp; public double Chega = 0, AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
         public static Cenario De(string n)
         {
             var c = new Cenario { Nome = n };
@@ -184,6 +184,7 @@ namespace NvsHunting
             else if (n == "semfarol") c.SemFarol = true;  // sem o addon: a posição vem do texto embaixo do minimapa (de 0,1 em 0,1) e a direção, só de andar
             else if (n == "semrota") { c.SemRota = true; c.Mobs = 13; c.Volta = 150; }   // sem rota: caça em volta de onde deu Iniciar e volta sempre para lá
             else if (n == "semclique") c.SemClique = true;   // "Mover por clique" desligado no WoW e no app: o F só pega o corpo que está do lado
+            else if (n == "semexp") c.SemExp = true;         // mob que não dá EXP (cinza, ou personagem no nível máximo): só a barra do alvo diz que ele morreu
             else if (n == "urso") { c.Urso = true; c.Mobs = 30; }   // mobs de 3.474 a 4.364 de vida, como na Selva Maleva (22/12): luta de uns 30 s e mais tempo com o mob por um fio
             else if (n == "seco") { c.Seco = true; c.Mana0 = 0.05; c.AtacaCada = 45; c.EuVitima = 1; }   // quase sem mana e apanhando: só a varinha e a Pedra de Vida (as mortes de 15/12 20:07 e 18/12 13:40)
             else if (n != "normal") throw new Exception("não conheço o cenário " + n);
@@ -458,8 +459,10 @@ namespace NvsHunting
             if (m.Alheio) { Diz(m.Nome + " morreu (de outro jogador)"); return; }
             if (Cen.Chega > 0 && sorte.NextDouble() < Cen.Chega) chegaEm = t + Sorteio(0.2, 1.2);
             MortosPorMim++; m.Loot = sorte.NextDouble() >= Cen.SemLoot; if (m.Loot) LootHavia++; if (DizTeclas) Diz(m.Nome + " morreu (+" + m.Exp + ", " + MortosPorMim + "º" + (m == Alvo ? "" : ", não era o alvo") + ")");
+            if (Cen.SemExp) m.Exp = 0;
             ExpGanho += m.Exp; Exp += m.Exp / 158000.0; if (Exp >= 1) { Exp -= 1; Diz("subi de nível"); }
-            expFlut = m.Exp; expFlutEm = t + 0.15; lock (UltimosExp) { UltimosExp.Add(m.Exp); UltimosExpEm.Add(t); } Linha(m.Nome + " morre, você ganha " + m.Exp + " de experiência.", 0);
+            lock (UltimosExp) { UltimosExp.Add(m.Exp); UltimosExpEm.Add(t); }
+            if (m.Exp > 0) { expFlut = m.Exp; expFlutEm = t + 0.15; Linha(m.Nome + " morre, você ganha " + m.Exp + " de experiência.", 0); }
             if (Mobs.All(z => !z.Vivo || z.Vitima == 0)) brigaAte = Math.Min(brigaAte, t + Sorteio(0.6, 2.5));
         }
         void PegaLoot(Mob m)

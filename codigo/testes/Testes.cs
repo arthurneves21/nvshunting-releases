@@ -21,6 +21,9 @@ namespace NvsHunting
         public static readonly List<ushort> Teclas = new List<ushort>();
         public static Frame Tela() { return Fonte == null ? null : Fonte(); }
         public static int Cliques;   // botão esquerdo
+        public static string Mesa = Environment.GetEnvironmentVariable("NVS_TESTE_DADOS");   // a "área de trabalho" dos testes: o F6 não grava na dele
+        public static readonly List<uint> Atalhos = new List<uint>();   // as opções de cada atalho (F6 a F12) que a janela pediu ao Windows: os testes não pegam as teclas dele
+        public static bool Atalho(IntPtr janela, int id, uint opcoes, uint tecla) { Atalhos.Add(opcoes); return true; }
         public static Action<ushort, bool> Ao;   // quem quer saber de cada tecla que desce (true) e sobe
         public static void Tecla(Native.INPUT i)
         {
@@ -604,6 +607,11 @@ namespace NvsHunting
                         var outroExp = Alvo(1.0, null, false, true); int e = GameText.ReadFloatXp(outroExp); Ok(e == 170, "luta: o EXP do quadro do teste não serve (" + e + ")");
                         q = luta(s => s < 1.5 ? vivo10 : outroExp, 6);
                         Ok(!acabou && b.Kills == 1 && b.Xp == 170 && !Palco.Apertou("TAB"), "o mob morreu e o WoW selecionou outro: " + q);
+                        // 4.78 (Regra 116): o mob fugiu com um fio de vida e morreu enquanto o bot andava atrás dele → conta o mob (a luta acabava calada e o corpo ficava para trás)
+                        var longe = Briga(vivo10, false, 1, 0, 0, "Fora de alcance."); var ninguem = Briga(Eu(0.60, 0.60), false);
+                        antes = cf => { cf.KeyChannel = cf.KeyDrainLife = ""; cf.KeyStone = ""; };   // só a varinha: o Drenar Vida trata o "Fora de alcance" em outro lugar
+                        q = luta(s => Palco.Apertou("W") ? ninguem : longe, 12); antes = null;
+                        Ok(acabou && b.Kills == 1 && Palco.Apertou("W"), "o mob que fugia morreu enquanto eu andava atrás dele: " + q);
                 }
                 }
                 // 4.62: vida baixa, na regra "só Drenar Vida", com a barra "Canalizando" na tela o tempo todo (o canal pegou)
@@ -2078,6 +2086,17 @@ namespace NvsHunting
             var fila = (IList)Campo(m, "pending"); lock (fila) fila.Clear();
             for (int i = 0; i < 3; i++) m.GetType().GetMethod("UiError", BF).Invoke(m, new object[] { new InvalidOperationException("teste") });
             lock (fila) Ok(fila.Count == 1 && fila[0].ToString().Contains("InvalidOperationException"), "erro na janela: esperava 1 linha no Ao vivo, vieram " + fila.Count);
+
+            // 4.78 (Regra 115): a tecla de atalho segurada vale um aperto só; dois F6 no mesmo segundo dão dois prints; e se não der para gravar sai uma
+            // linha no Ao vivo (o erro fechava o app inteiro no meio da caçada)
+            Ok(Palco.Atalhos.Count >= 7 && Palco.Atalhos.All(q => (q & 0x4000) != 0), "atalhos F6 a F12: segurar a tecla repete o aperto (" + string.Join(" ", Palco.Atalhos.Select(q => q.ToString("X")).ToArray()) + ")");
+            var atalho = m.GetType().GetMethod("HotKey", BF); var tela = Eu(0.90, 0.90); Palco.Fonte = () => tela; string mesa = Path.Combine(saida, "mesa"); Directory.CreateDirectory(mesa); Palco.Mesa = mesa;
+            Func<string> avisos = () => { lock (fila) return string.Join(" | ", fila.Cast<object>().Select(q => q.ToString()).ToArray()); };
+            for (int i = 0; i < 2; i++) atalho.Invoke(m, new object[] { 4 });
+            for (int i = 0; i < 60 && avisos().Split(new[] { "Print salvo" }, StringSplitOptions.None).Length < 3; i++) Espera(100);
+            Ok(Directory.GetFiles(mesa, "NvsHunting_print_*.png").Length == 2 && !avisos().Contains("Print falhou"), "dois F6 seguidos: " + Directory.GetFiles(mesa).Length + " print(s) [" + avisos() + "]");
+            Palco.Mesa = Path.Combine(saida, "pasta que nao existe"); atalho.Invoke(m, new object[] { 4 }); for (int i = 0; i < 40 && !avisos().Contains("Print falhou"); i++) Espera(100);
+            Ok(avisos().Contains("Print falhou"), "F6 sem poder gravar: não avisou [" + avisos() + "]"); Palco.Mesa = mesa; Palco.Fonte = null;
 
             // 4.56 (Regra 45): na caixa de magias, clicar em outra classe só para olhar não mexe nas teclas em uso; pôr uma tecla lá passa a
             // usar a classe, e clicar de volta na dele devolve tudo

@@ -4151,7 +4151,13 @@ namespace NvsHunting
                         lastChange = DateTime.Now;
                     }
                     if (ek.Length == 0) ek = ErrorKind(f);
-                    if (DropIfOutOfRange(f, ek, plate)) return;
+                    if (DropIfOutOfRange(f, ek, plate))
+                    {
+                        if (targetDroppedAt > aliveAt) return;
+                        // 4.78 (Regra 116): não fui eu que larguei: o mob que fugia com um fio de vida morreu enquanto eu andava ou virava atrás dele. A luta acabava
+                        // aqui, sem contar o mob nem pegar o loot (8 vezes em 92 min simulados com mob que foge). A conferência de sempre, acima, decide
+                        lastChange = DateTime.Now; continue;
+                    }
                     if (ek == "frente")
                     {
                         FixFacing(ref plate, cfg.KeyLoop);
@@ -6561,6 +6567,7 @@ namespace NvsHunting
 
         // ---------------- diagnostics (F6) ----------------
 
+        static readonly object printGate = new object();
         // Saves exactly what the bot sees of the WoW window, plus what it read from it.
         public string SaveSnapshot()
         {
@@ -6571,8 +6578,13 @@ namespace NvsHunting
             var f = Wow.Capture(h);
             if (f == null) return "!Não consegui capturar a janela do WoW.";
             string dir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            string name = "NvsHunting_print_" + DateTime.Now.ToString("HHmmss") + ".png";
-            using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(dir, name), System.Drawing.Imaging.ImageFormat.Png);
+            string stamp = "NvsHunting_print_" + DateTime.Now.ToString("HHmmss"), name = stamp + ".png";
+            // 4.78 (Regra 115): dois F6 no mesmo segundo gravavam no mesmo arquivo, e o erro do segundo fechava o app inteiro no meio da caçada
+            lock (printGate)
+            {
+                for (int i = 2; System.IO.File.Exists(System.IO.Path.Combine(dir, name)); i++) name = stamp + "_" + i + ".png";
+                using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(dir, name), System.Drawing.Imaging.ImageFormat.Png);
+            }
             var plates = Vision.FindNameplates(f);
             return string.Format("Print salvo na Área de Trabalho: {0} — placas vistas: {1}, alvo {2:0}%, pet {3:0}%, combate {4}",
                 name, plates.Count, Math.Max(0, Vision.TargetHp(f)) * 100, Math.Max(0, Vision.PetHp(f)) * 100, Vision.CombatIcon(f) ? "sim" : "não");

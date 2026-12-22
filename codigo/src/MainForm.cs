@@ -3891,7 +3891,8 @@ namespace NvsHunting
             var failed = new List<string>();
             for (int i = 0; i < HotVk.Length; i++)
             {
-                try { hotRegistered[i] = Native.RegisterHotKey(Handle, i + 1, 0, (uint)HotVk[i]); } catch { hotRegistered[i] = false; }
+                // 4.78 (Regra 115): 0x4000 = tecla segurada vale um aperto só (o Windows repetia: F9 segurado 0,5 s iniciava e já pausava)
+                try { hotRegistered[i] = Native.RegisterHotKey(Handle, i + 1, 0x4000, (uint)HotVk[i]); } catch { hotRegistered[i] = false; }
                 if (!hotRegistered[i]) failed.Add(names[i]);
             }
             if (failed.Count > 0) AddLog("Atalho " + string.Join("/", failed) + " já usado por outro programa — vou ler a tecla direto do teclado.", LogKind.Warn);
@@ -3933,7 +3934,7 @@ namespace NvsHunting
                     }
                     break;
                 case 4:
-                    ThreadPool.QueueUserWorkItem(_ =>
+                    Background("Print", () =>
                     {
                         string m = bot.SaveSnapshot();
                         bool fail = m.StartsWith("!");
@@ -4007,7 +4008,7 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.77";
+        public const string Version = "4.78";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
         public const bool Teste = false;
         [STAThread]

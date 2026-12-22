@@ -33,6 +33,8 @@ function Build-Copy([string]$nome, [string]$origem) {
     Edit-Once "$s\Native.cs" "public static Frame Capture(IntPtr h)`n        {" "public static Frame Capture(IntPtr h)`n        {`n            if (Palco.Teclas != null) return Palco.Tela();"
     Edit-Once "$s\Beacon.cs" "static string[] WowDirs()`n        {" "static string[] WowDirs()`n        {`n            if (Palco.Teclas != null) return new string[0];"
     Edit-Once "$s\MainForm.cs" 'Background("Atualização", CheckUpdate);   // procura' '// procura'
+    Edit-Once "$s\MainForm.cs" 'Native.RegisterHotKey(' 'Palco.Atalho('
+    Edit-Once "$s\Bot.cs" 'Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)' 'Palco.Mesa' 2
     # cópia da configuração dele SEM as linhas do Telegram, e os nomes/ícones de magias já baixados
     Get-Content (Join-Path $dele 'config.ini') -Encoding utf8 | Where-Object { $_ -notmatch '^(Tg|WowDir)' } | Set-Content (Join-Path $dados 'config.ini') -Encoding utf8BOM
     Copy-Item (Join-Path $dele 'site') $dados -Recurse
