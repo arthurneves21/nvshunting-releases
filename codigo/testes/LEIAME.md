@@ -7,10 +7,12 @@ pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: 
 
 | Parte | O que confere | Reprova quando |
 |---|---|---|
-| olhos | 40 quadros (vídeo de 17/12 e prints de 20 e 21/12) contra `gabarito.csv` (o que está escrito na tela, conferido a olho) | leu errado e o erro não está em `limites.txt` |
+| olhos | 40 quadros (vídeo de 17/12 e prints de 20 e 21/12) contra `gabarito.csv` (o que está escrito na tela, conferido a olho) e 4 fotos da noite de 22/12 no deserto (`noite_*`: barra de EXP, ícones no mob e chat) | leu errado e o erro não está em `limites.txt` |
 | cenas (3 partes ao mesmo tempo) | o bot de verdade diante de telas gravadas ou pintadas; as teclas são anotadas | renova o buff só coberto pelo saque ou não renova o que acabou; almas (máximo 16, vida perto do limite); pedra pelo número do ALT+7; canal recusado apertado de novo; nível novo falso; tecla apertada com o bot pausado |
 | luta (2 partes ao mesmo tempo) | a luta inteira (`Fight`) com o quadro do alvo repintado num quadro real | mob morto lido como vivo (a luta não acabava), mob morto com o WoW já em outro (não contava e apertava TAB); troca de alvo de verdade volta ao machucado; faixa do nome que pisca; alvo que virou o pet |
 | combate | o bot fora de luta com as espadas do retrato acesas (`Vision.CombatIcon`): pet brigando sozinho, mob selecionado pelo WoW, mob nas costas | não ajuda o pet; clica em mob longe ou logo depois de uma luta, com as espadas ainda apagando; solta com ESC o mob da briga; repete a magia antes de se virar para o mob que está atrás |
+| virar (2 partes ao mesmo tempo) | um WoW de mentira que recusa quando o mob não está na metade da frente, com o aviso vermelho de 2,05 s: magia, canal e varinha recusados, e o mob em 8 posições em volta | não acaba de frente; demora; corta o próprio canal; deixa a varinha desligada; aperta de novo de costas |
+| loot | mob morto com o personagem atordoado (o aviso "Atordoado" pintado num quadro de corpo) | aperta o F antes de o aviso sumir; acha que o atordoamento passou com o aviso ainda na tela |
 | telegram | `TelegramLink` contra um servidor de mentira neste PC (nada sai para a internet) | obedece comando velho, de outra pessoa ou de grupo; o "pausar" espera o vídeo subir; o app fecha com uma resposta ainda saindo |
 | chat | linhas do chat dele coladas em cima de um chão que anda (`GameText.ChatScroll`, `Bot.LootNow`, itens, dinheiro e EXP) | chão andando, EXP, "Você cria" ou linha velha que some contando como loot; loot de item ou dinheiro que passa em branco; item, dinheiro ou EXP lido errado |
 | descanso | Conversão de Vida, pausa, mob que o WoW seleciona sozinho e leitura de texto por 3 fios | efeito atrasado da Conversão julgado como "não fez nada"; tempo pausado contando como descanso ou como tempo no ponto; alvo solto com ESC no instante em que me bate; erro do leitor de texto quando o EXP e o loot são lidos juntos |
@@ -21,7 +23,7 @@ pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: 
 | comparação | todas as leituras e teclas da nova contra a publicada | qualquer diferença não explicada com `-Mudou campo` |
 
 Os quadros ficam só no PC dele (`%APPDATA%\NvsHunting\testes`), porque têm chat e nomes de outros jogadores. Sem eles o teste reprova;
-`tirar_quadros.ps1` tira de novo do vídeo `2026-12-17 08-25-14.mp4`.
+`tirar_quadros.ps1` tira de novo do vídeo `2026-12-17 08-25-14.mp4` (os prints e as fotos de 20 a 22/12 não estão no vídeo: só existem lá).
 
 **Erro novo no jogo:** acrescentar o quadro em `quadros.txt`, rodar `tirar_quadros.ps1`, escrever a linha no `gabarito.csv` olhando a imagem
 (`?` = não dá para saber, `-` = sem alvo vivo) e ver o teste falhar antes da correção. Se depende do tempo, fazer uma cena em `Cenas2()`.
@@ -36,7 +38,8 @@ plantados: régua de 940 px, tecla de abertura trocada e posição da barra do a
 `pwsh -NoProfile -File codigo\testes\mundo.ps1 -Seg 1200 -Sementes '1,2,3' -Cenarios 'normal,perigo'` — o bot de verdade caça num mundo de mentira que
 responde às teclas (mobs, magias, vida, mana, pet, chat, farol e rota), com o relógio também simulado: 20 min de caçada em ~2 min, e a mesma semente dá a mesma
 caçada. Serve para achar defeito e para comparar duas versões (`-Fonte`); **não** decide a publicação e não prova nada sobre o jogo: custos, danos e tempos são
-aproximados pelos logs dele, e onde os mobs nascem e quem bate em quem é inventado.
+aproximados pelos logs dele, e onde os mobs nascem e quem bate em quem é inventado. Cenários: `normal`, `dois`, `perigo`, `resiste`, `semalma`, `tonto` (o mob atordoa por
+6 s, como o Observador Silicouro), `costas` (mob que chega por trás), `outros`, `bolsa`, `vazio`, `armadura`, `fraco` e `pausa`.
 
 No fim de cada registro vem o resumo e as linhas `!!`, o que o mundo sabe e o bot não viu: "disse que pegou o loot e não pegou", "pegou o loot e não viu",
 "descansando em pé", "sentado apanhando", "briga sem alvo", "parado sem fazer nada". Com `NVS_MUNDO_GUARDA=1` ele guarda as últimas imagens do chat de cada erro

@@ -175,7 +175,6 @@ namespace NvsHunting
         public double TurnDegPerSec = 180;   // WoW keyboard turn speed (assumed default, closed loop corrects)
         public double RangeTintDrop = 0.5;   // icon (G+B)/2R below baseline*this => out of range (uncalibrated)
         public int WindowX = -1, WindowY = -1;
-        public string FacingWins = "";       // ângulos que já resolveram o "precisa estar à sua frente" (aprendido)
         public string TurnCalibrated = "";   // dia da última medição do giro pelo minimapa
 
         public bool HasBuffSlot { get { return !double.IsNaN(BuffSlotX) && !double.IsNaN(BuffSlotY); } }
@@ -305,7 +304,6 @@ namespace NvsHunting
                 sb.AppendLine("RangeTintDrop=" + RangeTintDrop.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("WindowX=" + WindowX);
                 sb.AppendLine("WindowY=" + WindowY);
-                sb.AppendLine("FacingWins=" + FacingWins);
                 sb.AppendLine("TurnCalibrated=" + TurnCalibrated);
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);
@@ -474,7 +472,6 @@ namespace NvsHunting
                 if (kv.TryGetValue("RangeTintDrop", out v)) { d = PD(v); if (!double.IsNaN(d) && d > 0 && d < 1) c.RangeTintDrop = d; }
                 if (kv.TryGetValue("WindowX", out v) && int.TryParse(v, out n)) c.WindowX = n;
                 if (kv.TryGetValue("WindowY", out v) && int.TryParse(v, out n)) c.WindowY = n;
-                if (kv.TryGetValue("FacingWins", out v)) c.FacingWins = v;
                 if (kv.TryGetValue("TurnCalibrated", out v)) c.TurnCalibrated = v;
                 // 3.64 (11/12 18:07: "está na tecla 5"): vídeo das 16:54 — 23% do tempo descansando, vários só por mana com a vida
                 // alta. Conversão de Vida (Life Tap) na 5, também na lista da aba Classe (senão "Aplicar" apagaria), e ela vale

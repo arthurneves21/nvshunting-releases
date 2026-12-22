@@ -197,11 +197,18 @@ namespace NvsHunting
             return b > 100 && b > 2 * r + 20 && b > g + 50;
         }
 
-        // roxo da EXP (80,42,112) e as divisórias mais escuras (44,27,56); azul de descansado também conta
-        static bool IsXpFill(int c)
+        // roxo da EXP (123,58,139 a 80,42,112) e as divisórias mais escuras (44,27,56); no descanso a barra é azul forte (68,95,207).
+        // 4.66 (Regra 72; caçada de 22/12 no deserto, de noite): valia "qualquer azul", mas a parte vazia da barra é transparente e a areia de noite
+        // é azulada ((28,47,75) por trás da barra, (80,130,199) do lado): com a barra em 36% ele lia 97–100% e a volta virava "Subiu de nível!" (28 em 2h30)
+        static bool IsXpPurple(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-            return b >= 50 && b >= g + 25 && b >= r;
+            return b >= 50 && b >= g + 20 && b >= r && r >= g + 12;
+        }
+        static bool IsXpRested(int c)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            return b >= 110 && b >= 2 * g && b >= 2 * r;
         }
 
         public static double PlayerMana(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue, 2, false); }
@@ -221,8 +228,17 @@ namespace NvsHunting
                 }
             }
             if (frame < (x1 - x0) / 8 * 0.6) return -1;
-            double v = BarFill(f, Ref.XpBarLeft, Ref.XpBarRight, Ref.XpBarY, IsXpFill);
-            if (v >= 0) return v;
+            // a cor do começo diz qual das duas é a barra agora; o cheio é uma faixa só: vai até o primeiro vão largo (o cenário que aparece mais adiante não conta)
+            Func<int, bool> fill = null;
+            for (int x = x0 - 2; x <= x0 + 3 && fill == null; x++)
+                for (int yy = y - 1; yy <= y && fill == null; yy++) { int c = f.Get(x, yy); fill = IsXpPurple(c) ? IsXpPurple : IsXpRested(c) ? IsXpRested : (Func<int, bool>)null; }
+            if (fill != null)
+            {
+                int last = x0, gap = Math.Max(4, f.L(16));
+                for (int x = x0; x <= x1 && x - last <= gap; x++)
+                    if (fill(f.Get(x, y - 1)) || fill(f.Get(x, y)) || fill(f.Get(x, y + 1))) last = x;
+                return Math.Min(1.0, (last - x0 + 1) / (double)(x1 - x0 + 1));
+            }
             // 4.54 (Regra 39): sem roxo no começo = nível recém-começado SÓ com a interface na tela; quando o WoW cai, a tela de entrada
             // tem bege na altura da moldura e virava "0%" → "Subiu de nível!" falso
             return PlayerHp(f) >= 0 || PlayerMana(f) >= 0 ? 0 : -1;
@@ -271,7 +287,11 @@ namespace NvsHunting
         static bool DebuffBorder(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-            if (b >= 110 && b > r + 30 && b > g + 20) return true;          // azul / roxo
+            // 4.66 (Regra 76): azul (0,94,189) = quase sem vermelho; roxo (118,4,169) = mais vermelho que verde. A regra antiga (só "mais azul que o
+            // resto") aceitava a areia da noite (62,89,125; em 62 milhões de pixels o vermelho nunca ficou abaixo de 0,31 do azul nem acima do verde):
+            // a caixa do 1º ícone começava 5 px antes, ou a fileira inteira virava uma borda só — a Corrupção estava no mob e ele tacava de novo
+            // (22/12: 0 vezes em 67 mobs à 01h, 40 em 103 depois que escureceu)
+            if (b >= 100 && b > r + 30 && b > g + 20 && (r < 0.27 * b || r > g + 20)) return true;
             if (r >= 120 && g < 0.35 * r && b < 0.45 * r) return true;     // vermelho
             if (g >= 100 && g > r * 1.6 && g > b * 1.6) return true;       // verde
             return false;

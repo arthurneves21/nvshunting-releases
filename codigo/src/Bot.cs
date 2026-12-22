@@ -760,7 +760,10 @@ namespace NvsHunting
             if ((levelLast < 0 || Math.Abs(v - levelLast) > 0.1) && (levelJump < 0 || Math.Abs(v - levelJump) > 0.05)) { levelJump = v; nextLevelRead = DateTime.Now.AddSeconds(1.5); return; }
             levelJump = -1;
             if (levelStart < 0) levelStart = v;
-            if (v < levelLast - 0.5) { levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!"); }
+            // 4.66 (Regra 72): subir de nível é a barra passar do fim para o começo; outra queda grande é leitura errada (a de agora ou a de antes):
+            // só acerta a conta do "sobe em"
+            if (levelLast >= 0.75 && v <= 0.25) { levelUps++; Log("Subiu de nível!", LogKind.Good); RaiseAlert("Subiu de nível!"); }
+            else if (v < levelLast - 0.1) levelStart += v - levelLast;
             levelLast = v; LevelFill = v;
             double progress = levelUps + v - levelStart, h = clock.Elapsed.TotalHours;   // 3.29: só o tempo desde o Iniciar (o nível começa a contar daqui)
             LevelEtaHours = progress > 0.004 && h > 0.05 ? (1 - v) / (progress / h) : double.NaN;
@@ -785,14 +788,16 @@ namespace NvsHunting
             nextCcScan = DateTime.Now.AddMilliseconds(200);
             Rectangle box;
             if (!Vision.FindLocBanner(f, out box)) { if (CcOn && (DateTime.Now - ccLoggedAt).TotalSeconds > 0.4) ccUntil = DateTime.Now; return; }
-            bool fresh = !CcOn;
-            if (fresh || DateTime.Now >= nextCcOcr)
+            // 4.66: não deu para ler o texto (o aviso ainda aparecendo; 4 em 171 desde 14/12) → lê de novo já na olhada seguinte, 0,2 s depois. Eram 0,6 s,
+            // e nesse tempo ele apertava tecla atordoado
+            bool fresh = !CcOn, blank = !fresh && ccKind == "";
+            if (fresh || blank || DateTime.Now >= nextCcOcr)
             {
                 nextCcOcr = DateTime.Now.AddMilliseconds(600);
                 double secs; string k = GameText.ReadLoc(f, box, out secs);
                 if (k.Length > 0 || fresh) ccKind = k;
                 ccUntil = DateTime.Now.AddSeconds(secs > 0 ? Math.Min(12, secs) + 0.2 : 0.8);
-                if (fresh)
+                if (fresh || blank && k.Length > 0)
                 {
                     ccLoggedAt = DateTime.Now;
                     string what = ccKind == "hard" ? "não consigo fazer nada — espero passar" : ccKind == "root" ? "preso no lugar — não ando, mas taco magia"
@@ -800,7 +805,9 @@ namespace NvsHunting
                     Log(CcText + (secs > 0 ? string.Format(" ({0:0.#} s)", secs) : "") + ": " + what, LogKind.Warn);
                 }
             }
-            else ccUntil = DateTime.Now > ccUntil ? DateTime.Now.AddMilliseconds(400) : ccUntil;   // o aviso continua na tela
+            // o aviso continua na tela. 4.66 (Regra 77; 22/12 03:34:54: 41 olhadas seguidas com o aviso e o bot "saiu" do atordoamento 3 vezes no meio): sem ler
+            // os segundos ele valia 0,8 s e só era renovado na leitura seguinte do texto (0,6 s) — uma olhada mais lenta e o bot apertava tecla atordoado
+            else ccUntil = Max(ccUntil, DateTime.Now.AddMilliseconds(800));
         }
 
         // Espera a perda de controle que impede esta tecla. loopKey = o 1 (ataque automático: só o atordoado impede).
@@ -1223,7 +1230,6 @@ namespace NvsHunting
             Log("Aprendizado: " + learn.Summary(), LogKind.Info);
 
             journal.Clear(); lootPending = 0; lootChatBase = null; tooFar.Clear();
-            LoadLearned();
             if (cfg.TurnCalibrated != DateTime.Now.ToString("yyyy-MM-dd")) CalibrateTurn();
             if (!WinOcr.Available) Log("OCR do Windows indisponível (" + WinOcr.Error + "): contagem de EXP desligada.", LogKind.Warn);
             // 1.86: farol de posição (addon NvsBeacon) — instala/atualiza sozinho na pasta do WoW aberto
@@ -3014,7 +3020,7 @@ namespace NvsHunting
                     if (!HostileAlive(f)) return;
                     WatchLoop(f);
                     if (LoopOn == true) { Log(SN(cfg.KeyLoop) + " está ligado (ícone girando)", LogKind.Good); return; }
-                    if (FacingError(f)) { Point? p = null; FixFacing(ref p, cfg.KeyLoop); break; }
+                    if (FacingError(f)) { Point? p = null; FixFacing(ref p, cfg.KeyLoop); if (LoopOn == true) return; break; }
                 }
             }
         }
@@ -3079,13 +3085,13 @@ namespace NvsHunting
             Key(k); lastSpellAt = DateTime.Now;
             int cast = CastMs(k);
             Log("Ataque: " + SN(k), LogKind.Action);
-            var end = DateTime.Now.AddMilliseconds(cast > 0 ? cast + 350 : 1700);
+            var end = DateTime.Now.AddMilliseconds(cast > 0 ? cast + 350 : 1700); int faced = 0;
             while (DateTime.Now < end)
             {
                 Wait(120); var g = Cap();
                 if (!HostileAlive(g)) return false;
                 string ek = ErrorKind(g);
-                if (ek == "frente") { Point? p = null; FixFacing(ref p, k); break; }
+                if (ek == "frente") { Point? p = null; if (++faced > 2 || !FixFacing(ref p, k)) break; end = lastSpellAt.AddMilliseconds(cast > 0 ? cast + 350 : 1700); continue; }
                 if (ek == "alcance") { if (DropIfOutOfRange(g, ek, null)) return false; break; }
             }
             return true;
@@ -3198,8 +3204,8 @@ namespace NvsHunting
                 // 3.29 (09/12: "está tacando Corrupção duas vezes, a tecla 4"): a Corrupção tem 2 s de conjuração e a espera
                 // pelo ícone era 1,6 s — ele achava que não pegou e apertava de novo no meio do cast. Agora espera pelo
                 // menos o tempo de conjurar (lido do jogo) + 0,9 s.
-                int castMs = CastMs(key);
-                var end = DateTime.Now.AddMilliseconds(Math.Max(castMs > 0 ? castMs + 900 : 0, first ? Math.Max(700, cfg.OpenerDelayMs) : Math.Max(700, cfg.SecondDelayMs)));
+                int castMs = CastMs(key), waitMs = Math.Max(castMs > 0 ? castMs + 900 : 0, first ? Math.Max(700, cfg.OpenerDelayMs) : Math.Max(700, cfg.SecondDelayMs)), faced = 0;
+                var end = DateTime.Now.AddMilliseconds(waitMs);
                 // 4.22 (regra 2): nunca julga "não pegou" antes da espera entre magias (GCD) deste aperto acabar
                 var gcdEnd = pressAt.AddMilliseconds(GcdMs);
                 end = Max(end, gcdEnd);
@@ -3224,7 +3230,15 @@ namespace NvsHunting
                     }
                     string ek = ErrorKind(f);
                     if (ek == "alcance") { if (DropIfOutOfRange(f, ek, null)) return false; retry = true; break; }
-                    if (ek == "frente") { Point? p = null; FixFacing(ref p, key); retry = true; break; }
+                    if (ek == "frente")
+                    {
+                        Point? p = null;
+                        if (++faced > 2 || !FixFacing(ref p, key)) { retry = true; break; }
+                        // 4.66: o FixFacing já apertou de novo, virado — espera o ícone desse aperto em vez de apertar mais uma vez
+                        pressAt = lastSpellAt; gcdEnd = pressAt.AddMilliseconds(GcdMs);
+                        end = Max(pressAt.AddMilliseconds(waitMs), gcdEnd); hardEnd = pressAt.AddMilliseconds((castMs > 0 ? castMs : 1500) + 3500);
+                        continue;
+                    }
                     if (ek == "outro")
                     {
                         // 4.22 (regra 2, vídeo de 17/12: ~27 vezes "O feitiço ainda não está pronto" → largava a conferência,
@@ -3306,7 +3320,10 @@ namespace NvsHunting
             return false;
         }
 
-        DateTime lastFaceAt = DateTime.MinValue;
+        // última vez que virei (ou procurei) o mob; por 2,5 s o aviso vermelho que já estava na tela não vale (errMuteUntil). 4.66: depois de virar por causa
+        // de uma recusa, PressFacing diz até quando exatamente.
+        DateTime lastFaceVal = DateTime.MinValue, errMuteUntil = DateTime.MinValue;
+        DateTime lastFaceAt { get { return lastFaceVal; } set { lastFaceVal = value; errMuteUntil = value == DateTime.MinValue ? value : value.AddSeconds(2.5); } }
 
         // 3.64 (pedido de 11/12 18:07: "por que já não vira para o mob assim que localizar ele? evita tentar tacar algo e não
         // pegar" — no vídeo das 16:54: 18× "Ataque de novo (não pegou)", 4× "O alvo precisa estar à sua frente"): antes da
@@ -3339,19 +3356,7 @@ namespace NvsHunting
 
         // "O alvo precisa estar à sua frente": a barra do mob pode estar no meio da tela e mesmo assim
         // o mob estar atrás/do lado do personagem (colado nele, ou câmera girada). Então gira com Q/E
-        // em ângulos diferentes e, em cada um, aperta o ataque e espera a mensagem vermelha sumir.
-        // Os ângulos que já resolveram antes são tentados primeiro (o bot "aprende" com o que funciona).
-        readonly Dictionary<int, int> facingWins = new Dictionary<int, int>();
-
-        void LoadLearned()
-        {
-            facingWins.Clear();
-            foreach (var part in (cfg.FacingWins ?? "").Split(','))
-            {
-                var kv = part.Split(':'); int d, w;
-                if (kv.Length == 2 && int.TryParse(kv[0], out d) && int.TryParse(kv[1], out w)) facingWins[d] = w;
-            }
-        }
+        // em ângulos diferentes e, em cada um, aperta o ataque e vê se o WoW aceita (PressFacing).
 
         // Mede a velocidade real do giro (Q/E) pelo minimapa, que gira junto com o personagem.
         // Dois pulsos (250 e 500 ms) para descontar o atraso de cada tecla. Volta para a mesma direção no fim.
@@ -3398,23 +3403,18 @@ namespace NvsHunting
                 {
                     Log("Mob no meio da tela — de frente", LogKind.Good);
                     centerOkAt = DateTime.Now;
-                    // 3.75: com a varinha já ligada, apertar o 1 de novo a desliga — reinicio (desliga/liga) para o WoW testar a frente agora
-                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey); else { Key(cfg.KeyLoop); Wait(150); Key(cfg.KeyLoop); }
-                    Wait(250);
-                    if (FacingOk()) return true;
+                    if (PressFacing(attackKey)) return true;
                     // 3.75: no meio da tela e o WoW ainda reclama = o mob está nas costas (entre a câmera e eu) → meia-volta
                     if (HostileAlive(Cap()))
                     {
                         Log("Mob no meio da tela mas o WoW diz que não estou de frente — ele está nas minhas costas: meia-volta (180°)", LogKind.Action);
                         TurnMs((int)Math.Round(180 / cfg.TurnDegPerSec * 1000));
-                        if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey); else { Key(cfg.KeyLoop); Wait(150); Key(cfg.KeyLoop); }
-                        if (FacingOk()) { Log("De frente pro mob (180°)", LogKind.Good); return true; }
+                        if (PressFacing(attackKey)) { LogFaced(" (180°)"); return true; }
                         TurnMs(-(int)Math.Round(180 / cfg.TurnDegPerSec * 1000));
                     }
                     // centralizado mas o WoW ainda reclama: o mob está muito perto/encostado — chega um passinho para trás
                     Hold("S", 250);
-                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
-                    return FacingOk();
+                    return PressFacing(attackKey);
                 }
                 int dir = dx > 0 ? 1 : -1;
                 if (lastDx != int.MaxValue && Math.Sign(lastDx) == dir && Math.Abs(dx) > Math.Abs(lastDx) * 0.6)
@@ -3438,8 +3438,10 @@ namespace NvsHunting
         DateTime lastFixFacing = DateTime.MinValue;
         DateTime centerLiesUntil = DateTime.MinValue;
         DateTime centerOkAt = DateTime.MinValue;   // 3.74: última vez que "mob no meio da tela" foi aceito como de frente
-        void FixFacing(ref Point? plate, string attackKey)
+        // true = virado e a tecla já foi apertada de novo (ou o mob acabou); false = nenhum lado serviu.
+        bool FixFacing(ref Point? plate, string attackKey)
         {
+            faceErrEnd = DateTime.Now.AddMilliseconds(ErrorShowMs);
             // 3.39 (09/12 22:17: "O alvo precisa estar à sua frente" 4x com o mob no meio da tela): a câmera não está atrás do
             // personagem — o meio da tela não é a frente dele. Na 2ª vez seguida, ajeita a câmera antes de virar.
             if ((DateTime.Now - lastFixFacing).TotalSeconds < 15) CameraReset();
@@ -3466,11 +3468,11 @@ namespace NvsHunting
             if (behind) Log("O mob já está no meio da tela e o WoW diz que não estou de frente — ele está nas minhas costas", LogKind.Info);
             bool noPlate = centerLied || behind;
             if (noPlate) tp = null;
-            if (tp != null && SideTurn(f, tp, attackKey)) return;
+            if (tp != null && SideTurn(f, tp, attackKey)) return true;
             f = Cap(); tp = noPlate ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             // 1.83: gira EM MALHA FECHADA pela plaquinha do alvo — vira, olha de novo, vira mais — até ela ficar no meio
             // da tela (antes: um giro calculado só, que ficava curto: "ele gira pouco para bater o 1").
-            if (tp != null && CenterOnTarget(attackKey)) return;
+            if (tp != null && CenterOnTarget(attackKey)) return true;
             f = Cap(); tp = noPlate ? null : Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             if (tp != null && Math.Abs(tp.FullCx - f.W / 2) > f.W * 0.03)
             {
@@ -3481,47 +3483,37 @@ namespace NvsHunting
                 int deg0 = (int)Math.Round(Math.Abs(ms) * cfg.TurnDegPerSec / 1000);
                 Log("Virando " + (dir > 0 ? "para a direita (E) " : "para a esquerda (Q) ") + deg0 + "° — mob de lado", LogKind.Action);
                 TurnMs(ms); sideTurned = deg0 * dir;
-                if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
-                if (FacingOk()) { Log("De frente pro mob", LogKind.Good); return; }
+                if (PressFacing(attackKey)) { LogFaced(""); return true; }
                 for (int i = 0; i < 2; i++)
                 {
-                    if (!HostileAlive(Cap())) return;
+                    if (!HostileAlive(Cap())) return true;
                     Log("Ainda não — mais 60° " + (dir > 0 ? "(E)" : "(Q)"), LogKind.Action);
                     TurnMs(dir * (int)Math.Round(60 / cfg.TurnDegPerSec * 1000)); sideTurned += 60 * dir;
-                    if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
-                    if (FacingOk()) { Log("De frente pro mob", LogKind.Good); return; }
+                    if (PressFacing(attackKey)) { LogFaced(""); return true; }
                 }
             }
+            // 3.75 (12/12 16:14: "ele passou pelo mob, o mob o seguiu, bateu, e ele não virou para trás"). 4.66 (Regra 71): 180° SEMPRE primeiro — o WoW aceita
+            // tudo o que está na metade da frente, então quem foi recusado está na de trás e a meia-volta o põe na da frente; 90° e -90° servem para quem está
+            // bem na divisa. A ordem "pelos que já deram certo" punha -45° na frente: ganhava sempre porque o aviso some sozinho, não porque o WoW aceitou.
             var tries = new List<int> { 180, 90, -90, 45, -45, 135, -135 };
-            tries.Sort((a, b) => Wins(b).CompareTo(Wins(a)));         // os que já deram certo primeiro
-            // 3.75 (12/12 16:14: "ele passou pelo mob, o mob o seguiu, bateu, e ele não virou para trás"): mob colado nas COSTAS
-            // fica entre a câmera e o personagem — a plaquinha aparece no MEIO da tela. Plaquinha no meio + WoW dizendo
-            // "precisa estar à sua frente" = mob atrás → 180° primeiro.
-            if (noPlate || (DateTime.Now - centerOkAt).TotalSeconds < 12) { tries.Remove(180); tries.Insert(0, 180); }
             if (behind) tries.Insert(1, 0);   // 4.65: em 2 das 36 vezes a recusa foi só de um instante e o rumo já estava certo — a meia-volta não serviu: volta a ele
             int stepPer45 = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
             int cur = 0;
             if (sideTurned != 0) { TurnMs(-(int)Math.Round(sideTurned / cfg.TurnDegPerSec * 1000)); }   // volta ao rumo inicial antes da lista
             foreach (int deg in tries)
             {
-                if (!HostileAlive(Cap())) return;
+                var g = Cap(); if (!HostileAlive(g)) return true;
+                UseStoneIfLow(Vision.PlayerHp(g));   // 4.66: são até 8 lados — a vida não pode acabar no meio
                 int delta = deg - cur;
                 Log("Não estou de frente — girando " + (delta > 0 ? "E (direita) " : "Q (esquerda) ") + Math.Abs(delta) + "°", LogKind.Action);
                 TurnMs(delta / 45 * stepPer45);
                 cur = deg;
-                if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
-                if (FacingOk())
-                {
-                    int w; facingWins.TryGetValue(deg, out w); if (deg != 0) facingWins[deg] = w + 1;
-                    cfg.FacingWins = string.Join(",", facingWins.Select(kv => kv.Key + ":" + kv.Value).ToArray()); cfg.Save();
-                    Log("De frente pro mob (" + deg + "°)", LogKind.Good);
-                    lastFaceAt = DateTime.Now;
-                    return;
-                }
+                if (PressFacing(attackKey)) { LogFaced(" (" + deg + "°)"); return true; }
             }
             Log("Tentei todos os lados e o WoW continua dizendo que não estou de frente", LogKind.Warn);
             Shot("de_frente_falhou");
             lastFaceAt = DateTime.Now;
+            return false;
         }
 
         // Onde o mob está em volta do personagem, pela tela: corpo do mob ≈ plaquinha + PlateBodyDy. Se o corpo está na altura
@@ -3542,46 +3534,72 @@ namespace NvsHunting
             if (deg == 0) return false;
             int dir = Math.Sign(deg);
             Log(string.Format("Mob {0} — girando {1}° {2}", Math.Abs(deg) >= 135 ? "atrás de mim" : "do meu lado", Math.Abs(deg), dir > 0 ? "para a direita (E)" : "para a esquerda (Q)"), LogKind.Action);
+            // 4.66: recusado antes E depois de virar 90° (ou 135°) para um lado = o mob está um pouco além das costas; 90° a mais, para o mesmo lado, o põem sempre
+            // na metade da frente (eram dois passos de 30°, que nunca chegaram a rodar: a conferência antiga aceitava qualquer lado)
             int turned = 0;
-            foreach (int step in new[] { Math.Abs(deg), 30, 30 })
+            foreach (int step in new[] { Math.Abs(deg), 90 })
             {
                 if (!HostileAlive(Cap())) return true;
                 TurnMs(dir * (int)Math.Round(step / cfg.TurnDegPerSec * 1000)); turned += step;
-                if (attackKey != cfg.KeyLoop || LoopOn != true) Key(attackKey);
-                if (FacingOk()) { Log("De frente pro mob (" + turned + "°)", LogKind.Good); lastFaceAt = DateTime.Now; return true; }
-                if (step == Math.Abs(deg)) Log("Ainda não — mais 30° " + (dir > 0 ? "(E)" : "(Q)"), LogKind.Action);
+                if (PressFacing(attackKey)) { LogFaced(" (" + turned + "°)"); return true; }
+                if (turned == Math.Abs(deg)) Log("Ainda não — mais 90° " + (dir > 0 ? "(E)" : "(Q)"), LogKind.Action);
             }
             TurnMs(-dir * (int)Math.Round(turned / cfg.TurnDegPerSec * 1000));   // volta e deixa o resto tentar
             return false;
         }
 
-        int Wins(int deg) { int w; return facingWins.TryGetValue(deg, out w) ? w : 0; }
+        // 4.66 (Regra 71). Medido no vídeo de 17/12 (45 recusas): o aviso vermelho fica 2,05 s na tela (de 2,00 a 2,10) e some de uma vez; recusado de novo,
+        // a conta recomeça. A conferência antiga esperava ele sumir e ficar 1,5 s fora — como ele some sozinho, todo lado "servia" (594 de 594 viradas de 14
+        // a 21/12) — e nesses ~3,5 s o bot não via mais nada. Com a varinha nem apertava: a recusa a DESLIGA, e o mob só perdia a vida dos debuffs (3,9% por
+        // segundo; com ela, 5,8%). Com o Drenar Vida, voltava para a luta no meio do canal e apertava de novo, cortando o último segundo dele.
+        const int ErrorShowMs = 2200;                      // 2,05 s + folga
+        DateTime faceErrEnd = DateTime.MinValue;           // até quando o aviso da última recusa ainda pode estar na tela
+        bool faceSure;                                     // o WoW aceitou (visto na tela), não só "ainda não recusou"
 
-        // Depois de virar e atacar: deu certo se a mensagem vermelha some e não volta por ~2 s.
-        bool FacingOk()
+        // Já virado: aperta de novo e diz se serviu. Conjurando ou canalizando = aceitou. Aviso que volta depois de sumir, ou que passa da hora de sumir =
+        // recusou. Sem aviso por 0,6 s = aceitou (a recusa chega 0,2 a 0,4 s depois do aperto em 85% das vezes). Com o aviso de antes ainda na tela: canal
+        // sem a barra em 0,9 s = recusou; nas outras teclas não dá para saber — devolve true, e a luta confere assim que ele tiver de sumir (errMuteUntil).
+        bool PressFacing(string key)
         {
-            var end = DateTime.Now.AddSeconds(5);
-            DateTime clearSince = DateTime.MinValue;
-            while (DateTime.Now < end)
+            Func<string, bool> same = k => !string.IsNullOrEmpty(k) && string.Equals(k, key, StringComparison.OrdinalIgnoreCase);
+            bool loop = same(cfg.KeyLoop), channel = castBarSeen && (same(cfg.KeyChannel) || same(cfg.KeyDrainLife) || same(cfg.KeyDrainSoul));
+            int limit = channel ? 900 : 600, again = 0; bool off = false;
+            if (loop) loopActiveAt = DateTime.MinValue;    // desligada pela recusa: em 176 de 183 vezes o aperto seguinte a ligou
+            Key(key); lastSpellAt = DateTime.Now;
+            while (true)
             {
-                Wait(150);
-                var f = Cap();
-                if (!HostileAlive(f)) return true;
-                if (Vision.ErrorText(f)) clearSince = DateTime.MinValue;
-                else
+                Wait(60);
+                var f = Cap(); double ms = (DateTime.Now - lastSpellAt).TotalMilliseconds;
+                if (!HostileAlive(f)) return Faced(false, true);
+                if (loop) WatchLoop(f); else if (Vision.Casting(f)) return Faced(off, true);
+                bool err = Vision.ErrorText(f); if (!err) off = true;
+                if (!err || !off && DateTime.Now < faceErrEnd)   // nenhum aviso novo
                 {
-                    if (clearSince == DateTime.MinValue) clearSince = DateTime.Now;
-                    if ((DateTime.Now - clearSince).TotalSeconds >= 1.5) return true;
+                    if (ms < limit) continue;
+                    // a varinha não girou: ela estava ligada e o aperto a desligou (ou ele se perdeu) — aperta mais uma vez
+                    if (loop && LoopOn == false && again++ == 0) { Key(key); lastSpellAt = DateTime.Now; continue; }
+                    if (!err) return Faced(true, true);
+                    if (!channel) return Faced(false, false);
                 }
+                string m = WinOcr.Available ? GameText.ReadErrorText(f).ToLowerInvariant() : "";
+                if (m.Length > 0 && !m.Contains("frente") && !m.Contains("olhando") && !m.Contains("virad"))
+                {
+                    // recusado por outro motivo (a varinha no meio de um tiro, longe…): não diz nada do lado
+                    if (m.Contains("pronto") && again++ < 2) { Key(key); lastSpellAt = DateTime.Now; off = false; faceErrEnd = DateTime.Now.AddMilliseconds(ErrorShowMs); continue; }
+                    return Faced(true, true);
+                }
+                faceErrEnd = DateTime.Now.AddMilliseconds(ErrorShowMs);
+                return false;
             }
-            return false;
         }
+        bool Faced(bool clean, bool sure) { lastFaceAt = DateTime.Now; errMuteUntil = clean ? DateTime.MinValue : faceErrEnd; faceSure = sure; return true; }
+        void LogFaced(string deg) { Log(faceSure ? "De frente pro mob" + deg : "Virei para o mob" + deg + " e apertei de novo — o aviso de antes ainda está na tela", faceSure ? LogKind.Good : LogKind.Info); }
 
         // Red WoW message about facing ("...de frente...") → turn with Q/E. Other errors (alcance, pronto) are not about facing.
         // Mensagem vermelha do WoW: "frente" (virar), "alcance" (longe), "outro" ou "" (nenhuma).
         string ErrorKind(Frame f)
         {
-            if ((DateTime.Now - lastFaceAt).TotalSeconds < 2.5) return "";   // a mensagem fica alguns segundos na tela
+            if (DateTime.Now < errMuteUntil) return "";   // ainda é o aviso de antes
             if (!Vision.ErrorText(f)) return "";
             if (!WinOcr.Available) return "frente";
             string msg = GameText.ReadErrorText(f);
@@ -3881,7 +3899,7 @@ namespace NvsHunting
             { double m0 = Vision.PlayerMana(CapNow()); manaOut = m0 >= 0 && m0 < 0.10; if (manaOut) Log(string.Format("Luta começando com {0:0}% de mana — só o {1} até passar de 10%", m0 * 100, cfg.KeyLoop), LogKind.Warn); }
             dangerNow = false; dangerLogged = false; meHistF.Clear(); mobHistF.Clear(); attackers = 0; TtdSec = float.NaN; TtkSec = float.NaN; Risk = 0;
             lastResortDone = false; resortRetry = false; resortTries = 0;
-            int iter = 0; Frame seen = null;
+            int iter = 0; Frame seen = null; var aliveAt = start;
             while (true)
             {
                 var f = CapNow(); if (f == seen) f = Cap(); seen = f;   // 4.61: "2 leituras seguidas" aqui são sempre 2 imagens diferentes
@@ -3911,7 +3929,7 @@ namespace NvsHunting
                 if (iter++ % 3 == 0) { var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget); if (tp != null) plate = new Point(tp.FullCx, tp.Cy); }
                 if (hp > 0)
                 {
-                    goneCount = 0; frameSeen = true;
+                    goneCount = 0; frameSeen = true; aliveAt = DateTime.Now;
                     // 3.37 (print de 09/12 21:37: 2 mobs, largou um com 25% e foi bater no de vida cheia): mob não cura 25% de
                     // uma vez — se a vida do alvo PULA para cima, o alvo mudou (Medo/Sedução no 2º, clique, TAB do WoW).
                     // Volta ao mob machucado com o "último alvo" (G) e confere; se não der, segue no que está.
@@ -3994,6 +4012,7 @@ namespace NvsHunting
                 }
                 else if (++goneCount >= 2)
                 {
+                    if (targetDroppedAt > aliveAt) return;   // 4.66: fui eu que larguei (longe, com outro me batendo): sem esperar 3 s pelo EXP de um mob que não morreu
                     bool frame = Vision.TargetFramePresent(f);
                     // 3.83 (pedido de 14/12: "com 2 mobs ele para de matar quando a barra da vida do mob quase some, não finaliza e
                     // vai para o outro"; 13/12 07:27:36: mob a 8%, a barra fina não foi lida → "Mob morto!", sem EXP, e foi para o
@@ -5249,7 +5268,7 @@ namespace NvsHunting
         {
             var start = DateTime.Now; var pressedAt = lastSpellAt; int again = 0;
             double lastT = 2, best = -1; var lastProgress = DateTime.Now; var nextDebuffCheck = DateTime.Now.AddSeconds(1);
-            bool barOn = false; DateTime barOffSince = DateTime.MinValue;
+            bool barOn = false; DateTime barOffSince = DateTime.MinValue; int faced = 0;
             while ((DateTime.Now - start).TotalSeconds < (castBarSeen ? 9 : 5.6))
             {
                 Wait(100);
@@ -5279,10 +5298,17 @@ namespace NvsHunting
                 // pedra primeiro. 4.62 (Regra 62): menos com ela em recarga — a luta não aperta, e o canal era largado e recomeçado a cada ~1,8 s até a
                 // recarga acabar: metade da cura e o dobro da mana, justo com a vida abaixo do limite da pedra
                 if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext && !StoneCooling(g)) return false;
-                if (Vision.ErrorText(g) && (DateTime.Now - start).TotalMilliseconds > 400)
+                if (!barOn && Vision.ErrorText(g) && (DateTime.Now - pressedAt).TotalMilliseconds > 300)   // 4.66: canalizando, aviso nenhum é deste canal; e era 650 ms depois do aperto
                 {
                     string ek = ErrorKind(g);
-                    if (ek == "frente") { Point? p = null; FixFacing(ref p, key); return false; }
+                    if (ek == "frente")
+                    {
+                        Point? p = null;
+                        if (++faced > 2 || !FixFacing(ref p, key)) return false;
+                        // 4.66: já apertou de novo, virado: acompanha este canal até o fim (antes voltava para a luta, que apertava outra vez e o cortava)
+                        start = lastProgress = DateTime.Now; pressedAt = lastSpellAt; again = 0; nextDebuffCheck = DateTime.Now.AddSeconds(1);
+                        continue;
+                    }
                     if (ek == "alcance") { DropIfOutOfRange(g, ek, null); return false; }
                 }
                 if (!barOn) PressAgain(key, pressedAt, ref again);
@@ -5361,7 +5387,7 @@ namespace NvsHunting
             WaitGcd();
             Key(cfg.KeyDrainSoul); lastSpellAt = DateTime.Now;
             var pressedAt = lastSpellAt; int again = 0; bool barOn = false;   // 4.54 (Regra 38): recusado pelo tiro da varinha → aperta de novo
-            var end = DateTime.Now.AddSeconds(12);
+            var end = DateTime.Now.AddSeconds(12); int faced = 0;
             double last = 2; var lastDrop = DateTime.Now;
             while (DateTime.Now < end)
             {
@@ -5371,6 +5397,12 @@ namespace NvsHunting
                 if (Vision.ChannelBar(g) >= 0) barOn = true;
                 // morreu canalizando (o kill conta no laço da luta). 4.54: sem o canal ter começado, o mob morreu da varinha — não conta fragmento
                 if (t <= 0) { if (barOn || !castBarSeen) { killsSinceSoul = -1; SoulsDrained++; if (Shards >= 0) Shards++; } lastDrainAt = DateTime.Now; return; }
+                if (!barOn && Vision.ErrorText(g) && ErrorKind(g) == "frente")   // 4.66: aqui ele não olhava o aviso — recusado, apertava 3 vezes de costas e esperava 4 s
+                {
+                    Point? p = null;
+                    if (++faced > 2 || !FixFacing(ref p, cfg.KeyDrainSoul)) break;
+                    pressedAt = lastSpellAt; again = 0; lastDrop = DateTime.Now; continue;
+                }
                 if (!barOn) PressAgain(cfg.KeyDrainSoul, pressedAt, ref again);
                 if (t < last - 0.004) { last = t; lastDrop = DateTime.Now; }
                 DeathRisk(g, t);   // 3.24: o risco continua sendo medido durante o canal
@@ -5611,9 +5643,14 @@ namespace NvsHunting
             int n = GameText.ReadFloatXp(f), usual = 0;
             if (n <= 0) return 0;
             lock (recentGains) if (recentGains.Count > 0) usual = recentGains.OrderBy(x => x).ElementAt(recentGains.Count / 2);
-            if (usual == 0 || (n >= usual * 0.45 && n <= usual * 2.6) || n == xpDoubt) { xpDoubt = 0; return n; }
-            xpDoubt = n; return 0;
+            if (usual == 0 || UsualXp(n, usual)) { xpDoubt = 0; return n; }
+            if (n != xpDoubt) { xpDoubt = n; return 0; }
+            xpDoubt = 0;
+            // 4.66 (Regra 74; 22/12 02:23:36: "+2050 EXP", eram 205): o número errado também pode vir duas vezes seguidas — a linha do chat desempata
+            var l = GameText.ReadXpLines(f); int c = l.Count > 0 ? GameText.ParseXp(l[l.Count - 1]) : 0;
+            return c > 0 && UsualXp(c, usual) ? c : n;
         }
+        static bool UsualXp(int n, int usual) { return n >= usual * 0.45 && n <= usual * 2.6; }
 
         // 1.80: rede de segurança pelo "EXP: 139" roxo que sobe do mob morto (print do usuário de 06/12).
         // A cada volta do laço: se esse texto aparece e nenhum kill foi contado nos últimos 6 s, o mob morreu sem o bot
@@ -5893,6 +5930,18 @@ namespace NvsHunting
             return anyMove ? 2 : 0;
         }
 
+        // 4.66 (Regra 73; caçadas de 21 e 22/12): o "Observador Silicouro" atordoa por 6 s, e atordoado o WoW não faz nada com o F. Em 14 deles os dois F
+        // saíram durante o atordoamento e 10 corpos ficaram sem loot (esse mob, sem atordoamento, já vem vazio em 46% das vezes). Agora o F espera passar:
+        // duas olhadas seguidas sem o aviso.
+        void FreeForLoot()
+        {
+            if (!HardCc) return;
+            var limit = DateTime.Now.AddSeconds(9); string was = Step; int free = 0;
+            Step = "Atordoado — espero passar para pegar o loot";
+            while (free < 2 && DateTime.Now < limit && !MustFightNow) { Wait(150); Cap(); free = HardCc ? 0 : free + 1; }
+            Step = was;
+        }
+
         // Aperta F e acompanha a caminhada do "Mover por clique": devolve quantos ms andou.
         // Bug de 05/12 (o usuário viu): andar era medido pelas coordenadas, que só mudam a cada vários passos —
         // o bot achava que o personagem tinha parado e começava a VOLTAR no meio do caminho, sem pegar o loot.
@@ -5901,6 +5950,7 @@ namespace NvsHunting
         int ClickWalk(out bool got, out bool moved)
         {
             got = false; moved = false;
+            FreeForLoot(); if (MustFightNow) return 0;
             var a = Cap(); Wait(150); var b = Cap();
             double noise = Vision.SceneDiff(a, b);
             double thr = Math.Max(noise * 2.2, noise + 1.5);   // cena escura andando dá ~2,5-4 (medido nos prints)

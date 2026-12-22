@@ -21,9 +21,11 @@ namespace NvsHunting
         public static readonly List<ushort> Teclas = new List<ushort>();
         public static Frame Tela() { return Fonte == null ? null : Fonte(); }
         public static int Cliques;   // botão esquerdo
+        public static Action<ushort, bool> Ao;   // quem quer saber de cada tecla que desce (true) e sobe
         public static void Tecla(Native.INPUT i)
         {
             if (i.type == 1 && (i.U.ki.dwFlags & 2) == 0) lock (Teclas) Teclas.Add(i.U.ki.wScan);
+            var ao = Ao; if (ao != null && i.type == 1) ao(i.U.ki.wScan, (i.U.ki.dwFlags & 2) == 0);
             if (i.type == 0 && (i.U.mi.dwFlags & 2) != 0) Interlocked.Increment(ref Cliques);
         }
         public static bool Apertou(string k) { lock (Teclas) return Teclas.Contains((ushort)(Input.Scan(k) & 0xFF)); }
@@ -64,6 +66,9 @@ namespace NvsHunting
                     case "descanso": Descanso(); break;
                     case "chat": Chat(); break;
                     case "combate": Combate(); break;
+                    case "virar": Virar(false); break;
+                    case "virar2": Virar(true); break;
+                    case "loot": Atordoado(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -187,6 +192,15 @@ namespace NvsHunting
                 var ps = Path.Combine(pasta, "areia_sem_alvo.png");
                 if (!File.Exists(ps)) Ok(false, "falta o quadro areia_sem_alvo (print de 21/12)");
                 else if (mNum != null) Ok(!Vision.TargetFramePresent(Abrir(ps)), "areia_sem_alvo: a areia virou quadro do alvo");
+            }
+            // 4.66 (Regras 72, 75 e 76): de noite no deserto a areia fica azul. Fotos da tela dele de 22/12: barra de EXP, ícones no mob e linhas de EXP do chat
+            foreach (var t in new[] { new { n = "noite_barra", exp = 0.366, icones = "", chat = "183,161" }, new { n = "noite_icones", exp = 0.382, icones = "1186 1210 1234", chat = "183,141" },
+                                      new { n = "noite_areia_clara", exp = 0.378, icones = "1186 1210 1234", chat = "183,183" }, new { n = "noite_chat", exp = 0.375, icones = "", chat = "183,161,183" } })
+            {
+                var pn = Path.Combine(pasta, t.n + ".png"); if (!File.Exists(pn)) { Ok(false, "falta o quadro " + t.n + " (foto de 22/12)"); continue; }
+                var fn = Abrir(pn); double xp = Vision.XpLevelFill(fn); Ok(Math.Abs(xp - t.exp) < 0.01, t.n + ": barra de EXP " + Txt(xp) + " (na tela " + Txt(t.exp) + ")");
+                string ic = string.Join(" ", Vision.TargetDebuffBoxes(fn).Select(r => r.X.ToString()).ToArray()); Ok(ic == t.icones, t.n + ": ícones no mob em \"" + ic + "\" (na tela \"" + t.icones + "\")");
+                if (WinOcr.Available) { string ch = string.Join(",", GameText.ReadXpLines(fn).Select(x => GameText.ParseXp(x).ToString()).ToArray()); Ok(ch == t.chat, t.n + ": EXP no chat " + ch + " (na tela " + t.chat + ")"); }
             }
             foreach (var l in limites) if (!vistos.Contains(l)) Console.WriteLine("  consertado (tire de limites.txt): " + l);
             Console.WriteLine("  limites conhecidos: " + vistos.Count);
@@ -385,6 +399,7 @@ namespace NvsHunting
             // 4.54 (Regra 39): "Subiu de nível!" só com a barra de EXP zerada em 2 leituras E a interface na tela (o WoW caindo não vale)
             var mNivel = typeof(Bot).GetMethod("TrackLevel", BF);
             {
+                bool noite = false, descansado = false;
                 Func<bool, double, bool, Frame> pinta2 = (semInterface, exp, brilho) =>
                 {
                     using (var bm = new Bitmap(Path.Combine(dados, "quadros", "debuffs_areia.png")))
@@ -394,13 +409,20 @@ namespace NvsHunting
                             g.FillRectangle(br, 376, 934, 610, 9); if (semInterface) g.FillRectangle(br, 600, 840, 720, 88);
                             using (var ro = new SolidBrush(Color.FromArgb(80, 42, 112))) g.FillRectangle(ro, 383, 934, (int)(592 * exp), 7);
                             if (brilho) using (var az = new SolidBrush(Color.FromArgb(120, 150, 230))) g.FillRectangle(az, 890, 938, 12, 4);
+                            if (noite)   // cores medidas na tela dele em 22/12, 03:22: a areia azulada atrás da parte vazia da barra e do lado dela
+                            {
+                                int fim = 384 + (int)(592 * exp);
+                                using (var az = new SolidBrush(Color.FromArgb(28, 47, 75))) g.FillRectangle(az, fim, 934, 976 - fim, 9);
+                                using (var az = new SolidBrush(Color.FromArgb(80, 130, 199))) { g.FillRectangle(az, 976, 925, 10, 24); g.FillRectangle(az, 374, 925, 9, 24); }
+                                using (var az = new SolidBrush(Color.FromArgb(68, 95, 207))) if (descansado) g.FillRectangle(az, 383, 934, (int)(592 * exp), 7);
+                            }
                         }
                         return Frame.FromBitmap(bm, 0, 0);
                     }
                 };
                 Func<bool, Frame> pinta = semInterface => pinta2(semInterface, 0, false);
-                var cheia = Abrir(Path.Combine(dados, "quadros", "debuffs_areia.png")); var zerada = pinta(false); var caiu = pinta(true);
-                Ok(Vision.XpLevelFill(cheia) > 0.5 && Vision.XpLevelFill(zerada) == 0 && Vision.PlayerHp(zerada) > 0, "nível: os quadros do teste não servem (" + Txt(Vision.XpLevelFill(cheia)) + ", " + Txt(Vision.XpLevelFill(zerada)) + ")");
+                var cheia = pinta2(false, 0.97, false); var zerada = pinta(false); var caiu = pinta(true);
+                Ok(Math.Abs(Vision.XpLevelFill(cheia) - 0.97) < 0.01 && Vision.XpLevelFill(zerada) == 0 && Vision.PlayerHp(zerada) > 0, "nível: os quadros do teste não servem (" + Txt(Vision.XpLevelFill(cheia)) + ", " + Txt(Vision.XpLevelFill(zerada)) + ")");
                 Ok(Vision.XpLevelFill(caiu) < 0, "sem a interface na tela a barra de EXP deu " + Txt(Vision.XpLevelFill(caiu)));
                 Func<Frame[], int> niveis = quadrosN =>
                 {
@@ -413,11 +435,19 @@ namespace NvsHunting
                 Ok(niveis(new[] { cheia, cheia, zerada, zerada, zerada }) == 1, "subiu de nível de verdade e não contou 1 vez");
                 // 4.60 (Regra 56): 21/12 21:40:09, com a barra em ~6% — um brilho azulado lá na frente vale como fim da barra por uma leitura
                 var pouca = pinta2(false, 0.06, false); var brilho6 = pinta2(false, 0.06, true); double p6 = Vision.XpLevelFill(pouca);
-                Ok(Math.Abs(p6 - 0.06) < 0.01 && Vision.XpLevelFill(brilho6) > 0.8, "nível: os quadros do brilho não servem (" + Txt(p6) + ", " + Txt(Vision.XpLevelFill(brilho6)) + ")");
+                Ok(Math.Abs(p6 - 0.06) < 0.01 && Math.Abs(Vision.XpLevelFill(brilho6) - p6) < 0.005, "um brilho azulado lá na frente contou como barra de EXP (" + Txt(p6) + ", " + Txt(Vision.XpLevelFill(brilho6)) + ")");
+                brilho6 = cheia;   // e uma leitura alta errada, venha de onde vier, não pode contar
                 int nb = niveis(new[] { pouca, pouca, brilho6, pouca, pouca, pouca }); Ok(nb == 0 && Math.Abs(b.LevelFill - p6) < 0.005, "um brilho na barra de EXP virou nível novo (" + nb + "×)");
                 nb = niveis(new[] { pouca, pouca, brilho6 }); Ok(nb == 0 && Math.Abs(b.LevelFill - p6) < 0.005, "um brilho na barra de EXP foi mostrado como " + Txt(b.LevelFill) + " do nível");
                 nb = niveis(new[] { brilho6, pouca, pouca, pouca }); Ok(nb == 0, "um brilho na primeira leitura da caçada virou nível novo (" + nb + "×)");
                 nb = niveis(new[] { pouca, pouca, cheia, cheia, cheia }); Ok(nb == 0 && b.LevelFill > 0.5, "ganhou muito EXP de uma vez (missão) e a barra ficou em " + Txt(b.LevelFill));
+                // 4.66 (Regra 72): 22/12, "Subiu de nível!" 28 vezes em 2h30 — de noite a areia azulada aparece na parte vazia da barra e do lado dela
+                var meio = pinta2(false, 0.365, false); double p36 = Vision.XpLevelFill(meio); noite = true;
+                foreach (double exp in new[] { 0.02, 0.06, 0.365, 0.8, 0.99 })
+                    foreach (bool d in new[] { false, true }) { descansado = d; double li = Vision.XpLevelFill(pinta2(false, exp, false)); Ok(Math.Abs(li - exp) < 0.01, "de noite, a barra de EXP em " + Txt(exp) + (d ? " (azul, descansado)" : "") + " foi lida como " + Txt(li)); }
+                descansado = false; var escuro = pinta2(false, 0.365, false); noite = false;
+                nb = niveis(new[] { meio, meio, escuro, escuro, meio, escuro, meio, meio, escuro, escuro }); Ok(nb == 0 && Math.Abs(b.LevelFill - p36) < 0.005, "anoiteceu no deserto e o bot disse " + nb + "× que subiu de nível");
+                var alta = pinta2(false, 0.62, false); nb = niveis(new[] { alta, alta, pouca, pouca, pouca }); Ok(nb == 0 && b.LevelFill < 0.1, "a barra lida de 62% para 6% (nunca passou pelo fim) virou nível novo");
             }
 
             // 4.56 (Regra 44): "Pausado — nenhuma tecla é enviada até continuar". Pausar pelo botão do app tira o WoW da frente; clicar no jogo ainda
@@ -608,7 +638,20 @@ namespace NvsHunting
                 ganhos.Clear(); ganhos.AddRange(new[] { 50, 55, 60 }); um = le(); dois = le(); Ok(um == 0 && dois == 170, "EXP: número muito maior que o de costume deu " + um + " e depois " + dois + " (certo 0 e 170)");
                 ganhos.Clear(); um = le(); Ok(um == 170, "EXP: a primeira leitura da caçada deu " + um + " (certo 170)");
                 ganhos.Clear(); ganhos.Add(400); um = le(); dois = le(); Ok(um == 0 && dois == 170, "EXP: na segunda morte da caçada deu " + um + " e depois " + dois + " (certo 0 e 170)");
+                // 4.66 (Regra 74): 22/12 02:23:36, "+2050 EXP" (eram 205) — o número errado veio duas vezes; a linha do chat desempata
+                var comChat = Abrir(Path.Combine(q, "noite_chat.png"));   // foto da tela dele: a última linha do chat diz 183
+                using (var bm = comChat.Crop(0, 0, comChat.W, comChat.H))
+                {
+                    using (var gr = Graphics.FromImage(bm)) using (var chao = new SolidBrush(Color.FromArgb(150, 112, 83))) using (var tinta = new SolidBrush(Color.FromArgb(150, 0, 126))) using (var fo = new Font("Times New Roman", 44, FontStyle.Bold, GraphicsUnit.Pixel))
+                    { gr.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; gr.FillRectangle(chao, 700, 280, 520, 320); gr.DrawString("EXP: 1830", fo, tinta, 850, 400); }
+                    var normal = roxo; roxo = Frame.FromBitmap(bm, 0, 0); ganhos.Clear(); ganhos.AddRange(new[] { 170, 185, 201 }); um = le(); dois = le(); roxo = normal;
+                    Ok(um == 0 && dois == 183, "EXP: 1830 no roxo e 183 no chat deu " + um + " e depois " + dois + " (certo 0 e 183)");
+                }
             }
+            foreach (var t in new[] { new { s = "EXP: 170", n = 170 }, new { s = "EXP: 19()", n = 190 }, new { s = "EXP: 205.0", n = 205 }, new { s = "EXP: 1.050", n = 1050 }, new { s = "EXP: 1050", n = 1050 }, new { s = ": 75", n = 0 }, new { s = "XP99", n = 99 } })
+            { var mRoxo = typeof(GameText).GetMethod("ParseFloatXp", BF); int v = mRoxo == null ? -1 : (int)mRoxo.Invoke(null, new object[] { t.s }); Ok(v == t.n, "EXP: \"" + t.s + "\" no roxo virou " + v); }
+            foreach (var t in new[] { new { s = "Hiena Patapústula morre, você ganha 141 de experiência.", n = 141 }, new { s = "Urso morre, você ganha 9 9 de experiência.", n = 99 }, new { s = "Urso morre, você ganha 1.205 de experiência.", n = 1205 }, new { s = "Urso morre, você ganha 456 de experiência. (+228 bônus de Experiência de Descanso)", n = 456 }, new { s = "Você recebe o saque: [Linho Mágico]x2", n = 0 } })
+            { int v = GameText.ParseXp(t.s); Ok(v == t.n, "EXP: \"" + t.s + "\" virou " + v); }
             Palco.Fonte = null;
         }
 
@@ -867,17 +910,153 @@ namespace NvsHunting
             var tp = Vision.FindNameplates(recusa).FirstOrDefault(n => n.IsTarget);
             Ok(Vision.ErrorText(recusa) && !Vision.ErrorText(aceito) && tp != null && Math.Abs(tp.FullCx - 960) < 60, "mob nas costas: os quadros do teste não servem");
             var mFrente = typeof(Bot).GetMethod("FixFacing", BF); ushort e = (ushort)(Input.Scan("E") & 0xFF), quatro = (ushort)(Input.Scan("4") & 0xFF);
-            foreach (bool costas in new[] { true, false })   // falso = a recusa foi só de um instante e o rumo já estava certo: volta a ele em vez de ficar de costas
             {
-                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); lock (Palco.Teclas) Palco.Teclas.Clear(); ushort q = (ushort)(Input.Scan("Q") & 0xFF); bool virou = false, voltou = false;
-                Palco.Fonte = () => { lock (Palco.Teclas) { int i = Palco.Teclas.LastIndexOf(quatro); virou = i > 0 && Palco.Teclas.IndexOf(e) >= 0 && Palco.Teclas.IndexOf(e) < i; voltou = virou && Palco.Teclas.IndexOf(q) >= 0 && Palco.Teclas.IndexOf(q) < i; } return (costas ? virou : voltou) ? aceito : recusa; };
+                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); lock (Palco.Teclas) Palco.Teclas.Clear(); ushort q = (ushort)(Input.Scan("Q") & 0xFF); bool virou = false;   // (a recusa só de um instante, com o rumo já certo, está no Virar)
+                Palco.Fonte = () => { lock (Palco.Teclas) { int i = Palco.Teclas.LastIndexOf(quatro); virou = i > 0 && Palco.Teclas.IndexOf(e) >= 0 && Palco.Teclas.IndexOf(e) < i; } return virou ? aceito : recusa; };
                 bb = b; var ini = DateTime.Now; fio = new Thread(() => { try { mFrente.Invoke(bb, new object[] { null, "4" }); } catch { } }) { IsBackground = true }; fio.Start();
-                bool acabou = fio.Join(costas ? 6000 : 14000); double seg = (DateTime.Now - ini).TotalSeconds; ushort primeira; lock (Palco.Teclas) primeira = Palco.Teclas.FirstOrDefault(t => t == e || t == q || t == quatro);
-                if (costas) Ok(acabou && virou && primeira == e, "mob nas minhas costas: " + (primeira == quatro ? "apertou a magia de novo antes de virar" : "não resolveu") + " (" + seg.ToString("0.0", Inv) + " s)" + diario());
-                else Ok(acabou && voltou, "a meia-volta não serviu: não voltou ao rumo em que estava (" + seg.ToString("0.0", Inv) + " s)" + diario());
+                bool acabou = fio.Join(6000); double seg = (DateTime.Now - ini).TotalSeconds; ushort primeira; lock (Palco.Teclas) primeira = Palco.Teclas.FirstOrDefault(t => t == e || t == q || t == quatro);
+                Ok(acabou && virou && primeira == e, "mob nas minhas costas: " + (primeira == quatro ? "apertou a magia de novo antes de virar" : "não resolveu") + " (" + seg.ToString("0.0", Inv) + " s)" + diario());
                 Por(b, "state", RunState.Stopped); fio.Join(3000);
             }
             Palco.Fonte = null;
+        }
+
+        // ---------- virar para o mob (4.66, Regra 71) ----------
+        // Um WoW que responde às teclas no tempo medido no jogo: a magia só sai com o mob na metade da frente; recusado, o aviso aparece em ~0,2 s e fica 2,05 s
+        // (outra recusa recomeça a conta); a varinha recusada fica desligada, e apertar com ela ligada desliga; o canal dura 5 s e apertar no meio corta.
+        sealed class WowVira
+        {
+            public double Mob, Rumo, CanalDe = -9, VarinhaDe = -1, Atraso = 0.2, PrimeiroGiro = double.NaN;   // graus para a direita, a partir do rumo do começo; segundos
+            public int Recusas, Cortes, NaoPronto, Apertos;                // Apertos: desde o último giro
+            public Func<int, int, double, Frame> Quadro;                   // aviso (0 nada, 1 "à sua frente", 2 "não está pronto"), estado (0 nada, 1 canal, 2 tiro da varinha), onde está o mob (graus para a direita)
+            double avisoDe = 99, avisoAte = -1; int aviso; readonly System.Diagnostics.Stopwatch rel = System.Diagnostics.Stopwatch.StartNew(); readonly Dictionary<ushort, double> seguras = new Dictionary<ushort, double>();
+            readonly ushort e = S("E"), q = S("Q"), um = S("1"), dois = S("2"), quatro = S("4");
+            static ushort S(string k) { return (ushort)(Input.Scan(k) & 0xFF); }
+            public double T { get { return rel.Elapsed.TotalSeconds; } }
+            bool Canalizando { get { return T >= CanalDe + 0.2 && T < CanalDe + 5.2; } }
+            public void Avisa(int qual) { if (T > avisoAte) avisoDe = T + Atraso; avisoAte = T + Atraso + 2.05; aviso = qual; if (qual == 1) Recusas++; }
+            public void Tecla(ushort s, bool desce)
+            {
+                lock (this)
+                {
+                    double de;
+                    if (s == e || s == q)
+                    {
+                        if (desce) { if (!seguras.ContainsKey(s)) seguras[s] = T; }
+                        else if (seguras.TryGetValue(s, out de)) { double g = (T - de) * (s == e ? 179.2 : -179.2); Rumo += g; Apertos = 0; if (double.IsNaN(PrimeiroGiro)) PrimeiroGiro = g; seguras.Remove(s); }
+                        return;
+                    }
+                    if (!desce || s != um && s != dois && s != quatro) return;
+                    Apertos++; bool frente = NaFrente;
+                    if (s == quatro) { if (!frente) Avisa(1); return; }
+                    if (s == um) { if (VarinhaDe >= 0) VarinhaDe = -1; else if (frente) VarinhaDe = T; else Avisa(1); return; }
+                    if (T < CanalDe + 1.5) return;   // dentro da espera entre magias: não faz nada
+                    if (Canalizando) Cortes++;
+                    if (NaoPronto > 0) { NaoPronto--; Avisa(2); } else if (frente) { CanalDe = T; VarinhaDe = -1; } else Avisa(1);
+                }
+            }
+            public bool NaFrente { get { return Math.Cos((Mob - Rumo) * Math.PI / 180) > 0; } }
+            public Frame Tela() { lock (this) return Quadro(T >= avisoDe && T < avisoAte ? aviso : 0, Canalizando ? 1 : VarinhaDe >= 0 && T > VarinhaDe + 0.1 && (T - VarinhaDe - 0.1) % 1.8 < 0.73 ? 2 : 0, Mob - Rumo); }
+        }
+        static void Virar(bool todos)   // em duas partes, para rodarem ao mesmo tempo: as cenas e "de onde quer que o mob esteja, acaba de frente"
+        {
+            var cheio = Abrir(Path.Combine(dados, "quadros", "alvo_cheio_1.png")); var tp = Vision.FindNameplates(cheio).FirstOrDefault(n => n.IsTarget); if (tp == null) { Ok(false, "virar: o quadro do teste não tem a barra do alvo"); return; }
+            // a barra do alvo tirada do lugar (tampada com o chão ao lado) e posta em outro (null = fora da tela)
+            Func<Point?, Frame> fundo = onde =>
+            {
+                using (var bm = cheio.Crop(0, 0, cheio.W, cheio.H)) using (var g = Graphics.FromImage(bm))
+                {
+                    var r = new Rectangle(tp.FullCx - 80, tp.Cy - 30, 160, 48); using (var barra = bm.Clone(r, bm.PixelFormat)) using (var chao = bm.Clone(new Rectangle(r.X - 200, r.Y, r.Width, r.Height), bm.PixelFormat))
+                    { g.DrawImage(chao, r); if (onde.HasValue) g.DrawImage(barra, new Rectangle(onde.Value.X - 80, onde.Value.Y - 30, 160, 48)); }
+                    return Frame.FromBitmap(bm, 0, 0);
+                }
+            };
+            var avisos = new[] { null, "O alvo precisa estar à sua frente.", "O feitiço ainda não está pronto." };
+            Func<Point?, Func<int, int, double, Frame>> monta = onde =>   // cada quadro é montado na 1ª vez em que é preciso
+            {
+                Frame f = null; var q = new Frame[3, 3];
+                return (a, s, rel) =>
+                {
+                    if (f == null) f = fundo(onde); if (q[a, 0] == null) q[a, 0] = Briga(f, true, 1, 0, 0, avisos[a]); if (q[a, s] != null) return q[a, s];
+                    var fa = q[a, 0]; if (s == 1) return q[a, 1] = Canal(fa);
+                    var px = (int[])fa.Px.Clone(); int cx = fa.X(Ref.MainRowX, Anchor.Center), cy = fa.Y(Ref.MainRowY);   // o ícone do 1 escuro, como no tiro
+                    for (int y = cy - 14; y <= cy + 14; y++) for (int x = cx - 14; x <= cx + 14; x++) { int c = px[y * fa.W + x]; px[y * fa.W + x] = Cor(((c >> 16) & 255) * 43 / 100, ((c >> 8) & 255) * 43 / 100, (c & 255) * 43 / 100); }
+                    return q[a, 2] = new Frame(fa.W, fa.H, px, 0, 0);
+                };
+            };
+            // colado em mim, onde a câmera de trás mostra a barra dele: à frente e atrás, no meio da tela (um pouco mais acima ou mais abaixo); dos lados, um pouco para o lado
+            var lado = monta(new Point(1110, 480)); var nada = monta(null); var aFrente = monta(new Point(960, 420)); var aDireita = monta(new Point(1060, 462)); var atras = monta(new Point(960, 507)); var aEsquerda = monta(new Point(860, 462));
+            Func<int, int, double, Frame> emVolta = (a, s, rel) => { double c = Math.Cos(rel * Math.PI / 180); return (c > 0.7 ? aFrente : c < -0.7 ? atras : Math.Sin(rel * Math.PI / 180) > 0 ? aDireita : aEsquerda)(a, s, rel); };
+            Func<Frame, Nameplate> alvo = f => Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget); Func<Func<int, int, double, Frame>, int> angulo = q => { var n = alvo(q(1, 0, 0)); return n == null ? 999 : Bot.SideAngle(q(1, 0, 0), n); };
+            Ok(angulo(lado) == 90 && angulo(aFrente) == 0 && angulo(aDireita) == 90 && angulo(atras) == 0 && angulo(aEsquerda) == -90 && alvo(nada(1, 0, 0)) == null && Vision.ErrorText(lado(1, 0, 0)) && !Vision.ErrorText(lado(0, 2, 0)) && Vision.ChannelBar(lado(1, 1, 0)) > 0.4 && Vision.ChannelBar(lado(1, 0, 0)) < 0
+                && Vision.TargetHp(lado(0, 0, 0)) > 0.9, "virar: os quadros do teste não servem (" + angulo(lado) + " " + angulo(aFrente) + " " + angulo(aDireita) + " " + angulo(atras) + " " + angulo(aEsquerda) + ")");
+
+            List<string> log = null; Bot b = null; WowVira w = null; Func<string> diario = () => { lock (log) return " [" + string.Join(" | ", log.Skip(1).ToArray()) + "]"; };
+            Func<string, MethodInfo> M = n => typeof(Bot).GetMethod(n, BF);
+            Action<Func<int, int, double, Frame>, double> novo = (quadro, mob) =>
+            {
+                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); Por(b, "castBarSeen", true); var cf = (Config)Campo(b, "cfg"); cf.KeyLoop = "1"; cf.KeyChannel = cf.KeyDrainLife = "ALT+2"; cf.KeyStone = ""; cf.KeyCamera = "";
+                w = new WowVira { Mob = mob, Quadro = quadro }; M("MeasureLoopIdle").Invoke(b, new object[] { quadro(0, 0, 0) }); var ww = w; Palco.Ao = ww.Tecla; Palco.Fonte = ww.Tela;
+            };
+            // roda um método do bot com limite de tempo; devolve o que ele devolveu (null = não acabou)
+            Func<string, object[], double, object> roda = (nome, args, limite) =>
+            {
+                object r = null; var bb = b; var fio = new Thread(() => { try { r = M(nome).Invoke(bb, args) ?? "acabou"; } catch (Exception ex) { r = ex; } }) { IsBackground = true }; fio.Start();
+                if (!fio.Join((int)(limite * 1000))) { Por(bb, "state", RunState.Stopped); fio.Join(3000); return null; } return r;
+            };
+            Func<double> giro = () => double.IsNaN(w.PrimeiroGiro) ? 0 : w.PrimeiroGiro;
+            if (todos)
+            {
+                // de onde quer que o mob esteja (0 = já estava de frente: a recusa foi só de um instante), com qualquer tipo de magia, acaba de frente para ele — virando
+                // de novo enquanto o WoW reclamar, como a luta faz
+                foreach (var caso in new[] { "4 0", "4 95", "4 135", "4 180", "4 225", "4 265", "1 0", "1 100", "1 180", "ALT+2 0", "ALT+2 180", "ALT+2 260" })
+                {
+                    var p = caso.Split(' '); novo(emVolta, int.Parse(p[1])); w.Avisa(1); Thread.Sleep(320); double de = w.T, fim = de; int vezes = 0;
+                    while (w.T - fim < 2.5 && w.T - de < 14)
+                        if ((string)M("ErrorKind").Invoke(b, new object[] { w.Tela() }) == "frente") { vezes++; if (roda("FixFacing", new object[] { null, p[0] }, 14) == null) break; fim = w.T; } else Thread.Sleep(60);
+                    Ok(w.NaFrente && vezes >= 1 && vezes <= 2 && fim - de < 5.5, "tecla " + p[0] + " com o mob a " + p[1] + "°: acabou " + (w.NaFrente ? "de frente" : "de costas") + " em " + (fim - de).ToString("0.0", Inv) + " s, virando " + vezes + " vez(es)" + diario());
+                }
+                Palco.Ao = null; Palco.Fonte = null; return;
+            }
+
+            // 1. a varinha foi recusada (e por isso parou) com o mob do lado: vira e ela volta a atirar logo, com um aperto só
+            novo(lado, 100); w.Avisa(1); Thread.Sleep(320); Por(b, "loopActiveAt", DateTime.Now); double t0 = w.T; var r1 = roda("FixFacing", new object[] { null, "1" }, 9); double s1 = w.T - t0;
+            Ok(r1 != null && w.VarinhaDe >= 0 && w.Apertos == 1 && w.VarinhaDe - t0 < 1.4 && s1 < 2.2, "varinha recusada com o mob do lado: " + (w.VarinhaDe < 0 ? "ficou parada" : "voltou em " + (w.VarinhaDe - t0).ToString("0.0", Inv) + " s") + ", " + w.Apertos + " aperto(s), " + s1.ToString("0.0", Inv) + " s sem olhar a luta" + diario());
+            // 2. o aviso era de outra coisa e a varinha estava ligada: o aperto a desliga — percebe pelo ícone e liga de novo
+            novo(lado, 100); w.VarinhaDe = 0; w.Rumo = 40; Thread.Sleep(150); w.Avisa(1); w.VarinhaDe = 0; Thread.Sleep(320); t0 = w.T; roda("FixFacing", new object[] { null, "1" }, 9);
+            for (int i = 0; i < 20 && w.VarinhaDe < 0; i++) Thread.Sleep(50);
+            Ok(w.VarinhaDe >= 0, "varinha que já estava ligada: ficou desligada depois de virar (" + w.Apertos + " aperto(s))" + diario());
+            // 3. o Drenar Vida foi recusado: vira, o canal começa e vai até o fim sem outro aperto
+            novo(lado, 100); w.Avisa(1); Thread.Sleep(200); Por(b, "lastSpellAt", DateTime.Now.AddMilliseconds(-200)); t0 = w.T;
+            var r3 = roda("ChannelWatch", new object[] { "ALT+2", "Drenar Vida", (Action)(() => { }), false }, 12); double s3 = w.T - t0;
+            Ok(r3 is bool && (bool)r3 && w.Cortes == 0 && w.Apertos == 1 && w.CanalDe - t0 < 1.6 && s3 > w.CanalDe - t0 + 4.5, "Drenar Vida recusado com o mob do lado: canal em " + (w.CanalDe - t0).ToString("0.0", Inv) + " s, " + w.Apertos + " aperto(s), devolveu " + r3 + " aos " + s3.ToString("0.0", Inv) + " s" + diario());
+            // 4. a barra do mob não está na tela: a meia-volta primeiro (quem foi recusado está sempre na metade de trás)
+            novo(nada, 170); w.Avisa(1); Thread.Sleep(300); t0 = w.T; roda("FixFacing", new object[] { null, "ALT+2" }, 14); double s4 = w.T - t0;
+            Ok(Math.Abs(Math.Abs(giro()) - 180) < 25 && w.CanalDe >= 0 && w.CanalDe - t0 < 2, "mob fora da tela: o primeiro giro foi de " + giro().ToString("0", Inv) + "° e o canal começou em " + (w.CanalDe - t0).ToString("0.0", Inv) + " s (" + w.Recusas + " recusas)" + diario());
+
+            // o Drenar Alma também: recusado, vira e canaliza (antes nem olhava o aviso)
+            novo(lado, 100); ((Config)Campo(b, "cfg")).KeyDrainSoul = "ALT+2"; t0 = w.T; roda("DrainSoul", null, 3);
+            Ok(w.CanalDe >= 0 && w.CanalDe - t0 < 2.2 && w.Apertos == 1, "Drenar Alma recusado com o mob do lado: " + (w.CanalDe < 0 ? "não canalizou" : "canal em " + (w.CanalDe - t0).ToString("0.0", Inv) + " s") + ", " + w.Recusas + " recusa(s)" + diario());
+            // 5. a barra parecia de um lado e o mob estava além das costas: percebe a recusa e vira mais 90° para o mesmo lado
+            novo(lado, 250); w.Avisa(1); Thread.Sleep(300); t0 = w.T; roda("FixFacing", new object[] { null, "ALT+2" }, 14);
+            Ok(w.CanalDe >= 0 && w.CanalDe - t0 < 3.2 && Math.Abs(w.Rumo - 180) < 40, "mob um pouco além das costas: o canal começou em " + (w.CanalDe - t0).ToString("0.0", Inv) + " s, virado " + w.Rumo.ToString("0", Inv) + "°" + diario());
+
+            var mAperta = M("PressFacing"); Ok(mAperta != null, "virar: falta o PressFacing"); if (mAperta == null) { Palco.Ao = null; Palco.Fonte = null; return; }
+            Func<string, bool, double, bool?> aperta = (tecla, avisoVelho, limite) =>   // devolve o que ele concluiu; avisoVelho = o da recusa de antes ainda na tela
+            {
+                if (avisoVelho) { w.Avisa(1); w.Recusas = 0; Thread.Sleep(700); } Por(b, "faceErrEnd", avisoVelho ? DateTime.Now.AddMilliseconds(1600) : DateTime.MinValue);
+                t0 = w.T; var r = roda("PressFacing", new object[] { tecla }, limite); s1 = w.T - t0; return r is bool ? (bool?)(bool)r : null;
+            };
+            // 6. virou para o lado errado: percebe logo, com ou sem o aviso de antes na tela; do lado certo, também
+            novo(lado, 180); var a5 = aperta("ALT+2", true, 6); Ok(a5 == false && s1 < 1.4, "canal para o lado errado: disse " + a5 + " em " + s1.ToString("0.0", Inv) + " s");
+            novo(lado, 180); a5 = aperta("1", false, 6); Ok(a5 == false && s1 < 0.9, "varinha para o lado errado: disse " + a5 + " em " + s1.ToString("0.0", Inv) + " s");
+            novo(lado, 0); a5 = aperta("ALT+2", true, 6); Ok(a5 == true && s1 < 0.8 && w.Apertos == 1, "canal para o lado certo: disse " + a5 + " em " + s1.ToString("0.0", Inv) + " s, " + w.Apertos + " aperto(s)");
+            // 7. recusado por outro motivo ("não está pronto"): não é o lado — aperta de novo sem virar
+            novo(lado, 0); w.NaoPronto = 1; a5 = aperta("ALT+2", false, 6); Ok(a5 == true && w.CanalDe >= 0 && w.Apertos == 2 && w.Rumo == 0, "\"não está pronto\" depois de virar: disse " + a5 + ", " + w.Apertos + " aperto(s), canal " + (w.CanalDe >= 0 ? "começou" : "não começou"));
+            // 8. a recusa chega atrasada (0,9 s): ele já tinha seguido — o aviso novo não pode passar por velho
+            novo(lado, 180); w.Atraso = 0.9; a5 = aperta("1", false, 6); Thread.Sleep(700); var k7 = (string)M("ErrorKind").Invoke(b, new object[] { w.Tela() });
+            Ok(k7 == "frente", "recusa atrasada: o bot leu o aviso novo como \"" + k7 + "\"");
+            Palco.Ao = null; Palco.Fonte = null;
         }
 
         // ---------- 3. teclas e ajustes ----------
@@ -887,6 +1066,39 @@ namespace NvsHunting
             foreach (var f in c.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public)) if (!f.Name.StartsWith("Tg")) d[f.Name] = Txt(f.GetValue(c));
             return d;
         }
+        // 4.66 (Regra 73): mob morto com o personagem atordoado — o F no corpo só pode sair depois que o aviso some (atordoado, o WoW não faz nada e o loot fica no chão)
+        static void Atordoado()
+        {
+            var corpo = Abrir(Path.Combine(dados, "quadros", "corpo_1.png")); Frame tonto;
+            using (var bm = corpo.Crop(0, 0, corpo.W, corpo.H)) using (var g = Graphics.FromImage(bm)) using (var v = new SolidBrush(Color.FromArgb(208, 16, 16))) using (var am = new SolidBrush(Color.FromArgb(255, 210, 0))) using (var br = new SolidBrush(Color.White))
+            using (var f1 = new Font("Arial", 20, FontStyle.Bold, GraphicsUnit.Pixel)) using (var f2 = new Font("Arial", 16, FontStyle.Bold, GraphicsUnit.Pixel))
+            { g.FillRectangle(v, 865, 430, 190, 3); g.FillRectangle(v, 865, 492, 190, 3); g.DrawString("Atordoado", f1, am, 905, 440); g.DrawString("5,8 segundos", f2, br, 905, 466); tonto = Frame.FromBitmap(bm, 0, 0); }
+            Rectangle cx; double seg; Ok(Vision.FindLocBanner(tonto, out cx) && GameText.ReadLoc(tonto, cx, out seg) == "hard" && !Vision.FindLocBanner(corpo, out cx), "loot: o quadro do teste não mostra o aviso de atordoado");
+            {   // 4.66 (Regra 77): o aviso na tela o tempo todo, sem dar para ler os segundos, com o bot olhando a cada 0,28 s: não pode "sair" do atordoamento no meio
+                Frame semSeg; using (var bm = corpo.Crop(0, 0, corpo.W, corpo.H)) using (var g = Graphics.FromImage(bm)) using (var v = new SolidBrush(Color.FromArgb(208, 16, 16))) using (var am = new SolidBrush(Color.FromArgb(255, 210, 0))) using (var f1 = new Font("Arial", 20, FontStyle.Bold, GraphicsUnit.Pixel))
+                { g.FillRectangle(v, 865, 430, 190, 3); g.FillRectangle(v, 865, 492, 190, 3); g.DrawString("Atordoado", f1, am, 905, 440); semSeg = Frame.FromBitmap(bm, 0, 0); }
+                List<string> log; var b = BotParado(out log); var mScan = typeof(Bot).GetMethod("ScanCc", BF); var pHard = typeof(Bot).GetProperty("HardCc", BF); mScan.Invoke(b, new object[] { semSeg }); int fora = 0;
+                for (int i = 0; i < 12; i++) { Thread.Sleep(280); if (!(bool)pHard.GetValue(b, null)) fora++; mScan.Invoke(b, new object[] { semSeg }); }
+                Ok(fora == 0, "atordoado 3,4 s com o aviso sempre na tela: o bot achou que passou " + fora + " vez(es) no meio"); Thread.Sleep(220); mScan.Invoke(b, new object[] { corpo }); Ok(!(bool)pHard.GetValue(b, null), "o aviso sumiu e o bot continua achando que está atordoado");
+            }
+            {   // 4.66: na 1ª olhada o aviso ainda está aparecendo (só as linhas vermelhas); na 2ª o texto já está lá e o bot tem de entender
+                Frame nascendo; using (var bm = corpo.Crop(0, 0, corpo.W, corpo.H)) using (var g = Graphics.FromImage(bm)) using (var v = new SolidBrush(Color.FromArgb(208, 16, 16)))
+                { g.FillRectangle(v, 865, 430, 190, 3); g.FillRectangle(v, 865, 492, 190, 3); nascendo = Frame.FromBitmap(bm, 0, 0); }
+                List<string> log; var b = BotParado(out log); var mScan = typeof(Bot).GetMethod("ScanCc", BF); mScan.Invoke(b, new object[] { nascendo }); Thread.Sleep(220); mScan.Invoke(b, new object[] { tonto });
+                Ok((bool)typeof(Bot).GetProperty("HardCc", BF).GetValue(b, null), "o aviso de atordoado foi lido enquanto aparecia e o bot não leu de novo na olhada seguinte");
+            }
+            var mWalk = typeof(Bot).GetMethod("ClickWalk", BF); ushort sf = (ushort)(Input.Scan(new Config().InteractKey) & 0xFF);
+            foreach (var cena in new[] { new { ate = 0.0, falha = 0, nome = "sem atordoamento" }, new { ate = 2.5, falha = 0, nome = "atordoado por 2,5 s" }, new { ate = 2.5, falha = 4, nome = "atordoado por 2,5 s com o aviso sumindo por uma imagem de vez em quando" } })
+            {
+                List<string> log; var b = BotParado(out log); var rel = System.Diagnostics.Stopwatch.StartNew(); double f1a = -1; int nF = 0, tela = 0; var ce = cena;
+                Palco.Fonte = () => rel.Elapsed.TotalSeconds < ce.ate && (ce.falha == 0 || ++tela % ce.falha != 0) ? tonto : corpo;
+                typeof(Bot).GetMethod("Cap", BF).Invoke(b, null); Thread.Sleep(60); typeof(Bot).GetMethod("Cap", BF).Invoke(b, null);   // o bot já vinha olhando a tela
+                Palco.Ao = (s, desce) => { if (desce && s == sf) { nF++; if (f1a < 0) f1a = rel.Elapsed.TotalSeconds; } };
+                var ar = new object[] { false, false }; try { mWalk.Invoke(b, ar); } finally { Palco.Ao = null; Palco.Fonte = null; }
+                Ok(nF == 1 && f1a >= ce.ate && f1a < ce.ate + 1.1, "loot, " + ce.nome + ": o F saiu " + nF + " vez(es), a primeira em " + f1a.ToString("0.0") + " s");
+            }
+        }
+
         static void Iguais(string quando, SortedDictionary<string, string> a, SortedDictionary<string, string> b)
         {
             foreach (var kv in a) { string v; b.TryGetValue(kv.Key, out v); Ok(v == kv.Value, quando + ": " + kv.Key + " era \"" + kv.Value + "\" e virou \"" + v + "\""); }

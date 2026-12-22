@@ -125,7 +125,7 @@ namespace NvsHunting
             Relogio.Dorme(30); if (M == null) return null;   // a cópia da tela deixa o bot parado uns 30 ms
             var f = M.Pinta(); if (Guarda) { Ultimas.Enqueue(new KeyValuePair<double, Frame>(M.T, f)); if (Ultimas.Count > 12) Ultimas.Dequeue(); } return f;
         }
-        public static void Salva(string nome, int quantas = 99) { int i = 0; foreach (var u in Ultimas.Skip(Math.Max(0, Ultimas.Count - quantas))) using (var bm = u.Value.Crop(1440, 836, 480, 230)) bm.Save(nome + "-" + (i++).ToString("00") + "-" + u.Key.ToString("0.00") + ".png"); }
+        public static void Salva(string nome, int quantas = 99, Rectangle? onde = null) { var r = onde ?? new Rectangle(1440, 836, 480, 230); int i = 0; foreach (var u in Ultimas.Skip(Math.Max(0, Ultimas.Count - quantas))) using (var bm = u.Value.Crop(r.X, r.Y, r.Width, r.Height)) bm.Save(nome + "-" + (i++).ToString("00") + "-" + u.Key.ToString("0.00") + ".png"); }
         public static void Tecla(Native.INPUT i)
         {
             if (M == null) return;
@@ -141,7 +141,7 @@ namespace NvsHunting
     sealed class Mob
     {
         public string Nome; public double X, Y, CasaX, CasaY, Vida = 1, Dano = 0.035, Fala = 1; public int Exp = 190;
-        public bool Vivo = true, Loot, Imune, Longe, Alheio, Parado; public double MorreuEm, VoltaEm, ProxGolpe, MedoAte, MedoDir, IndoX, IndoY, IndoAte, ApanhouEm = -99, EstrangeiroEm;
+        public bool Vivo = true, Loot, Imune, Longe, Alheio, Parado; public double MorreuEm, VoltaEm, ProxGolpe, MedoAte, MedoDir, IndoX, IndoY, IndoAte, ApanhouEm = -99, EstrangeiroEm, PassaEm, PassaAte, TontoEm = -99;
         public int Vitima;   // 0 = ninguém, 1 = eu, 2 = o pet
         public readonly List<Efeito> Efeitos = new List<Efeito>();
         public Efeito Tem(string k) { return Efeitos.FirstOrDefault(e => e.Tecla == k); }
@@ -149,7 +149,7 @@ namespace NvsHunting
 
     sealed class Cenario
     {
-        public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Volta = 330; public int Mobs = 46;
+        public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46;
         public bool SemPedra, SemAlma, BolsaCheia; public double Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0;
         public static Cenario De(string n)
         {
@@ -158,7 +158,8 @@ namespace NvsHunting
             else if (n == "perigo") { c.Dobro = 0.4; c.EuVitima = 0.8; c.Forte = 0.35; }
             else if (n == "resiste") c.Resistir = 0.3;
             else if (n == "semalma") { c.SemAlma = true; c.SemPedra = true; }
-            else if (n == "tonto") { c.Tonto = 0.25; c.Dobro = 0.3; }
+            else if (n == "tonto") { c.Tonto = 0.15; c.Dobro = 0.3; }
+            else if (n == "costas") { c.Costas = 0.6; c.EuVitima = 0.8; }
             else if (n == "outros") c.Estranho = 0.35;
             else if (n == "bolsa") c.BolsaCheia = true;
             else if (n == "vazio") { c.Mobs = 8; c.Volta = 900; }
@@ -185,6 +186,7 @@ namespace NvsHunting
         // pet
         public bool Pet = true; public double PetVida = 1, PetX, PetY, PetGolpe; public Mob PetAlvo; bool petSegue;
         // tela
+        public readonly List<int> UltimosExp = new List<int>();   // um por mob que morreu
         string erro = ""; double erroAte = -1; int expFlut; double expFlutEm = -99; public readonly List<Fala> Chat = new List<Fala>();
         public int MouseX, MouseY; readonly HashSet<int> seguras = new HashSet<int>(); readonly Dictionary<int, string> nomes = new Dictionary<int, string>();
         public readonly Dictionary<string, int> Conta = new Dictionary<string, int>(); public double ParadoDesde, UltimoFeito;
@@ -221,7 +223,7 @@ namespace NvsHunting
         static double Dist(double ax, double ay, double bx, double by) { return Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
         double AMim(Mob m) { return Dist(m.X, m.Y, X, Y); }
         bool NaMinhaFrente(Mob m) { double fx = -Math.Sin(Dir), fy = -Math.Cos(Dir), d = AMim(m); return d < 0.3 || ((m.X - X) * fx + (m.Y - Y) * fy) / d > 0.0; }
-        void Erro(string s) { erro = s; erroAte = t + 3.2; Conte("aviso: " + s); if (DizTeclas) Diz("aviso na tela: " + s); }
+        void Erro(string s) { erro = s; erroAte = t + 2.05; Conte("aviso: " + s); if (DizTeclas) Diz("aviso na tela: " + s); }
         void Linha(string s, int cor) { Chat.Add(new Fala { S = s, Cor = cor, T = t }); if (Chat.Count > 14) Chat.RemoveAt(0); }
         public bool EmBriga { get { return t < brigaAte; } }
         public bool Canalizando { get { return canal != null; } }
@@ -329,6 +331,12 @@ namespace NvsHunting
             if (m.Vitima == 2 && !Pet) m.Vitima = 1;
             double vx = m.Vitima == 1 ? X : PetX, vy = m.Vitima == 1 ? Y : PetY, dv = Dist(m.X, m.Y, vx, vy);
             if (Dist(m.X, m.Y, m.CasaX, m.CasaY) > 90) { m.Vitima = 0; m.Vida = 1; m.Efeitos.Clear(); m.X = m.CasaX; m.Y = m.CasaY; Conte("mob desistiu e voltou"); return; }
+            if (Cen.Costas > 0 && m.Vitima == 1 && dv <= 2.2 && t >= m.PassaEm)   // chegou em mim: às vezes passa direto e para nas minhas costas, ou do lado
+            {
+                m.PassaEm = t + 9;
+                if (sorte.NextDouble() < Cen.Costas) { double a = Math.PI + Sorteio(-1.4, 1.4), fx = -Math.Sin(Dir), fy = -Math.Cos(Dir); m.IndoX = X + 1.8 * (fx * Math.Cos(a) - fy * Math.Sin(a)); m.IndoY = Y + 1.8 * (fy * Math.Cos(a) + fx * Math.Sin(a)); m.PassaAte = t + 1; Conte("mob passou para as minhas costas"); }
+            }
+            if (t < m.PassaAte) { double di = Dist(m.X, m.Y, m.IndoX, m.IndoY); if (di > 0.2) Anda(m, (m.IndoX - m.X) / di, (m.IndoY - m.Y) / di, 7.4 * dt); }
             if (dv > 2.2) Anda(m, (vx - m.X) / dv, (vy - m.Y) / dv, 7.4 * dt);
             else if (t >= m.ProxGolpe)
             {
@@ -338,7 +346,7 @@ namespace NvsHunting
                 {
                     Vida -= m.Dano * Sorteio(0.7, 1.3); golpeEm = t; Levanta();
                     if (conj != null && atrasos < 2) { atrasos++; conjFim += 0.4; } if (canal != null && atrasos < 2) { atrasos++; canalFim -= 0.5; }
-                    if (sorte.NextDouble() < Cen.Tonto) { tontoAte = t + Sorteio(1.5, 3); tontoTexto = "Atordoado"; ParaTudo(true); Conte("me atordoaram"); }
+                    if (sorte.NextDouble() < Cen.Tonto && t > m.TontoEm) { m.TontoEm = t + 18; tontoAte = t + 6; tontoTexto = "Atordoado"; ParaTudo(true); Conte("me atordoaram"); }   // 6 s, como o "Observador Silicouro" dele
                 }
                 else { PetVida -= m.Dano * 0.55 * Sorteio(0.7, 1.3); if (PetVida <= 0) { Pet = false; PetVida = 0; PetAlvo = null; Diz("o pet morreu"); Conte("pet morreu"); } }
             }
@@ -371,7 +379,7 @@ namespace NvsHunting
             if (m.Alheio) { Diz(m.Nome + " morreu (de outro jogador)"); return; }
             MortosPorMim++; m.Loot = sorte.NextDouble() >= Cen.SemLoot; if (m.Loot) LootHavia++;
             ExpGanho += m.Exp; Exp += m.Exp / 158000.0; if (Exp >= 1) { Exp -= 1; Diz("subi de nível"); }
-            expFlut = m.Exp; expFlutEm = t + 0.15; Linha(m.Nome + " morre, você ganha " + m.Exp + " de experiência.", 0);
+            expFlut = m.Exp; expFlutEm = t + 0.15; lock (UltimosExp) UltimosExp.Add(m.Exp); Linha(m.Nome + " morre, você ganha " + m.Exp + " de experiência.", 0);
             if (Mobs.All(z => !z.Vivo || z.Vitima == 0)) brigaAte = Math.Min(brigaAte, t + Sorteio(0.6, 2.5));
         }
         void PegaLoot(Mob m)
@@ -410,7 +418,7 @@ namespace NvsHunting
             }
             if (E(k, cfg.InteractKey))
             {
-                Levanta(); if (t < tontoAte) return;
+                Levanta(); if (t < tontoAte) { if (Alvo != null && !Alvo.Vivo) Conte("F no corpo atordoado"); return; }
                 if (Alvo != null && !Alvo.Vivo) { if (AMim(Alvo) < 60) { indo = Alvo; indoLootEm = -1; } }
                 else if (Alvo != null) { indo = null; Conte("F num mob vivo"); }
                 else Conte("F sem alvo");
@@ -664,6 +672,7 @@ namespace NvsHunting
         public void Aviso(string s) { var m = Tinta(s, "Arial", 19, FontStyle.Bold); Texto(m, 960 - m.Item1 / 2, 121, 0xFF2020, true); }
         public void Perda(string s, double seg)
         {
+            for (int y = 433; y < 492; y++) for (int x = 830; x < 1090; x++) { int c = Px[y * W + x]; Px[y * W + x] = unchecked((int)0xFF000000) | ((c >> 16) & 255) * 45 / 100 << 16 | ((c >> 8) & 255) * 45 / 100 << 8 | (c & 255) * 45 / 100; }   // a faixa escura atrás do texto
             Ret(865, 430, 190, 3, 0xD01010); Ret(865, 492, 190, 3, 0xD01010);
             var m = Tinta(s, "Arial", 20, FontStyle.Bold); Texto(m, 960 - m.Item1 / 2, 440, 0xFFD200, true); m = Tinta(seg.ToString("0.0", new CultureInfo("pt-BR")) + " segundos", "Arial", 16, FontStyle.Bold); Texto(m, 960 - m.Item1 / 2, 466, 0xFFFFFF, true);
         }
@@ -721,6 +730,12 @@ namespace NvsHunting
             int pegos = 0, saques = 0; b.OnLog += (msg, k) =>   // o que ele diz do loot x o que aconteceu
             {
                 if (Palco.Guarda && msg.StartsWith("Saque: ")) Palco.Salva(a[4].Replace(".txt", "-saque" + ++saques), 1);
+                var ex = System.Text.RegularExpressions.Regex.Match(msg, @"^\+(\d+) EXP$");
+                if (ex.Success) lock (m.UltimosExp)
+                {
+                    int v = int.Parse(ex.Groups[1].Value), nn = m.UltimosExp.Count;
+                    if (nn > 0 && !m.UltimosExp.Skip(Math.Max(0, nn - 3)).Contains(v)) { Escreve("            !! leu +" + v + " EXP e era " + m.UltimosExp[nn - 1]); m.Conte("!! leu o EXP errado"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-exp" + m.Conta["!! leu o EXP errado"]), 99, new Rectangle(700, 280, 520, 320)); }
+                }
                 if (msg.StartsWith("Mob morto!")) pegos = m.LootPego;
                 else if (msg.StartsWith("Loot pego") || msg.StartsWith("Loot: ")) { if (m.LootPego == pegos) { Escreve("            !! disse que pegou o loot e não pegou; no chat (idade em s): " + string.Join(" | ", m.Chat.Select(z => (m.T - z.T).ToString("0.0") + " " + z.S).ToArray())); m.Conte("!! disse que pegou o loot e não pegou"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-falso" + m.Conta["!! disse que pegou o loot e não pegou"])); } pegos = m.LootPego; }
                 else if (msg.Contains("ficou sem loot") && m.LootPego > pegos) { Escreve("            !! pegou o loot e não viu"); m.Conte("!! pegou o loot e não viu"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-perdido" + m.Conta["!! pegou o loot e não viu"])); pegos = m.LootPego; }

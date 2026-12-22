@@ -306,13 +306,14 @@ namespace NvsHunting
             return p;
         }
 
-        static readonly Regex XpRx = new Regex(@"(\d[\d\.]*)\s*(de\s*)?experi", RegexOptions.IgnoreCase);
+        // 4.66 (Regra 74): aceita um espaço no meio do número ("9 9 de experiência" virava 9) e o "ri" lido como "n" ("expenéncta": a linha era jogada fora)
+        static readonly Regex XpRx = new Regex(@"(\d(?:[\d\. ]*\d)?)\s*(de\s*)?expe[rn]", RegexOptions.IgnoreCase), XpWordRx = new Regex("xpe[rn]", RegexOptions.IgnoreCase);
 
         public static int ParseXp(string line)
         {
             var m = XpRx.Match(line);
             if (!m.Success) return 0;
-            int v; return int.TryParse(m.Groups[1].Value.Replace(".", ""), out v) ? v : 0;
+            int v; return int.TryParse(m.Groups[1].Value.Replace(".", "").Replace(" ", ""), out v) ? v : 0;
         }
 
         // Experience lines of the combat-log chat (purple/blue text), top to bottom.
@@ -329,11 +330,11 @@ namespace NvsHunting
             {
                 int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
                 if (b < 70) return 0;                       // XP lines are purple-blue (~120,115,205)
-                return (b - Math.Max(rr, g) - 15) / 55.0;
+                return (b - Math.Max(rr, g) - 30) / 50.0 * Lilac(rr, g);   // 4.66: 30/50 leu todas as linhas em 79 fotos (noite e dia); com 15/55 faltava 1 em cada 5
             }, 3))
             {
                 foreach (var line in WinOcr.Lines(bmp))
-                    if (line.IndexOf("xperi", StringComparison.OrdinalIgnoreCase) >= 0) res.Add(line);
+                    if (XpWordRx.IsMatch(line)) res.Add(line);
             }
             return res;
         }
@@ -378,15 +379,17 @@ namespace NvsHunting
             if (ink < 40) return 0;                                   // nada roxo grande na tela: nem chama o OCR
             using (var bmp = WinOcr.Prepare(f, r, FloatXpInk, 1))
                 foreach (var line in WinOcr.Lines(bmp))
-                {
-                    string u = line.ToUpperInvariant().Replace(" ", "");
-                    int i = u.IndexOf("XP"); if (i < 0) i = u.IndexOf("EX");
-                    if (i < 0) continue;
-                    var m = System.Text.RegularExpressions.Regex.Match(u.Substring(i), @"(\d[\d\.,]*)");
-                    int n;
-                    if (m.Success && int.TryParse(m.Groups[1].Value.Replace(".", "").Replace(",", ""), out n) && n > 0 && n < 1000000) return n;
-                }
+                { int n = ParseFloatXp(line); if (n > 0) return n; }
             return 0;
+        }
+        public static int ParseFloatXp(string line)
+        {
+            string u = (line ?? "").ToUpperInvariant().Replace(" ", "");
+            int i = u.IndexOf("XP"), n; if (i < 0) i = u.IndexOf("EX");
+            if (i < 0) return 0;
+            // 4.66 (Regra 74): o 0 do fim às vezes vem como "()" ("19()" virava 19), e só vale ponto de milhar ("205.0" virava 2050)
+            var m = System.Text.RegularExpressions.Regex.Match(u.Substring(i).Replace("()", "0"), @"(\d{1,3}(?:[\.,]\d{3})+(?!\d)|\d+)");
+            return m.Success && int.TryParse(m.Groups[1].Value.Replace(".", "").Replace(",", ""), out n) && n > 0 && n < 1000000 ? n : 0;
         }
 
         // Só o começo das linhas do chat (rolagem e cor do saque), longe de onde aparece a dica do WoW.
@@ -422,8 +425,13 @@ namespace NvsHunting
         static bool ChatLetter(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c), lo = Math.Min(r, Math.Min(g, b)), hi = Math.Max(r, Math.Max(g, b));
-            return g - Math.Max(r, b) >= 60 || b - Math.Max(r, g) >= 60 || ChatYellow(c) || (lo >= 125 && hi - lo <= 25);
+            return g - Math.Max(r, b) >= 60 || (b - Math.Max(r, g) >= 60 && (r <= 30 || Lilac(r, g) > 0.5)) || ChatYellow(c) || (lo >= 125 && hi - lo <= 25);
         }
+
+        // 4.66 (Regra 75): a letra da EXP é lilás (o verde passa do vermelho em 17 no máximo). De noite, a areia iluminada atrás do chat transparente
+        // é azul puxando para o verde (48,96,160: 32 a 49 a mais) e passava por letra: "183 de experiência" saía "me experiênci".
+        // Item raro (0,112,221) não tem vermelho: quem precisa dele olha o r <= 30.
+        static double Lilac(int r, int g) { return Math.Max(0, Math.Min(1, (30 - (g - r)) / 10.0)); }
 
         static bool ChatYellow(int c) { return Frame.R(c) > 140 && Frame.G(c) > 140 && Frame.B(c) < 70; }
 
@@ -557,7 +565,7 @@ namespace NvsHunting
             double yellow = (Math.Min(r, g) - b - 60) / 60.0;
             double green = (g - Math.Max(r, b) - 35) / 50.0;
             double white = (Math.Min(r, Math.Min(g, b)) - 110) / 60.0;
-            double blue = (b - Math.Max(r, g) - 45) / 50.0;
+            double blue = (b - Math.Max(r, g) - 45) / 50.0 * (r <= 30 ? 1 : Lilac(r, g));
             return Math.Max(Math.Max(yellow, green), Math.Max(white, blue));
         }
 
