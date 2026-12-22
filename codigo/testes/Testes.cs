@@ -143,9 +143,9 @@ namespace NvsHunting
                 d("rotulos", Enumerable.Range(0, 12).Select(i => (object)Vision.LabelRedCount(f, false, i)).ToArray());
                 MapPos mp; double graus; bool leu = Beacon.Read(f, out mp, out graus);
                 d("farol", leu ? mp + " " + Txt(graus) : "nada");
-                // 4.49 (Regra 27): nenhum quadro real tem o addon novo — as almas têm que dar "sem leitura" (-2), nunca um número
+                // 4.49 (Regra 27): os quadros de antes dela não têm o addon novo — as almas têm que dar "sem leitura" (-2), nunca um número. Os da neve (22/12) têm: 13 na bolsa
                 var mAlmas = typeof(Beacon).GetMethod("Souls", BF);
-                if (mAlmas != null) { int al = (int)mAlmas.Invoke(null, new object[] { f }); Ok(al == -2, n + ": o farol antigo deu almas = " + al); }
+                if (mAlmas != null) { int al = (int)mAlmas.Invoke(null, new object[] { f }), certas = n.StartsWith("neve_") ? 13 : -2; Ok(al == certas, n + ": o farol deu almas = " + al + " (certo " + certas + ")"); }
                 d("nome do alvo", Le(typeof(GameText), "ReadTargetName", f)); d("coordenadas", Le(typeof(GameText), "ReadCoords", f));
                 d("saque", Le(typeof(GameText), "ReadLootLines", f)); d("texto do erro", Le(typeof(GameText), "ReadErrorText", f));
                 d("itens do chat", ((List<string>)Le(typeof(GameText), "ReadChatLines", f, -1)).Sum(x => GameText.ParseItems(x))); d("EXP do chat", Le(typeof(GameText), "ReadXpLines", f));
@@ -196,6 +196,12 @@ namespace NvsHunting
                 var fu = Abrir(pu); double hu = Vision.TargetHp(fu); bool vivo = t.tela != "Morto"; string nome = (string)Le(typeof(GameText), "ReadTargetName", fu) ?? "";
                 Ok(vivo ? hu > 0 && hu < 0.03 : hu <= 0, t.n + ": vida do alvo " + Txt(hu) + " (na tela " + t.tela + ")"); Sim(t.n, "corpo", vivo ? "n" : "s", Vision.TargetCorpseFrame(fu));
                 Ok(nome.StartsWith("Espancador Garra"), t.n + ": nome \"" + nome + "\" (na tela Espancador Garraivoso)");
+            }
+            // 4.76 (Regra 111): fotos dele de 22/12 na neve da Hibérnia, onde a luz é roxa e passa pela parte vazia da barra de EXP (o resto delas está no gabarito)
+            foreach (var t in new[] { "neve_exp", "neve_sol", "neve_nomes" })
+            {
+                var pn = Path.Combine(pasta, t + ".png"); if (!File.Exists(pn)) { Ok(false, "falta o quadro " + t + " (foto de 22/12)"); continue; }
+                double xn = Vision.XpLevelFill(Abrir(pn)); Ok(Math.Abs(xn - 0.025) < 0.006, t + ": barra de EXP lida como " + Txt(xn) + " (na tela 0,025)");
             }
             // 4.72 (Regra 101): sem o addon, a posição sai do texto embaixo do minimapa. Na Selva Maleva todo 6 era lido como 5, e na areia de dia não saía nada
             // (escrito aqui o que aparece na tela, conferido a olho). Com um número apagado ("48.1, 4_.6") tem que não ler, em vez de ler 4.6
@@ -523,6 +529,9 @@ namespace NvsHunting
                 descansado = false; var escuro = pinta2(false, 0.365, false); noite = false;
                 nb = niveis(new[] { meio, meio, escuro, escuro, meio, escuro, meio, meio, escuro, escuro }); Ok(nb == 0 && Math.Abs(b.LevelFill - p36) < 0.005, "anoiteceu no deserto e o bot disse " + nb + "× que subiu de nível");
                 var alta = pinta2(false, 0.62, false); nb = niveis(new[] { alta, alta, pouca, pouca, pouca }); Ok(nb == 0 && b.LevelFill < 0.1, "a barra lida de 62% para 6% (nunca passou pelo fim) virou nível novo");
+                // 4.76 (Regra 111): na neve roxa a barra em 2,5% saía como 100% em algumas fotos, e a volta virava nível novo
+                var sol = Abrir(Path.Combine(dados, "quadros", "neve_sol.png")); var neve = Abrir(Path.Combine(dados, "quadros", "neve_exp.png"));
+                nb = niveis(new[] { sol, sol, neve, neve, sol, sol }); Ok(nb == 0 && Math.Abs(b.LevelFill - 0.025) < 0.006, "na neve o bot disse " + nb + "× que subiu de nível (barra em " + Txt(b.LevelFill) + ")");
             }
 
             // 4.56 (Regra 44): "Pausado — nenhuma tecla é enviada até continuar". Pausar pelo botão do app tira o WoW da frente; clicar no jogo ainda
@@ -653,6 +662,19 @@ namespace NvsHunting
                     typeof(Bot).GetMethod("Howl", BF).Invoke(b, new object[] { Vision.TargetHp(doisMobs), doAlvo, "teste" });
                     Ok(Palco.Apertou("=") && !Palco.Apertou("TAB") && !Palco.Apertou("G"), "Uivo e o principal " + (morre ? "morreu" : "continua no alvo") + ": saiu procurando com G/TAB [" + string.Join(" | ", log.ToArray()) + "]");
                 }
+                // 4.76 (Regra 109), para quem joga sem o Uivo: o Medo no 2º mob é recusado ("de frente") e o aviso continua na tela depois da volta ao principal: não vale para ele
+                var recusado = Briga(doisMobs, true, 1, 0, 0, "O alvo precisa estar à sua frente."); var mE = typeof(Bot).GetMethod("ErrorKind", BF); var segundo = Vision.FindNameplates(doisMobs).FirstOrDefault(n => !n.IsTarget);
+                {
+                    b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.KeyHowl = ""; cf.KeyPetControl = ""; cf.KeyControl = "6"; cf.LastTargetKey = "G"; cf.ControlAdds = true; lock (Palco.Teclas) Palco.Teclas.Clear();
+                    Ok((string)mE.Invoke(b, new object[] { recusado }) == "frente" && segundo != null, "Medo: o quadro do teste não serve"); Palco.Fonte = () => Palco.Apertou("6") ? recusado : doisMobs;
+                    Por(b, "lastMeHit", DateTime.Now.AddSeconds(3)); Por(b, "lastMeHitStrong", DateTime.Now.AddSeconds(3)); if (segundo != null) { Por(b, "addSeenAt", DateTime.Now.AddSeconds(-3)); Por(b, "addSeenPos", new Point(segundo.FullCx, segundo.Cy)); }
+                    typeof(Bot).GetMethod("ControlAdd", BF).Invoke(b, new object[] { doisMobs, Vision.TargetHp(doisMobs) }); string tipo = (string)mE.Invoke(b, new object[] { recusado });
+                    Ok(Palco.Apertou("6") && tipo == "", "Medo recusado no 2º mob: o aviso valeu para o principal (\"" + tipo + "\") [" + string.Join(" | ", log.ToArray()) + "]");
+                }
+                // e o Medo da vida crítica: o mob foge e sai do alcance — não anda atrás dele
+                antes = cf => { antes1(cf); cf.KeyHowl = ""; cf.KeyControl = "6"; cf.KeyPetControl = ""; }; var fugiu = Briga(Eu(0.22, 0.60, Alvo(0.60)), true, 1, 0, 0, "Fora de alcance.");
+                q = luta(s => Palco.Apertou("6") ? fugiu : semBarra[Math.Min(8, (int)s)], 9);
+                Ok(Palco.Apertou("6") && !Palco.Apertou("W") && !Palco.Apertou("ESC"), "Medo da vida crítica: andou atrás do mob que fugiu: " + q);
                 antes = null; Palco.Fonte = null; return;
             }
             // a faixa que some por menos de 1 s num mob vivo não encerra a luta, e alvo amigo continua sendo largado com ESC
@@ -1652,6 +1674,13 @@ namespace NvsHunting
                 Ok(!tapado(f), "aviso do WoW: viu um aviso que não existe em " + Path.GetFileName(p)); if (tapado(ComAviso(f))) certas++;
             }
             Ok(certas >= 36, "aviso do WoW: com ele na frente, percebeu só em " + certas + " de " + fotos + " fotos");
+            // 4.76 (Regra 110): a dica "Você tem pontos de talento não gastos." (recorte da tela dele de 22/12 15:58:24, nível 52) abre embaixo das barras e não cobre nenhuma
+            {
+                var dica = Abrir(Path.Combine(dados, "quadros", "dica_talentos.png")); var areia = Abrir(Path.Combine(dados, "quadros", "areia_sem_alvo.png")); var px = (int[])areia.Px.Clone();
+                for (int y = 0; y < dica.H; y++) Array.Copy(dica.Px, y * dica.W, px, (836 + y) * areia.W + 700, dica.W);
+                var comDica = new Frame(areia.W, areia.H, px, 0, 0); Ok(!tapado(comDica) && Math.Abs(Vision.PlayerHp(comDica) - 0.87) < 0.03, "a dica dos pontos de talento embaixo das barras passou por aviso na frente delas (vida " + Txt(Vision.PlayerHp(comDica)) + ")");
+                Ok(tapado(ComAviso(comDica)), "aviso do WoW: com a dica dos pontos de talento embaixo, não percebeu o aviso na frente das barras");
+            }
 
             // o bot olhando a tela: vida 95%, mana 60%, pet inteiro; o aviso fica 5 s e some aos poucos no último segundo
             var mCap = typeof(Bot).GetMethod("Cap", BF); var fundo = Abrir(Path.Combine(dados, "quadros", "areia_sem_alvo.png")); var limpa = Eu(0.95, 0.60, fundo); double pet0 = Vision.PetHp(limpa); Ok(pet0 > 0.95, "aviso do WoW: o quadro do teste não serve (pet " + Txt(pet0) + ")");

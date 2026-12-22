@@ -3,7 +3,7 @@
 # (as listas vão entre aspas: sem elas o pwsh separa os números e eles caem nos outros parâmetros)
 # Cenários: normal, dois, perigo, resiste, semalma, tonto, costas, outros, bolsa, vazio, armadura, fraco, pausa, lento, foge, petfraco, torto, ataca, chega, rochas, morro, semfarol, semrota, semclique, urso, seco, ou "todos".
 # -Aprendizado: um aprendizado.ini parado no tempo. Para comparar duas versões enquanto ele caça: sem isso a 2ª versão começa sabendo mais que a 1ª e a mesma semente dá outra caçada.
-# Dois ou mais juntos com +: "dois+rochas". Qualquer um pode ser em outro chão: "normal@noite" (noite, grama, vermelho, neve, marrom, laranja, cinza, roxo).
+# Dois ou mais juntos com +: "dois+rochas". Qualquer um pode ser em outro chão: "normal@noite" (noite, grama, vermelho, neve, marrom, laranja, cinza, roxo, hibernia).
 # Como no testar.ps1, trabalha numa CÓPIA do código com teclado, mouse, tela, relógio e pasta de dados trocados: não toca no WoW nem no config.ini.
 param([int]$Seg = 1800, [string[]]$Sementes = @('1'), [string[]]$Cenarios = @('normal'), [string]$Fonte = '', [int]$Juntos = 4, [string]$Foto = '', [string[]]$Ajuste = @(), [string]$Saida = '', [string]$Aprendizado = '')
 $ErrorActionPreference = 'Stop'

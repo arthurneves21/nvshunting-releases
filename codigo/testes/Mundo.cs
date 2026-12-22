@@ -217,7 +217,7 @@ namespace NvsHunting
             cfg = c; Cen = cen; sorte = new Random(semente); this.rota = rota; pin = new Pincel(quadros, cen.Chao);
             foreach (var k in "0 1 2 3 4 5 6 7 8 9 - = A B C D E F G H I J K L M N O P Q R S T U V W X Y Z TAB ESC SPACE SHIFT CTRL ALT F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 NUM0 NUM1 NUM2 NUM3 NUM4 NUM5 NUM6 NUM7 NUM8 NUM9 UP DOWN LEFT RIGHT".Split(' '))
             { int s = Input.Scan(k); if (s != 0) nomes[(s & 0xFF) | ((s & 0x8000) != 0 ? 0x100 : 0)] = k; }
-            Vida = cen.Vida0; Mana = cen.Mana0; armaduraAte = cen.ArmaduraMin * 60; if (cen.SemPedra) Pedra = 0; if (cen.SemAlma) Almas = 0;
+            Vida = cen.Vida0; Mana = cen.Mana0; armaduraAte = cen.ArmaduraMin * 60; if (cen.SemPedra) Pedra = 0; if (cen.SemAlma) Almas = 0; if (string.IsNullOrEmpty(c.KeyStone)) Pedra = 0; if (string.IsNullOrEmpty(c.KeyPet)) Pet = false;   // -Ajuste "KeyPet=": classe sem pet
             X = rota[0].X * PorX + 6; Y = rota[0].Y * PorY + 4; Dir = 1.0; PetX = X - 3; PetY = Y;
             for (int i = 0; i < cen.Rochas; i++)
             {
@@ -669,12 +669,13 @@ namespace NvsHunting
         readonly Dictionary<string, int[]> icone = new Dictionary<string, int[]>(); readonly int[] pedra0, pedra1; readonly Dictionary<string, Tuple<int, int, byte[]>> textos = new Dictionary<string, Tuple<int, int, byte[]>>();
         readonly double[] ang = new double[38 * 38]; int ox, oy;
         static Frame Abre(string p) { using (var x = new Bitmap(p)) return Frame.FromBitmap(x, 0, 0); }
-        // outros chãos: a mesma areia pintada do escuro ao claro de cada lugar. "noite" e "grama" foram medidos nas fotos e nos prints dele; os outros são cores
-        // prováveis das regiões do 51 ao 60, só para achar leitura que dependa da cor do chão
+        // outros chãos: a mesma areia pintada do escuro ao claro de cada lugar. "noite", "grama" e "hibernia" (a neve roxa) foram medidos nas fotos e nos prints dele; os
+        // outros são cores prováveis das regiões do 51 ao 60, só para achar leitura que dependa da cor do chão
         public static readonly Dictionary<string, int[]> Chaos = new Dictionary<string, int[]>
         {
             { "noite", new[] { 50, 62, 78, 80, 130, 199 } }, { "grama", new[] { 24, 50, 20, 70, 100, 40 } }, { "vermelho", new[] { 95, 40, 25, 168, 82, 50 } }, { "neve", new[] { 165, 180, 200, 242, 247, 253 } },
-            { "marrom", new[] { 58, 36, 25, 118, 82, 52 } }, { "laranja", new[] { 118, 68, 25, 205, 138, 60 } }, { "cinza", new[] { 36, 31, 31, 98, 88, 82 } }, { "roxo", new[] { 48, 32, 62, 120, 88, 140 } }
+            { "marrom", new[] { 58, 36, 25, 118, 82, 52 } }, { "laranja", new[] { 118, 68, 25, 205, 138, 60 } }, { "cinza", new[] { 36, 31, 31, 98, 88, 82 } }, { "roxo", new[] { 48, 32, 62, 120, 88, 140 } },
+            { "hibernia", new[] { 58, 43, 66, 206, 174, 218 } }
         };
         public Pincel(string q, string chao = "")
         {
@@ -771,10 +772,12 @@ namespace NvsHunting
             }
         }
         static int Rgb(double r, double g, double bb) { return unchecked((int)0xFF000000) | ((int)r << 16) | ((int)g << 8) | (int)bb; }
+        int Chao(int x, int y, double k, int r, int g, int bb) { int c = areia[((y + oy) % Ah) * al + ox + x]; return Rgb(Math.Min(255, r + k * Frame.R(c)), Math.Min(255, g + k * Frame.G(c)), Math.Min(255, bb + k * Frame.B(c))); }
+        // a parte vazia da barra deixa passar 40% do chão (medido na areia, de noite e na neve)
         public void ExpBarra(double v)
         {
             int n = (int)(592 * v);
-            for (int y = 934; y <= 943; y++) for (int i = 0; i < 592; i++) Px[y * W + 384 + i] = i < n ? unchecked((int)0xFF502A70) : unchecked((int)0xFF2A1E16);
+            for (int y = 934; y <= 943; y++) for (int i = 0; i < 592; i++) Px[y * W + 384 + i] = i < n ? unchecked((int)0xFF502A70) : Chao(384 + i, y, 0.40, 0, 0, 0);
         }
         // pisca = 0: varinha desligada — o botão dela fica igual o tempo todo, nem a trava das outras magias roda nele (gravado no jogo dele, 22/12)
         public void Botoes(double gcd, bool foraAlc, double pisca, int pedra, bool pedraRecarga)
@@ -800,7 +803,7 @@ namespace NvsHunting
         public void QuadroAlvo(string nome, double vida, bool morto, int total)
         {
             Copia(d, 1180, 664, 200, 60);
-            for (int y = 680; y <= 694; y++) { int c = d.Px[y * W + 1303]; for (int x = 1186; x < 1306; x++) Px[y * W + x] = c; }
+            for (int y = 680; y <= 694; y++) for (int x = 1186; x < 1306; x++) Px[y * W + x] = Chao(x, y, 0.28, 80, 12, 9);   // a faixa do nome também é meio transparente: na neve clara sai (137,60,70)
             string n = nome.Length > 20 ? nome.Substring(0, 19) + "..." : nome; Texto(Tinta(n, "Arial", 11, FontStyle.Regular), 1188, 680, 0xFFD200, true);
             Barra(1187, 1304, 697, 709, morto ? 0 : (121 * vida - 3) / 118, 0, true); var pt = new CultureInfo("pt-BR");
             if (morto) Texto(Tinta("Morto", "Arial", 12, FontStyle.Bold), 1228, 696, 0xFFD200, false);

@@ -3918,8 +3918,9 @@ namespace NvsHunting
             // 4.01: mob fugindo do Uivo (até 11 s) — não ando atrás dele (puxava mais mobs); ele volta quando o medo quebra
             if ((DateTime.Now - howlAt).TotalSeconds < 11)
             {
-                if (Step != "Mob fugindo do Uivo — espero ele voltar") Log("Mob fugindo do Uivo — não ando atrás dele, espero voltar", LogKind.Info);
-                Step = "Mob fugindo do Uivo — espero ele voltar"; lastFaceAt = DateTime.Now; return false;
+                string deQue = "Mob fugindo do " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo" : "Uivo") + " — ";   // 4.76 (Regra 109): o Medo da vida crítica também
+                if (Step != deQue + "espero ele voltar") Log(deQue + "não ando atrás dele, espero voltar", LogKind.Info);
+                Step = deQue + "espero ele voltar"; lastFaceAt = DateTime.Now; return false;
             }
             NoteOutOfRange(f, Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget));
             // 3.12: alvo longe e alguém me batendo agora = é outro mob → não anda até o alvo; larga e luta com quem bate
@@ -4940,6 +4941,9 @@ namespace NvsHunting
             // 3.39 (09/12 21:50 e 22:08: o G deixava o alvo no mob seduzido e o bot jogava 4/3/2 nele): volta e CONFERE
             // pela vida — o principal é o que estava com mobHp; o controlado está quase cheio
             addControlledAt = DateTime.Now; addSeduced = usePet;
+            // 4.76 (Regra 109): o aviso vermelho que está na tela agora é do 2º mob ("de frente"): lido depois da volta, ele fazia o bot girar 180° com o principal na
+            // frente (caçada simulada sem o Uivo: 4 s de costas, vida de 38% a 23%)
+            if (Vision.ErrorText(Cap())) errMuteUntil = DateTime.Now.AddMilliseconds(ErrorShowMs);
             bool back = ReturnToMain(mobHp, add);
             if (!back) Log("Não consegui voltar ao mob principal depois do controle — não ataco o controlado; procuro o principal", LogKind.Warn);
             // 3.51 (pedido de 10/12 17:39): com o Medo o pet ia atrás do mob que fugiu, puxava outros e às vezes morria.
@@ -5136,7 +5140,7 @@ namespace NvsHunting
             if (resortRetry) { ResortHowl(f, me); return true; }
             lastResortDone = true;
             bool howl = HowlPossible(f);   // 3.97: com o Uivo do Terror marcado (e fora de recarga) é ele, não o Medo
-            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo no mob para ganhar tempo e alarme" : howl ? "Uivo do Terror para ganhar tempo e alarme"
+            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? (string.IsNullOrEmpty(cfg.KeyControl) ? "só o alarme" : "Medo no mob para ganhar tempo e alarme") : howl ? "Uivo do Terror para ganhar tempo e alarme"
                 : DateTime.Now < howlReady ? "Uivo em recarga, só o alarme" : "sem mana para o Uivo, só o alarme"), me * 100), LogKind.Error);
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
             // 4.75 (Regra 105): sem Uivo agora (recarga ou mana) → sai assim que der, se a vida continuar crítica (antes era só o alarme e nunca mais nesta luta)
@@ -5153,6 +5157,7 @@ namespace NvsHunting
                 WaitGcd();
                 Key(fk); lastSpellAt = DateTime.Now;
                 int cast = CastMs(fk); Wait(Math.Max(600, cast > 0 ? cast + 250 : 1700));
+                howlAt = DateTime.Now;   // 4.76 (Regra 109): fugindo do Medo ele sai do alcance — não ando atrás dele com a vida crítica
             }
             return true;
         }

@@ -204,10 +204,12 @@ namespace NvsHunting
         // roxo da EXP (123,58,139 a 80,42,112) e as divisórias mais escuras (44,27,56); no descanso a barra é azul forte (68,95,207).
         // 4.66 (Regra 72; caçada de 22/12 no deserto, de noite): valia "qualquer azul", mas a parte vazia da barra é transparente e a areia de noite
         // é azulada ((28,47,75) por trás da barra, (80,130,199) do lado): com a barra em 36% ele lia 97–100% e a volta virava "Subiu de nível!" (28 em 2h30)
+        // 4.76 (Regra 111; foto de 22/12 16:23, neve da Hibérnia): lá a luz é roxa e passa pela parte vazia — (81,67,86), até (92,71,98): com a barra em 2% ele lia de
+        // 7 a 100%. O roxo da barra tem o azul 2 vezes ou mais acima do verde, e o vermelho 1,6 vez (medido na barra e nas divisórias); a neve, 1,4 e 1,3
         static bool IsXpPurple(int c)
         {
             int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-            return b >= 50 && b >= g + 20 && b >= r && r >= g + 12;
+            return b >= 50 && b >= g + 20 && b >= r && r >= g + 12 && 2 * b >= 3 * g && 4 * r >= 5 * g;
         }
         static bool IsXpRested(int c)
         {
@@ -573,7 +575,7 @@ namespace NvsHunting
             // pixels da barra ficam de fora da conta.
             var plates = FindNameplates(f, false).Where(np => np.Cy >= y0 - 8 && np.Cy <= y1 + 8)
                 .Select(np => Rectangle.FromLTRB(np.X0 - f.L(4), np.Cy - f.L(6), Math.Max(np.X1, 2 * np.FullCx - np.X0) + f.L(4), np.Cy + f.L(6))).ToList();
-            int red = 0, rowsWithRed = 0;
+            int red = 0, rowsWithRed = 0, w = x1 - x0; var on = new bool[w * (y1 - y0)];
             for (int y = y0; y < y1; y++)
             {
                 int rowRed = 0;
@@ -583,13 +585,35 @@ namespace NvsHunting
                     {
                         bool onPlate = false;
                         foreach (var r in plates) if (r.Contains(x, y)) { onPlate = true; break; }
-                        if (!onPlate) rowRed++;
+                        if (!onPlate) { rowRed++; on[(y - y0) * w + x - x0] = true; }
                     }
                 }
                 red += rowRed; if (rowRed > 0) rowsWithRed++;
             }
-            if (red < f.L(110)) return false;
-            return rowsWithRed >= f.L(8);
+            if (red < f.L(110) || rowsWithRed < f.L(8)) return false;
+            // 4.76 (Regra 113; foto de 22/12 16:20:53, neve da Hibérnia): mob longe demais para ter barra mostra só o nome, em vermelho e com até 6 linhas de altura. Dois deles
+            // em alturas diferentes passavam na conta acima e, sem texto para ler, o bot entende "não estou de frente" e gira no meio da luta. No aviso de verdade a mesma
+            // palavra tem de 10 a 14 linhas (8 a 11 no vídeo comprimido)
+            return WordHeight(on, w, f.L(7), f.L(2)) >= f.L(8);
+        }
+        // altura da palavra mais alta: pontos a até dx colunas e dy linhas um do outro são da mesma palavra
+        static int WordHeight(bool[] on, int w, int dx, int dy)
+        {
+            int best = 0; var todo = new Stack<int>();
+            for (int i = 0; i < on.Length; i++)
+            {
+                if (!on[i]) continue;
+                int top = i / w, end = top; on[i] = false; todo.Push(i);
+                while (todo.Count > 0)
+                {
+                    int p = todo.Pop(), px = p % w, py = p / w; top = Math.Min(top, py); end = Math.Max(end, py);
+                    for (int y = Math.Max(0, py - dy); y <= py + dy && y * w < on.Length; y++)
+                        for (int x = Math.Max(0, px - dx); x <= px + dx && x < w; x++)
+                            if (on[y * w + x]) { on[y * w + x] = false; todo.Push(y * w + x); }
+                }
+                best = Math.Max(best, end - top + 1);
+            }
+            return best;
         }
 
         // Ângulo (graus, 0..180) que o minimapa girou entre dois quadros, comparando o anel
@@ -673,7 +697,10 @@ namespace NvsHunting
                 return Math.Max(Math.Abs(sr / n - r), Math.Max(Math.Abs(sg / n - g), Math.Abs(sb / n - b)));
             };
             int midL = off(Ref.EdgeL0, Ref.EdgeL1, Ref.EdgeMidY, 113, 88, 59), baseL = off(Ref.EdgeL0, Ref.EdgeL1, Ref.EdgeBaseY, 149, 117, 79);   // com a vida baixa a tela pulsa em vermelho e a moldura inteira muda até 6
-            return midL <= 8 && baseL <= 8 && (off(Ref.EdgeR0, Ref.EdgeR1, Ref.EdgeMidY, 112, 87, 58) > midL + 8 || off(Ref.EdgeR0, Ref.EdgeR1, Ref.EdgeBaseY, 157, 126, 87) > baseL + 8);
+            int midR = off(Ref.EdgeR0, Ref.EdgeR1, Ref.EdgeMidY, 112, 87, 58), baseR = off(Ref.EdgeR0, Ref.EdgeR1, Ref.EdgeBaseY, 157, 126, 87);
+            // 4.76 (Regra 110; 22/12 15:56:54, ao chegar no nível 52): a dica "Você tem pontos de talento não gastos." abre embaixo das barras e só o brilho dela encosta na
+            // linha de baixo da moldura (21; a do meio não muda): não cobre barra nenhuma. O aviso de item muda as duas desde que começa a aparecer (10 e 4)
+            return midL <= 8 && baseL <= 8 && (midR > midL + 8 || baseR > baseL + 8 && midR > midL + 2);
         }
 
         public static double PlayerHp(Frame f)
@@ -910,6 +937,9 @@ namespace NvsHunting
             // Regra nova: R ≥ 1,4×G e R ≥ 3×B. Nos prints com alvo dá 0,67–0,77; sem alvo 0,00; alvo neutro (amarelo, R≈G) não passa.
             int x0 = f.X(Ref.TargetBannerX0, Anchor.Center), x1 = f.X(Ref.TargetBannerX1, Anchor.Center), y0 = f.Y(Ref.TargetBannerY0), y1 = f.Y(Ref.TargetBannerY1);
             int n = 0, hit = 0;
+            // 4.76 (Regra 112; fotos de 22/12 16:21, neve da Hibérnia ao sol): a neve clara e roxa passa pela faixa e deixa o azul dela acima da metade do vermelho em metade dos
+            // pontos (0,33 com 2×B, 0,74 com 1,4×B): o bot não via o quadro do mob. Com a moldura do quadro à vista não é chão, e a folga do azul pode ser maior
+            double blue = TargetBox(f) == 1 ? 1.4 : 2;
             for (int y = y0; y <= y1; y++)
                 for (int x = x0; x <= x1; x += 2)
                 {
@@ -918,7 +948,7 @@ namespace NvsHunting
                     // 3.72: 3×B → 2×B (neblina clara: a faixa sai rosada; ao vivo 0,53–0,56 com 3×B, perto do limite)
                     // 4.53: a areia do deserto (197,142,95: R = 1,39×G e 2,06×B) passava nas duas e virava "quadro do alvo" sem alvo nenhum.
                     // A faixa de verdade é bem mais vermelha (≥ 1,55×G) ou quase sem azul (≥ 2,6×B): igual à regra antiga em 485 imagens.
-                    if (r >= 45 && r >= 1.4 * g && r >= 2 * b && (r >= 1.55 * g || r >= 2.6 * b)) hit++;
+                    if (r >= 45 && r >= 1.4 * g && r >= blue * b && (r >= 1.55 * g || r >= 2.6 * b)) hit++;
                 }
             return n > 0 && hit / (double)n > 0.35;
         }

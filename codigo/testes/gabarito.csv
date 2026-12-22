@@ -21,6 +21,9 @@ mob_de_outro;0.901;0.930;1;-;n;0;n;0;s;n;n
 mob_morrendo_1;0.870;0.765;1;0.053;n;2;n;1;s;n;s
 mob_morrendo_2;0.861;0.724;1;0.045;n;3;s;1;s;n;s
 nao_virou_alvo;0.897;0.898;1;-;s;0;n;0;s;n;n
+neve_exp;1;1;1;-;n;0;n;0;s;n;n
+neve_nomes;1;0.745;1;1;n;0;n;1;s;n;n
+neve_sol;1;0.824;1;1;n;0;n;1;s;n;n
 buff_ausente;0.721;0.747;1;-;n;0;n;0;n;n;n
 segundo_mob;0.815;0.529;1;0.977;n;1;n;1;s;n;s
 sem_mob_andando;0.949;0.801;1;-;n;0;n;0;s;n;n
