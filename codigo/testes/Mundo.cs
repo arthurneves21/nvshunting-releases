@@ -141,7 +141,7 @@ namespace NvsHunting
     sealed class Mob
     {
         public string Nome; public double X, Y, CasaX, CasaY, Vida = 1, Dano = 0.035, Fala = 1; public int Exp = 190;
-        public bool Vivo = true, Loot, Imune, Longe, Alheio, Parado; public double MorreuEm, VoltaEm, ProxGolpe, MedoAte, MedoDir, IndoX, IndoY, IndoAte, ApanhouEm = -99, EstrangeiroEm, PassaEm, PassaAte, TontoEm = -99;
+        public bool Vivo = true, Loot, Imune, Longe, Alheio, Parado, Fugiu; public double MorreuEm, VoltaEm, ProxGolpe, MedoAte, MedoDir, IndoX, IndoY, IndoAte, ApanhouEm = -99, EstrangeiroEm, PassaEm, PassaAte, TontoEm = -99;
         public int Vitima;   // 0 = ninguém, 1 = eu, 2 = o pet
         public readonly List<Efeito> Efeitos = new List<Efeito>();
         public Efeito Tem(string k) { return Efeitos.FirstOrDefault(e => e.Tecla == k); }
@@ -150,11 +150,15 @@ namespace NvsHunting
     sealed class Cenario
     {
         public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46;
-        public bool SemPedra, SemAlma, BolsaCheia; public double Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0;
+        public bool SemPedra, SemAlma, BolsaCheia, Foge; public double Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
         public static Cenario De(string n)
         {
             var c = new Cenario { Nome = n };
+            int ar = n.IndexOf('@'); if (ar > 0) { c.Chao = n.Substring(ar + 1); n = n.Substring(0, ar); }   // "normal@noite" = o mesmo cenário em outro chão (ver Pincel.Chaos)
             if (n == "dois") { c.Dobro = 0.6; c.Mobs = 46; }
+            else if (n == "lento") c.Lento = 0.6;         // servidor lento: a magia aceita na hora só faz efeito 0,2 a 1 s depois
+            else if (n == "foge") c.Foge = true;          // mob que foge com pouca vida e chama os outros
+            else if (n == "petfraco") c.PetFraco = 5;     // o pet morre no meio da luta
             else if (n == "perigo") { c.Dobro = 0.4; c.EuVitima = 0.8; c.Forte = 0.35; }
             else if (n == "resiste") c.Resistir = 0.3;
             else if (n == "semalma") { c.SemAlma = true; c.SemPedra = true; }
@@ -182,6 +186,7 @@ namespace NvsHunting
         public double X, Y, Dir, Vida, Mana; public bool Sentado, Morto; public int Almas = 9, Pedra = 1, MortosPorMim, LootPego, LootHavia; public double Andei, Girei, Exp = 0.40, ExpGanho;
         public Mob Alvo, UltimoAlvo; double pedraAte = -1, armaduraAte, segundoBuff = 900, gcdAte = -1, golpeEm = -99, brigaAte = -1, regenEm, presoAte = -1, tontoAte = -1; string tontoTexto;
         string conj; double conjIni, conjFim; string canal; double canalIni, canalFim, canalProx; bool varinha; double tiroEm; string fila; double filaAte; double uivoAte = -1;
+        readonly List<KeyValuePair<double, Action>> chegando = new List<KeyValuePair<double, Action>>();   // servidor lento: o que ainda não chegou
         Mob indo; double indoLootEm = -1; Mob falhouLoot; double puloAte = -1; public bool Menu; bool camTorta;
         // pet
         public bool Pet = true; public double PetVida = 1, PetX, PetY, PetGolpe; public Mob PetAlvo; bool petSegue;
@@ -194,7 +199,7 @@ namespace NvsHunting
 
         public Mundo(Config c, Cenario cen, int semente, List<MapPos> rota, string quadros)
         {
-            cfg = c; Cen = cen; sorte = new Random(semente); this.rota = rota; pin = new Pincel(quadros);
+            cfg = c; Cen = cen; sorte = new Random(semente); this.rota = rota; pin = new Pincel(quadros, cen.Chao);
             foreach (var k in "0 1 2 3 4 5 6 7 8 9 - = A B C D E F G H I J K L M N O P Q R S T U V W X Y Z TAB ESC SPACE SHIFT CTRL ALT F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 NUM0 NUM1 NUM2 NUM3 NUM4 NUM5 NUM6 NUM7 NUM8 NUM9 UP DOWN LEFT RIGHT".Split(' '))
             { int s = Input.Scan(k); if (s != 0) nomes[(s & 0xFF) | ((s & 0x8000) != 0 ? 0x100 : 0)] = k; }
             Vida = cen.Vida0; Mana = cen.Mana0; armaduraAte = cen.ArmaduraMin * 60; if (cen.SemPedra) Pedra = 0; if (cen.SemAlma) Almas = 0;
@@ -213,7 +218,7 @@ namespace NvsHunting
                 m.CasaX = (a.X + (b.X - a.X) * u) * PorX + Sorteio(-32, 32); m.CasaY = (a.Y + (b.Y - a.Y) * u) * PorY + Sorteio(-32, 32);
                 if (Dist(m.CasaX, m.CasaY, X, Y) > (inicio ? 16 : 45)) break;
             }
-            m.X = m.CasaX; m.Y = m.CasaY; m.Vida = 1; m.Vivo = true; m.Vitima = 0; m.Loot = false; m.Efeitos.Clear(); m.MedoAte = -1; m.ApanhouEm = -99; m.IndoAte = 0; m.Alheio = false; m.EstrangeiroEm = 0;
+            m.X = m.CasaX; m.Y = m.CasaY; m.Vida = 1; m.Vivo = true; m.Vitima = 0; m.Loot = false; m.Efeitos.Clear(); m.MedoAte = -1; m.ApanhouEm = -99; m.IndoAte = 0; m.Alheio = false; m.EstrangeiroEm = 0; m.Fugiu = false;
             m.Nome = Tipos[sorte.Next(Tipos.Length)]; m.Exp = sorte.Next(180, 228); bool forte = sorte.NextDouble() < Cen.Forte; m.Dano = Sorteio(0.028, 0.045) * (forte ? 2 : 1); m.Fala = forte ? 1.4 : 1;
             if (sorte.NextDouble() < Cen.Estranho) m.EstrangeiroEm = t + Sorteio(5, 400);
             // às vezes nasce junto de outro (os dois brigam juntos)
@@ -240,6 +245,7 @@ namespace NvsHunting
         void Um(double dt)
         {
             if (Morto) return;
+            for (int i = 0; i < chegando.Count; i++) if (t >= chegando[i].Key) { var a = chegando[i].Value; chegando.RemoveAt(i--); a(); }
             bool tonto = t < tontoAte;
             // girar e andar
             if (!tonto && !Menu)
@@ -254,7 +260,7 @@ namespace NvsHunting
             {
                 double d = AMim(indo);
                 if (d > 2.6) { double vx = (indo.X - X) / d, vy = (indo.Y - Y) / d; double nd = Math.Atan2(-vx, -vy); double dg = (nd - Dir) * 180 / Math.PI; while (dg > 180) dg -= 360; while (dg < -180) dg += 360; Girei += dg; Dir = nd < 0 ? nd + 2 * Math.PI : nd; ParaTudo(true); Move(vx * 7 * dt, vy * 7 * dt, 7 * dt); }
-                else { if (indoLootEm < 0) indoLootEm = t + 0.35; if (t >= indoLootEm) { PegaLoot(indo); indo = null; indoLootEm = -1; } }
+                else { if (indoLootEm < 0) indoLootEm = t + 0.35 + Cen.Lento * Sorteio(0.4, 1.6); if (t >= indoLootEm) { PegaLoot(indo); indo = null; indoLootEm = -1; } }
             }
             // conjuração e canal
             if (conj != null && t >= conjFim) { var c = conj; conj = null; Terminou(c); }
@@ -319,7 +325,12 @@ namespace NvsHunting
             }
             // outro jogador matando este mob
             if (m.EstrangeiroEm > 0 && t > m.EstrangeiroEm && m.Vitima == 0) { m.Alheio = true; m.Vida -= 0.05 * dt; if (m.Vida <= 0) { m.Vivo = false; m.Loot = false; m.MorreuEm = t; m.VoltaEm = t + Cen.Volta; if (Alvo == m) { } } return; }
-            if (t < m.MedoAte) { Anda(m, Math.Cos(m.MedoDir), Math.Sin(m.MedoDir), 7 * dt); return; }
+            if (t < m.MedoAte)
+            {
+                Anda(m, Math.Cos(m.MedoDir), Math.Sin(m.MedoDir), (m.Fugiu ? 5 : 7) * dt);
+                if (m.Fugiu) foreach (var o in Mobs) if (o != m && o.Vivo && o.Vitima == 0 && Dist(o.X, o.Y, m.X, m.Y) < 8) { Conte("mob fugindo chamou outro"); Briga(o, sorte.NextDouble() < Cen.EuVitima ? 1 : 2); }
+                return;
+            }
             double eu = AMim(m), pt = Pet ? Dist(m.X, m.Y, PetX, PetY) : 999;
             if (m.Vitima == 0)
             {
@@ -348,7 +359,7 @@ namespace NvsHunting
                     if (conj != null && atrasos < 2) { atrasos++; conjFim += 0.4; } if (canal != null && atrasos < 2) { atrasos++; canalFim -= 0.5; }
                     if (sorte.NextDouble() < Cen.Tonto && t > m.TontoEm) { m.TontoEm = t + 18; tontoAte = t + 6; tontoTexto = "Atordoado"; ParaTudo(true); Conte("me atordoaram"); }   // 6 s, como o "Observador Silicouro" dele
                 }
-                else { PetVida -= m.Dano * 0.55 * Sorteio(0.7, 1.3); if (PetVida <= 0) { Pet = false; PetVida = 0; PetAlvo = null; Diz("o pet morreu"); Conte("pet morreu"); } }
+                else { PetVida -= m.Dano * 0.55 * Cen.PetFraco * Sorteio(0.7, 1.3); if (PetVida <= 0) { Pet = false; PetVida = 0; PetAlvo = null; Diz("o pet morreu"); Conte("pet morreu"); } }
             }
         }
         void Anda(Mob m, double vx, double vy, double d) { m.X += vx * d; m.Y += vy * d; }
@@ -372,7 +383,11 @@ namespace NvsHunting
         {
             if (m == null || !m.Vivo) return;
             m.Vida -= q / m.Fala; m.ApanhouEm = t; UltimoFeito = t; EntraEmBriga(); if (m.Vitima == 0) Briga(m, sorte.NextDouble() < Cen.EuVitima ? 1 : 2);
-            if (m.Vida > 0) return;
+            if (m.Vida > 0)
+            {
+                if (Cen.Foge && !m.Fugiu && m.Vida < 0.2 && t > m.MedoAte) { m.Fugiu = true; if (sorte.NextDouble() < 0.7) { m.MedoAte = t + Sorteio(4, 7); m.MedoDir = Math.Atan2(m.Y - Y, m.X - X) + Sorteio(-0.6, 0.6); Conte("mob fugiu"); Diz(m.Nome + " tenta fugir"); } }
+                return;
+            }
             m.Vida = 0; m.Vivo = false; m.MorreuEm = t; m.VoltaEm = t + Cen.Volta * Sorteio(0.8, 1.2); m.Efeitos.Clear(); m.Vitima = 0;
             if (m == Alvo) { varinha = false; if (canal == "alma") { Almas = Math.Min(16, Almas + 1); Linha("Você cria: [Estilhaço de Alma].", 1); } canal = null; if (conj == "medo") conj = null; }
             if (PetAlvo == m) PetAlvo = Mobs.FirstOrDefault(z => z.Vivo && z.Vitima != 0 && t > z.MedoAte);
@@ -463,7 +478,18 @@ namespace NvsHunting
             if ((q == "criapedra" || q == "pet") && Almas <= 0) { Erro("Reagente ausente: Fragmento de Alma"); return; }
             if (q == "canibal") { Erro("Alvo inválido."); return; }
             if (q == "seducao") { Erro("Alvo inválido."); return; }
-            Levanta(); gcdAte = t + 1.5; canal = null; atrasos = 0;
+            Levanta(); gcdAte = t + (q == "varinha" ? 0.5 : 1.5);
+            if (Cen.Lento <= 0) { Efetua(k, q, custo); return; }
+            var quem = comAlvo ? Alvo : null;
+            chegando.Add(new KeyValuePair<double, Action>(t + Cen.Lento * Sorteio(0.4, 1.6), () =>
+            {
+                if (quem != null && !quem.Vivo) { Conte("magia chegou com o mob já morto"); return; }
+                var era = Alvo; if (quem != null) Alvo = quem; double espera = gcdAte; Efetua(k, q, custo); gcdAte = espera; if (quem != null && era != quem) { canal = null; varinha = false; Alvo = era; }
+            }));
+        }
+        void Efetua(string k, string q, double custo)   // a magia foi aceita: o que ela faz
+        {
+            canal = null; atrasos = 0;
             if (q != "varinha" && varinha) { varinha = false; Conte("magia desligou a varinha"); }
             double tempo = q == "criapedra" ? 3 : q == "pet" ? 6 : q == "medo" ? 1.5 : q == "uivo" ? 1.5 : 0;
             if (q == "varinha") { varinha = true; tiroEm = t + 0.5; gcdAte = t + 0.5; Seguro(Alvo); return; }
@@ -515,6 +541,19 @@ namespace NvsHunting
             return sx > -70 && sx < W + 70 && sy > 10 && sy < H - 10;
         }
 
+        public sealed class PlacaCerta { public int X, Y; public double Vida; public bool Alvo, Livre; }
+        public sealed class Certo { public bool Conjura, ConjuraNoFim, Aviso; public readonly List<PlacaCerta> Placas = new List<PlacaCerta>(); }
+        public Certo Verdade()   // o que está desenhado na tela agora (para conferir as leituras)
+        {
+            var q = new Certo { Conjura = conj != null || canal != null, Aviso = t < erroAte && erro.Length > 0 };
+            double fr = conj != null ? (t - conjIni) / Math.Max(0.1, conjFim - conjIni) : canal != null ? (canalFim - t) / Math.Max(0.1, canalFim - canalIni) : 1; q.ConjuraNoFim = fr < 0.04;
+            foreach (var m in Mobs) { int sx, sy; if (m.Vivo && NaTela(m, out sx, out sy)) q.Placas.Add(new PlacaCerta { X = sx, Y = sy, Vida = m.Vida, Alvo = m == Alvo }); }
+            foreach (var a in q.Placas)   // inteira na tela, longe da interface, do chat, dos avisos e das outras barras
+                a.Livre = a.X > 285 && a.X < 1560 && a.Y > 190 && a.Y < 640 && !(t < tontoAte && Math.Abs(a.X - 960) < 220 && a.Y > 410 && a.Y < 520) && !(t < expFlutEm + 1.7 && Math.Abs(a.X - 960) < 240 && a.Y > 330 && a.Y < 560)
+                    && !q.Placas.Any(b => b != a && Math.Abs(b.X - a.X) < 170 && Math.Abs(b.Y - a.Y) < 40) && !Pincel.UI.Any(u => a.X + 95 > u[0] && a.X - 70 < u[0] + u[2] && a.Y + 12 > u[1] && a.Y - 24 < u[1] + u[3]);
+            return q;
+        }
+
         // ---------- a tela ----------
         public Frame Pinta()
         {
@@ -547,12 +586,29 @@ namespace NvsHunting
         readonly Dictionary<string, int[]> icone = new Dictionary<string, int[]>(); readonly int[] pedra0, pedra1; readonly Dictionary<string, Tuple<int, int, byte[]>> textos = new Dictionary<string, Tuple<int, int, byte[]>>();
         readonly double[] ang = new double[38 * 38]; int ox, oy;
         static Frame Abre(string p) { using (var x = new Bitmap(p)) return Frame.FromBitmap(x, 0, 0); }
-        public Pincel(string q)
+        // outros chãos: a mesma areia pintada do escuro ao claro de cada lugar. "noite" e "grama" foram medidos nas fotos e nos prints dele; os outros são cores
+        // prováveis das regiões do 51 ao 60, só para achar leitura que dependa da cor do chão
+        public static readonly Dictionary<string, int[]> Chaos = new Dictionary<string, int[]>
+        {
+            { "noite", new[] { 50, 62, 78, 80, 130, 199 } }, { "grama", new[] { 24, 50, 20, 70, 100, 40 } }, { "vermelho", new[] { 95, 40, 25, 168, 82, 50 } }, { "neve", new[] { 165, 180, 200, 242, 247, 253 } },
+            { "marrom", new[] { 58, 36, 25, 118, 82, 52 } }, { "laranja", new[] { 118, 68, 25, 205, 138, 60 } }, { "cinza", new[] { 36, 31, 31, 98, 88, 82 } }, { "roxo", new[] { 48, 32, 62, 120, 88, 140 } }
+        };
+        public Pincel(string q, string chao = "")
         {
             b = Abre(Path.Combine(q, "areia_sem_alvo.png")); d = Abre(Path.Combine(q, "debuffs_areia.png"));
             // chão: um pedaço limpo de areia (0..620, 110..690), espelhado para emendar
             areia = new int[al * Ah];
             for (int y = 0; y < Ah; y++) for (int x = 0; x < al; x++) { int u = x % Aw, v = y; if (u >= Aw / 2) u = Aw - 1 - u; if (v >= Ah / 2) v = Ah - 1 - v; areia[y * al + x] = b.Px[(110 + v) * W + u]; }
+            if (chao.Length > 0)
+            {
+                int[] t; if (!Chaos.TryGetValue(chao, out t)) throw new Exception("não conheço o chão " + chao);
+                var luz = new List<int>(); for (int i = 0; i < areia.Length; i += 97) luz.Add(Frame.R(areia[i]) + Frame.G(areia[i]) + Frame.B(areia[i])); luz.Sort(); double lo = luz[luz.Count / 50], hi = luz[luz.Count - 1 - luz.Count / 50];
+                for (int i = 0; i < areia.Length; i++)
+                {
+                    double u = Math.Max(0, Math.Min(1, (Frame.R(areia[i]) + Frame.G(areia[i]) + Frame.B(areia[i]) - lo) / (hi - lo))); if (chao == "noite") u = u * u * u;   // de noite quase tudo é escuro, com riscos claros
+                    areia[i] = Rgb(t[0] + (t[3] - t[0]) * u, t[1] + (t[4] - t[1]) * u, t[2] + (t[5] - t[2]) * u);
+                }
+            }
             for (int i = 0; i < 3; i++) icone[new[] { "4", "3", "2" }[i]] = Corta(d, 1185 + 24 * i, 724, 24, 26);
             var p1 = Abre(Path.Combine(q, "pedra_um.png")); var p0 = Abre(Path.Combine(q, "pedra_zero.png")); pedra1 = Corta(p1, 1084, 734, 42, 40); pedra0 = Corta(p0, 1084, 734, 42, 40);
             for (int y = 0; y < 38; y++) for (int x = 0; x < 38; x++) { double a = Math.Atan2(x - 18.5, 18.5 - y) / (2 * Math.PI); ang[y * 38 + x] = a < 0 ? a + 1 : a; }
@@ -609,7 +665,7 @@ namespace NvsHunting
             if (!alvo) return;
             Ret(x + 2, y + 14, 131, 2, 0xFFE93C); Ret(x + 2, y + 30, 131, 2, 0xFFE93C); Ret(x + 1, y + 14, 2, 18, 0xFFE93C); Ret(x + 131, y + 14, 2, 18, 0xFFE93C);
         }
-        static readonly int[][] UI = { new[] { 0, 840, 30, 220 }, new[] { 30, 900, 342, 155 }, new[] { 380, 928, 602, 20 }, new[] { 494, 0, 950, 84 }, new[] { 640, 730, 530, 92 }, new[] { 620, 828, 262, 104 }, new[] { 1595, 0, 90, 46 }, new[] { 1695, 14, 215, 242 }, new[] { 795, 984, 325, 96 }, new[] { 1236, 1048, 300, 32 }, new[] { 1445, 818, 475, 234 } };
+        public static readonly int[][] UI = { new[] { 0, 840, 30, 220 }, new[] { 30, 900, 342, 155 }, new[] { 380, 928, 602, 20 }, new[] { 494, 0, 950, 84 }, new[] { 640, 730, 530, 92 }, new[] { 620, 828, 262, 104 }, new[] { 1595, 0, 90, 46 }, new[] { 1695, 14, 215, 242 }, new[] { 795, 984, 325, 96 }, new[] { 1236, 1048, 300, 32 }, new[] { 1445, 818, 475, 234 } };
         public void Fixos(bool briga, bool semPet, bool semArmadura)
         {
             foreach (var r in UI)
@@ -741,8 +797,8 @@ namespace NvsHunting
                 else if (msg.Contains("ficou sem loot") && m.LootPego > pegos) { Escreve("            !! pegou o loot e não viu"); m.Conte("!! pegou o loot e não viu"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-perdido" + m.Conta["!! pegou o loot e não viu"])); pegos = m.LootPego; }
             };
             b.Start();
-            var vig = new Vigia(b, m); double prox = m.Cen.PausaCada;
-            while (Relogio.Seg < seg && !m.Morto && b.IsRunning()) { Relogio.Dorme(250); vig.Olha(Escreve); if (prox > 0 && Relogio.Seg > prox) { prox += m.Cen.PausaCada; b.Pause(); Relogio.Dorme(9000); b.Resume(); } pct++; }
+            var vig = new Vigia(b, m); double prox = m.Cen.PausaCada; var olho = new Leitor(m, a[4].Replace(".txt", ""));
+            while (Relogio.Seg < seg && !m.Morto && b.IsRunning()) { Relogio.Dorme(250); vig.Olha(Escreve); if (pct % 4 == 0) olho.Confere(Escreve); if (prox > 0 && Relogio.Seg > prox) { prox += m.Cen.PausaCada; b.Pause(); Relogio.Dorme(9000); b.Resume(); } pct++; }
             double fim = Relogio.Seg; if (m.Morto) Relogio.Dorme(8000);
             b.Stop(); b.WaitEnd(5000);
             var r = new StringBuilder();
@@ -750,10 +806,40 @@ namespace NvsHunting
             foreach (var kv in vig.Passos.OrderByDescending(z => z.Value).Take(14)) r.AppendFormat("   {0,5:0.0}%  {1}", kv.Value * 25 / fim, kv.Key).AppendLine();
             foreach (var kv in m.Conta.OrderByDescending(z => z.Value)) r.AppendFormat("   {0,5}  {1}", kv.Value, kv.Key).AppendLine();
             lock (estranho) foreach (var x in estranho.Concat(vig.Achados.Select(z => z.Value + "× " + z.Key))) r.AppendLine("   !! " + x);
+            foreach (var x in olho.Erros.OrderByDescending(z => z.Value)) r.AppendFormat("   !! leitura: {0} de {1} telas: {2}", x.Value, olho.Telas, x.Key).AppendLine();
             Escreve("RESUMO\n" + r); Console.Write(r); saida.Flush();
             return 0;
         }
         static bool IsRunning(this Bot b) { return b.State != RunState.Stopped; }
+
+        // uma vez por segundo: o que as leituras do bot dizem de uma tela x o que o mundo desenhou nela
+        sealed class Leitor
+        {
+            readonly Mundo m; readonly string nome; public readonly Dictionary<string, int> Erros = new Dictionary<string, int>(); public int Telas;
+            public Leitor(Mundo m, string nome) { this.m = m; this.nome = nome; }
+            void Se(bool ok, string oque, string detalhe, Frame f, Action<string> diz)
+            {
+                if (ok) return; int n; Erros.TryGetValue(oque, out n); Erros[oque] = n + 1; if (n >= 3) return;
+                diz("            !! leitura: " + oque + " — " + detalhe); if (Palco.Guarda) using (var bm = f.Crop(0, 0, f.W, f.H)) bm.Save(nome + "-leitura-" + Erros.Count + "-" + n + ".png");
+            }
+            static string P(double v) { return v.ToString("0.00", CultureInfo.InvariantCulture); }
+            public void Confere(Action<string> diz)
+            {
+                if (m.Morto || m.Menu) return; Telas++; var f = m.Pinta(); var q = m.Verdade();
+                double v = Vision.PlayerHp(f); if (m.Vida > 0.04) Se(Math.Abs(v - m.Vida) <= 0.03, "minha vida", "leu " + P(v) + ", era " + P(m.Vida), f, diz);
+                v = Vision.PlayerMana(f); if (m.Mana > 0.04) Se(Math.Abs(v - m.Mana) <= 0.03, "minha mana", "leu " + P(v) + ", era " + P(m.Mana), f, diz);
+                v = Vision.PetHp(f); Se(m.Pet ? m.PetVida < 0.06 || Math.Abs(v - m.PetVida) <= 0.05 : v < 0, "vida do pet", "leu " + P(v) + ", era " + (m.Pet ? P(m.PetVida) : "sem pet"), f, diz);
+                bool vivo = m.Alvo != null && m.Alvo.Vivo; v = Vision.TargetHp(f); Se(vivo ? m.Alvo.Vida < 0.03 || Math.Abs(v - m.Alvo.Vida) <= 0.03 : v <= 0, "vida do alvo", "leu " + P(v) + ", era " + (vivo ? P(m.Alvo.Vida) : "sem alvo vivo"), f, diz);
+                Se(Vision.TargetFramePresent(f) == (m.Alvo != null), "quadro do alvo", m.Alvo != null ? "tem alvo e não viu" : "viu alvo sem ter", f, diz);
+                int db = Vision.TargetDebuffBoxes(f).Count, dv = vivo ? Math.Min(6, m.Alvo.Efeitos.Count) : 0; Se(db == dv || dv == 0 && db == 0, "ícones no mob", "leu " + db + ", eram " + dv, f, diz);
+                Se(Vision.Casting(f) == q.Conjura || q.ConjuraNoFim, "barra de conjuração", q.Conjura ? "tem e não viu" : "viu sem ter", f, diz);
+                Se(Vision.ErrorText(f) == q.Aviso, "aviso vermelho", q.Aviso ? "tem e não viu" : "viu sem ter", f, diz);
+                Se(Vision.CombatIcon(f) == m.EmBriga, "em combate", m.EmBriga ? "está e não viu" : "viu sem estar", f, diz);
+                v = Vision.XpLevelFill(f); Se(Math.Abs(v - m.Exp) <= 0.01, "barra de EXP", "leu " + P(v) + ", era " + P(m.Exp), f, diz);
+                var achou = Vision.FindNameplates(f); foreach (var a in achou) { bool ha = q.Placas.Any(z => Math.Abs(z.X - a.FullCx) <= (z.Livre ? 45 : 130) && Math.Abs(z.Y - (a.Y0 + a.Y1) / 2) <= 16); /* tampada por outra barra ou pela interface: basta um pedaço dela */ Se(ha, "barra de mob que não existe", "em " + a.FullCx + "," + (a.Y0 + a.Y1) / 2, f, diz); }
+                foreach (var z in q.Placas.Where(z => z.Livre)) { var a = achou.FirstOrDefault(w => Math.Abs(z.X - w.FullCx) <= 45 && Math.Abs(z.Y - (w.Y0 + w.Y1) / 2) <= 16); Se(a != null || z.Vida < 0.06, "barra de mob que ele não viu", "em " + z.X + "," + z.Y + " vida " + P(z.Vida), f, diz); if (a != null) Se(a.IsTarget == z.Alvo, "qual barra é a do alvo", z.Alvo ? "a do alvo não foi reconhecida" : "uma barra comum passou pela do alvo", f, diz); }
+            }
+        }
 
         // olha de fora, 4 vezes por segundo, o que o bot está fazendo de estranho
         sealed class Vigia

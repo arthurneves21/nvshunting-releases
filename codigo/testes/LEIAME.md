@@ -13,8 +13,9 @@ pasta do WoW e atualizador são trocados. Pode rodar com o WoW e o app abertos: 
 | combate | o bot fora de luta com as espadas do retrato acesas (`Vision.CombatIcon`): pet brigando sozinho, mob selecionado pelo WoW, mob nas costas | não ajuda o pet; clica em mob longe ou logo depois de uma luta, com as espadas ainda apagando; solta com ESC o mob da briga; repete a magia antes de se virar para o mob que está atrás |
 | virar (2 partes ao mesmo tempo) | um WoW de mentira que recusa quando o mob não está na metade da frente, com o aviso vermelho de 2,05 s: magia, canal e varinha recusados, e o mob em 8 posições em volta | não acaba de frente; demora; corta o próprio canal; deixa a varinha desligada; aperta de novo de costas |
 | loot | mob morto com o personagem atordoado (o aviso "Atordoado" pintado num quadro de corpo) | aperta o F antes de o aviso sumir; acha que o atordoamento passou com o aviso ainda na tela |
+| chao | telas pintadas de chão vermelho, grama e neve (cores medidas nas fotos dele) com pedaços de fotos dele por cima: quadro e vida do alvo, corpo, aviso vermelho, Menu do jogo; barra de mob na beirada da área de procura; mana gasta no meio do descanso; mob que morreu fora da luta | chão lido como alvo, aviso ou menu; ESC repetido em cima do chão vermelho; Menu do jogo aberto que não é fechado; barra cortada ou com o centro errado; letra do aviso lida como barra de mob; corpo que ninguém volta para buscar |
 | telegram | `TelegramLink` contra um servidor de mentira neste PC (nada sai para a internet) | obedece comando velho, de outra pessoa ou de grupo; o "pausar" espera o vídeo subir; o app fecha com uma resposta ainda saindo |
-| chat | linhas do chat dele coladas em cima de um chão que anda (`GameText.ChatScroll`, `Bot.LootNow`, itens, dinheiro e EXP) | chão andando, EXP, "Você cria" ou linha velha que some contando como loot; loot de item ou dinheiro que passa em branco; item, dinheiro ou EXP lido errado |
+| chat | linhas do chat dele coladas em cima de um chão que anda — areia, noite, mato e neve (`GameText.ChatScroll`, `Bot.LootNow`, itens, dinheiro e EXP) | chão andando, EXP, "Você cria" ou linha velha que some contando como loot; loot de item ou dinheiro que passa em branco; item, dinheiro ou EXP lido errado |
 | descanso | Conversão de Vida, pausa, mob que o WoW seleciona sozinho, magia recusada com ele sentado, mana lida com a areia atrás da barra, aviso das barras desligadas e leitura de texto por 3 fios | efeito atrasado da Conversão julgado como "não fez nada"; tempo pausado contando como descanso ou como tempo no ponto; alvo solto com ESC no instante em que me bate; X apertado de novo (ficar em pé) quando a pedra, o pet ou a Armadura são recusados por falta de mana ou de fragmento; areia da noite atrás da barra vazia lida como mana; conselho de apertar V só porque descansou 2 min; erro do leitor de texto quando o EXP e o loot são lidos juntos |
 | teclas | cópia da configuração dele: abrir, salvar, Iniciar; EXP por nível aprendida | alguma tecla, magia ou ajuste mudou sozinho; valor de EXP impossível guardado |
 | addon | `Beacon.Lua` num WoW simulado (Lua 5.1 do OBS) que dá erro em evento desconhecido | parou no meio, valor errado ou diferente do arquivo em `addon/` |
@@ -26,7 +27,7 @@ Os quadros ficam só no PC dele (`%APPDATA%\NvsHunting\testes`), porque têm cha
 `tirar_quadros.ps1` tira de novo do vídeo `2026-12-17 08-25-14.mp4` (os prints e as fotos de 20 a 22/12 não estão no vídeo: só existem lá).
 
 **Erro novo no jogo:** acrescentar o quadro em `quadros.txt`, rodar `tirar_quadros.ps1`, escrever a linha no `gabarito.csv` olhando a imagem
-(`?` = não dá para saber, `-` = sem alvo vivo) e ver o teste falhar antes da correção. Se depende do tempo, fazer uma cena em `Cenas2()`.
+(`?` = não dá para saber, `-` = sem alvo vivo; `placas` = barras de mob com o centro dentro da área de procura) e ver o teste falhar antes da correção. Se depende do tempo, fazer uma cena em `Cenas2()`.
 
 **Provado em 20/12** com `-Fonte`: reprovou a 4.42 (Armadura renovada à toa) e a 4.41 (addon parando em `LEARNED_SPELL_IN_TAB`), e três erros
 plantados: régua de 940 px, tecla de abertura trocada e posição da barra do alvo 12 px fora.
@@ -39,10 +40,13 @@ plantados: régua de 940 px, tecla de abertura trocada e posição da barra do a
 responde às teclas (mobs, magias, vida, mana, pet, chat, farol e rota), com o relógio também simulado: 20 min de caçada em ~2 min, e a mesma semente dá a mesma
 caçada. Serve para achar defeito e para comparar duas versões (`-Fonte`); **não** decide a publicação e não prova nada sobre o jogo: custos, danos e tempos são
 aproximados pelos logs dele, e onde os mobs nascem e quem bate em quem é inventado. Cenários: `normal`, `dois`, `perigo`, `resiste`, `semalma`, `tonto` (o mob atordoa por
-6 s, como o Observador Silicouro), `costas` (mob que chega por trás), `outros`, `bolsa`, `vazio`, `armadura`, `fraco` e `pausa`.
+6 s, como o Observador Silicouro), `costas` (mob que chega por trás), `outros`, `bolsa`, `vazio`, `armadura`, `fraco`, `pausa`,
+`lento` (servidor com atraso), `foge` (mob que corre machucado) e `petfraco` (pet que morre). Qualquer um deles aceita um chão depois de `@`, como `normal@neve`: `noite`, `grama`, `vermelho`,
+`neve`, `marrom`, `laranja`, `cinza` e `roxo`.
 
 No fim de cada registro vem o resumo e as linhas `!!`, o que o mundo sabe e o bot não viu: "disse que pegou o loot e não pegou", "pegou o loot e não viu",
-"descansando em pé", "sentado apanhando", "briga sem alvo", "parado sem fazer nada". Com `NVS_MUNDO_GUARDA=1` ele guarda as últimas imagens do chat de cada erro
+"descansando em pé", "sentado apanhando", "briga sem alvo", "parado sem fazer nada" e "leitura": a cada ~1 s ele compara o que o bot leu na tela (vida, mana, pet, alvo, aviso vermelho, menu, barras de mob) com o que
+o mundo desenhou. Com `NVS_MUNDO_GUARDA=1` ele guarda as últimas imagens do chat de cada erro
 de loot. Os registros e as imagens ficam na pasta temporária: as imagens têm pedaço de print dele, não entram no repositório.
 
 **Mexeu em como o bot enxerga?** 35 quadros são poucos: tirar ~2.000 do vídeo (`ffmpeg -i video -vf fps=1/5 -q:v 1 pasta\%05d.jpg`, demora) e rodar

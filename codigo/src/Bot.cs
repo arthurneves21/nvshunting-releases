@@ -630,15 +630,27 @@ namespace NvsHunting
 
         // 3.42 (09/12 23:41–23:44): o ESC sem alvo abria o "Menu do jogo" e o clique seguinte na plaquinha do mob caía em
         // AddOns/Macros (a janela de Macros ficou com "4321" digitado). Visto aberto: ESC para fechar e aviso no Ao vivo.
-        DateTime menuCheckAt = DateTime.MinValue; bool menuGuarding; int menuClosed;
+        DateTime menuCheckAt = DateTime.MinValue; bool menuGuarding; int menuClosed, menuStays;
         bool CloseGameMenu(Frame f)
         {
             if (menuGuarding || f == null || !Vision.GameMenuOpen(f)) return false;
+            // 4.69 (Regra 84): no chão avermelhado (Durotar, Orgrimmar, Mil Agulhas) a terra passa pelos botões do menu, e o bot apertaria ESC a caçada inteira (cada
+            // ESC larga o alvo, e sem alvo abre o menu de verdade). O próprio ESC responde: era o chão se o menu de verdade só aparece depois dele, ou se
+            // a tela continua igual duas vezes. Daí em diante só o vermelho puro dos botões vale
+            bool sure = Vision.GameMenuSure(f); if (!sure && menuStays >= 2) return false;
             menuGuarding = true;
             try
             {
-                menuClosed++;
                 Input.Down("ESC"); Thread.Sleep(45); Input.Up("ESC"); Thread.Sleep(250);
+                var g = sure ? null : Wow.Capture(wowHwnd); bool opened = g != null && Vision.GameMenuSure(g);
+                if (opened || g != null && Vision.GameMenuOpen(g))
+                {
+                    if (opened) { menuStays = 1; Input.Down("ESC"); Thread.Sleep(45); Input.Up("ESC"); Thread.Sleep(250); }
+                    if (++menuStays == 2) Log("O chão avermelhado daqui parece o Menu do jogo — não aperto mais ESC por causa dele", LogKind.Info);
+                    return true;
+                }
+                if (!sure) menuStays = 0;
+                menuClosed++;
                 Log("O Menu do jogo (ESC) estava aberto — fechei com ESC antes de clicar/apertar qualquer coisa (" + menuClosed + "× na caçada)", LogKind.Warn);
             }
             finally { menuGuarding = false; }
@@ -5595,13 +5607,16 @@ namespace NvsHunting
         // 3.23: quanto tempo cada barra está sem subir (descanso e "descansar antes de andar" na rota)
         sealed class RiseWatch
         {
+            // 4.69 (Regra 82, 22/12 02:38:04 "a mana ficou em 62% por 45 s sem subir"): a Armadura, a pedra e o pet gastam mana no meio do descanso, e a barra leva
+            // mais de 45 s para passar do valor de antes do gasto. Na mana (Spends), cair 4% recomeça a conta do valor novo; vida que cai continua avisando.
+            public bool Spends;
             double best = -1; DateTime bestAt = DateTime.Now;
             public void Reset(double v) { best = v; bestAt = DateTime.Now; }
-            public void See(double v) { if (v < 0) return; if (best < 0 || v > best + 0.01) { best = v; bestAt = DateTime.Now; } }
+            public void See(double v) { if (v < 0) return; if (best < 0 || v > best + 0.01 || Spends && v < best - 0.04) { best = v; bestAt = DateTime.Now; } }
             public double StillSec { get { return (DateTime.Now - bestAt).TotalSeconds; } }
             public double Best { get { return best; } }
         }
-        readonly RiseWatch[] restRise = { new RiseWatch(), new RiseWatch(), new RiseWatch() }, travelRise = { new RiseWatch(), new RiseWatch(), new RiseWatch() };
+        readonly RiseWatch[] restRise = { new RiseWatch(), new RiseWatch { Spends = true }, new RiseWatch() }, travelRise = { new RiseWatch(), new RiseWatch { Spends = true }, new RiseWatch() };
         readonly DateTime[] barIgnoreUntil = new DateTime[3];
 
         // Quanto a barra de EXP andou nesta luta (0..1 do nível); -1 = não dá para saber (sem barra ou subiu de nível).
@@ -5672,6 +5687,7 @@ namespace NvsHunting
             DebuffsOn = new string[0];
             GainXp(n);
             Log("Vi o EXP roxo subir (+" + n + " EXP) — mob morto que a luta não tinha contado (" + Kills + ")", LogKind.Good);
+            if (cfg.AutoLoot && WinOcr.Available && !BagFull) lootPending++;   // 4.69 (Regra 85): o corpo ficava para trás (uns 21 mobs desde 14/12) — agora é a mesma volta do loot dos outros
             // 3.66 (vídeo 18:31:32–18:31:42): esse 2º mob morreu batendo em mim; 2 s depois o "fui atacado" ainda valia (dano
             // dele), o TAB pegou um mob LONGE, virou a câmera 180° e o G da volta do loot achou esse mob em vez dos corpos.
             meHist.Clear(); lastMeHit = DateTime.MinValue; lastMeHitStrong = DateTime.MinValue; petHist.Clear(); lastPetHit = DateTime.MinValue;

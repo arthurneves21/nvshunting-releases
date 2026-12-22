@@ -146,7 +146,7 @@ namespace NvsHunting
         }
 
         // Renders the pixels selected by `keep` as dark text on white, upscaled.
-        public static Bitmap Prepare(Frame f, Rectangle r, Func<int, double> ink, int scale)
+        public static Bitmap Prepare(Frame f, Rectangle r, Func<int, double> ink, int scale, Func<int, int, bool> ground = null)   // ground(x, y) = esse ponto é chão, não letra
         {
             using (var small = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb))
             {
@@ -155,7 +155,7 @@ namespace NvsHunting
                 for (int y = 0; y < r.Height; y++)
                     for (int x = 0; x < r.Width; x++)
                     {
-                        double a = Math.Max(0, Math.Min(1, ink(f.Get(r.X + x, r.Y + y))));
+                        double a = ground != null && ground(r.X + x, r.Y + y) ? 0 : Math.Max(0, Math.Min(1, ink(f.Get(r.X + x, r.Y + y))));
                         int v = (int)Math.Round(255 * (1 - a));
                         px[y * r.Width + x] = unchecked((int)0xFF000000) | (v << 16) | (v << 8) | v;
                     }
@@ -331,7 +331,7 @@ namespace NvsHunting
                 int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
                 if (b < 70) return 0;                       // XP lines are purple-blue (~120,115,205)
                 return (b - Math.Max(rr, g) - 30) / 50.0 * Lilac(rr, g);   // 4.66: 30/50 leu todas as linhas em 79 fotos (noite e dia); com 15/55 faltava 1 em cada 5
-            }, 3))
+            }, 3, ChatGround(f)))
             {
                 foreach (var line in WinOcr.Lines(bmp))
                     if (XpWordRx.IsMatch(line)) res.Add(line);
@@ -412,14 +412,56 @@ namespace NvsHunting
         public static bool[][] ChatInk(Frame f)
         {
             if (f == null) return null;
-            var r = ChatInkRect(f);
+            var r = ChatInkRect(f); var ground = ChatGround(f);
             var m = new bool[r.Height][];
             for (int y = 0; y < r.Height; y++)
             {
                 m[y] = new bool[r.Width];
-                for (int x = 0; x < r.Width; x++) m[y][x] = ChatLetter(f.Get(r.X + x, r.Y + y));
+                for (int x = 0; x < r.Width; x++) m[y][x] = ChatLetter(f.Get(r.X + x, r.Y + y)) && (ground == null || !ground(r.X + x, r.Y + y));
             }
             return m;
+        }
+
+        // 4.69 (Regra 86): o chat é transparente, e chão da cor de uma letra (neve = branco) passava inteiro por letra: o loot entrava no chat e o bot não via.
+        // O traço da letra tem 1 a 3 px: em 460 fotos dele, 4 linhas seguidas cheias da mesma cor nunca passam de 5 px de largura (10 no vídeo comprimido).
+        // Trecho maciço de 16 x 4 px é chão ou uma barra atrás do chat: ele e o que estiver colado nele, da mesma cor, não contam como letra.
+        // Devolve quem diz se o ponto (x, y) da tela é chão; null = não há nada assim (quase sempre).
+        static Func<int, int, bool> ChatGround(Frame f)
+        {
+            var r = ChatRect(f); int w = r.Width, h = r.Height, wide = f.L(16), high = f.L(4);
+            var kind = new byte[w * h]; var tall = new int[w]; Stack<int> todo = null; bool[] off = null;
+            for (int y = 0; y < h; y++)
+                for (int x = 0, run = 0; x < w; x++)
+                {
+                    int i = y * w + x; byte k = kind[i] = InkKind(f.Get(r.X + x, r.Y + y));
+                    tall[x] = k == 0 ? 0 : y > 0 && kind[i - w] == k ? tall[x] + 1 : 1;
+                    run = tall[x] < high ? 0 : x > 0 && run > 0 && kind[i - 1] == k ? run + 1 : 1;
+                    if (run < wide) continue;
+                    if (off == null) { off = new bool[w * h]; todo = new Stack<int>(); }
+                    if (!off[i]) { off[i] = true; todo.Push(i); }
+                }
+            if (off == null) return null;
+            while (todo.Count > 0)
+            {
+                int i = todo.Pop(), x = i % w;
+                if (x > 0) Spread(kind, off, todo, i, i - 1);
+                if (x < w - 1) Spread(kind, off, todo, i, i + 1);
+                if (i >= w) Spread(kind, off, todo, i, i - w);
+                if (i < w * h - w) Spread(kind, off, todo, i, i + w);
+            }
+            return (x, y) => r.Contains(x, y) && off[(y - r.Y) * w + x - r.X];
+        }
+        static void Spread(byte[] kind, bool[] off, Stack<int> todo, int from, int to)
+        {
+            if (off[to] || kind[to] != kind[from]) return;
+            off[to] = true; todo.Push(to);
+        }
+        // cor de letra do chat: 1 amarelo, 2 verde, 3 branco/cinza, 4 lilás/azul; 0 = nenhuma
+        static byte InkKind(int c)
+        {
+            double yellow, green, white, blue; ChatInks(c, out yellow, out green, out white, out blue);
+            double m = Math.Max(Math.Max(yellow, green), Math.Max(white, blue));
+            return (byte)(m <= 0.1 ? 0 : m == yellow ? 1 : m == green ? 2 : m == white ? 3 : 4);
         }
 
         static bool ChatLetter(int c)
@@ -502,7 +544,7 @@ namespace NvsHunting
                 int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
                 if (Math.Min(rr, g) < 110) return 0;              // loot lines are yellow (~225,230,120)
                 return (Math.Min(rr, g) - b - 30) / 60.0;
-            }, 3))
+            }, 3, ChatGround(f)))
             {
                 foreach (var line in WinOcr.Lines(bmp))
                     if (line.IndexOf("saque", StringComparison.OrdinalIgnoreCase) >= 0) res.Add(line);
@@ -529,13 +571,13 @@ namespace NvsHunting
         // "Você recebe o saque:" vai até 1553 — o verde só conta depois de onde o "Você cria:" termina.
         public static int LootInk(Frame f, int fromRow)
         {
-            var r = ChatInkRect(f);
+            var r = ChatInkRect(f); var ground = ChatGround(f);
             int n = 0, x0 = f.X(Ref.ChatLootX, Anchor.Right) - r.X;
             for (int y = Math.Max(0, fromRow); y < r.Height; y++)
                 for (int x = 0; x < r.Width; x++)
                 {
                     int c = f.Get(r.X + x, r.Y + y), R = Frame.R(c), G = Frame.G(c), B = Frame.B(c);
-                    if (ChatYellow(c) || (x >= x0 && G > 130 && R < 115 && B < 115 && G > R + 50)) n++;
+                    if ((ChatYellow(c) || (x >= x0 && G > 130 && R < 115 && B < 115 && G > R + 50)) && (ground == null || !ground(r.X + x, r.Y + y))) n++;
                 }
             return n;
         }
@@ -547,7 +589,7 @@ namespace NvsHunting
             if (f == null || !WinOcr.Available) return res;
             var r = ChatRect(f);
             if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
-            using (var bmp = WinOcr.Prepare(f, r, ChatTextInk, 3))
+            using (var bmp = WinOcr.Prepare(f, r, ChatTextInk, 3, ChatGround(f)))
                 res.AddRange(WinOcr.Lines(bmp));
             return res;
         }
@@ -561,12 +603,16 @@ namespace NvsHunting
         // nas fotos do deserto, e o "Saque: N item(ns)" só contava 1 em cada 4. Com 35 no lugar de 55: 8 de 8 (a grama das fotos dá 28).
         public static double ChatTextInk(int c)
         {
-            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-            double yellow = (Math.Min(r, g) - b - 60) / 60.0;
-            double green = (g - Math.Max(r, b) - 35) / 50.0;
-            double white = (Math.Min(r, Math.Min(g, b)) - 110) / 60.0;
-            double blue = (b - Math.Max(r, g) - 45) / 50.0 * (r <= 30 ? 1 : Lilac(r, g));
+            double yellow, green, white, blue; ChatInks(c, out yellow, out green, out white, out blue);
             return Math.Max(Math.Max(yellow, green), Math.Max(white, blue));
+        }
+        static void ChatInks(int c, out double yellow, out double green, out double white, out double blue)
+        {
+            int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
+            yellow = (Math.Min(r, g) - b - 60) / 60.0;
+            green = (g - Math.Max(r, b) - 35) / 50.0;
+            white = (Math.Min(r, Math.Min(g, b)) - 110) / 60.0;
+            blue = (b - Math.Max(r, g) - 45) / 50.0 * (r <= 30 ? 1 : Lilac(r, g));
         }
 
         // "Você saqueia 1 de Prata, 33 de Cobre." → cobre total (1 ouro = 100 prata = 10000 cobre).

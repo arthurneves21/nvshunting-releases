@@ -117,7 +117,7 @@ namespace NvsHunting
         // +279 px na horizontal e -74 px na vertical (barra verde x1187-1304 y703; faixa do nome y678-691).
         // Número do nível do mob, relativo ao centro da plaquinha (FullCx, Cy) — medido em 05/12.
         public const int PlateLevelDx0 = 71, PlateLevelDx1 = 87, PlateLevelDy = 5;
-        public const int TargetBarLeft = 1187, TargetBarRight = 1304, TargetBarY = 703;
+        public const int TargetBarLeft = 1187, TargetBarRight = 1304, TargetBarY = 703, TargetBoxY = 710;   // 4.69: TargetBoxY = linha clara da moldura embaixo da barra de vida
         public const int TargetNameX0 = 1186, TargetNameX1 = 1312, TargetNameY0 = 679, TargetNameY1 = 696;   // 1.83: nome dourado no quadro do alvo (print 06/12 22:13)
         public const int TargetBannerX0 = 1191, TargetBannerX1 = 1299, TargetBannerY0 = 683, TargetBannerY1 = 692;
         // 3.42: "Menu do jogo" (ESC) — coluna de botões vermelhos largos no meio da tela (print 09/12 23:41:24: Opções … Voltar ao jogo,
@@ -552,13 +552,16 @@ namespace NvsHunting
             return false;
         }
 
+        // 4.69 (Regra 84): a letra do aviso é vermelho puro: de 670 a 980 pontos dela, 600 a 890 têm 3,5 vezes o verde e o azul (138 a 220 no vídeo comprimido); a pedra
+        // e a terra vermelhas de Durotar passavam na conta antiga com até 8.110 pontos e, com 3,5 vezes, ficam em 34
+        static bool IsWarnRed(int c) { int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c); return r > 150 && g < 75 && b < 80 && r >= 3.5 * Math.Max(g, b); }
         public static bool ErrorText(Frame f)
         {
             int x0 = f.X(760, Anchor.Center), x1 = f.X(1160, Anchor.Center), y0 = f.Y(112), y1 = f.Y(150);
             // 4.60 (Regra 58): sem vermelho bastante na faixa do aviso não há aviso, com ou sem barra de mob — nem procura as barras
             // (a procura olha 820 mil pontos da tela e era feita a cada leitura da luta)
             int any = 0;
-            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { int c = f.Get(x, y); if (Frame.R(c) > 150 && Frame.G(c) < 75 && Frame.B(c) < 80) any++; }
+            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) if (IsWarnRed(f.Get(x, y))) any++;
             if (any < f.L(110)) return false;
             // 1.96: a barra de vida de um mob longe pode estar na mesma altura do texto (print de 07/12: "O alvo precisa estar
             // à sua frente." do lado da barrinha de um mob). Antes isso fazia o bot ignorar a mensagem inteira; agora só os
@@ -571,8 +574,7 @@ namespace NvsHunting
                 int rowRed = 0;
                 for (int x = x0; x < x1; x++)
                 {
-                    int c = f.Get(x, y);
-                    if (Frame.R(c) > 150 && Frame.G(c) < 75 && Frame.B(c) < 80)
+                    if (IsWarnRed(f.Get(x, y)))
                     {
                         bool onPlate = false;
                         foreach (var r in plates) if (r.Contains(x, y)) { onPlate = true; break; }
@@ -680,10 +682,28 @@ namespace NvsHunting
             // 4.57 (Regra 48): o começo da barra é procurado com 2 px de folga para a ESQUERDA dela. Com o mob morto (barra vazia) ou sem alvo, o capim
             // ao lado do quadro caía nessa folga e a leitura dava "1% de vida" sem nada verde dentro da barra.
             int x0 = f.X(Ref.TargetBarLeft, Anchor.Center), x1 = f.X(Ref.TargetBarRight, Anchor.Center), y = f.Y(Ref.TargetBarY), dy = Math.Max(2, f.L(5));
+            if (v >= 0 && TargetBox(f) == 0 && !TargetBanner(f)) return -1;   // 4.69 (Regra 84): sem alvo, a grama no lugar do quadro dava "vida" (30 a 100%)
             if (v < 0 || v > 1.5 / (x1 - x0 + 1)) return v;
             for (int yy = y - dy; yy <= y + dy; yy++) if (IsBarGreen(f.Get(x0, yy))) return v;
             return -1;
         }
+        // 4.69 (Regra 84): o quadro do alvo está na tela? A cor da faixa do nome muda com o chão, porque ela é meio transparente, e chão avermelhado ou grama passavam por
+        // quadro de alvo. A moldura não muda: a linha clara embaixo da barra de vida (y 710), com uma escura em cima e outra logo abaixo, saiu igual em 1.677
+        // fotos dele com alvo (dia, noite, areia, grama, corpo) e em nenhuma das 889 sem alvo. No mob elite ela é cinza e tem 2 px.
+        // 1 = está, 0 = não está, -1 = não sei (em outra resolução uma linha de 1 px não cai sempre no mesmo lugar)
+        static int TargetBox(Frame f)
+        {
+            if (Math.Abs(f.S - 1) > 0.001) return -1;
+            int x0 = f.X(Ref.TargetBarLeft + 9, Anchor.Center), x1 = f.X(Ref.TargetBarRight - 8, Anchor.Center), y = f.Y(Ref.TargetBoxY), n = 0, hit = 0;
+            for (int x = x0; x <= x1; x += 2)
+            {
+                n++; int m = Light(f.Get(x, y));
+                if (m >= 60 && m >= 1.6 * Light(f.Get(x, y - 1)) && m >= 1.6 * Math.Min(Light(f.Get(x, y + 1)), Light(f.Get(x, y + 2)))) hit++;
+            }
+            return hit >= 0.7 * n ? 1 : 0;
+        }
+        static int Light(int c) { return Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))); }
+
         // 3.31: está canalizando? -1 = sem barra verde de canal; senão quanto falta (1 = começou, 0 = acabando).
         // O canal encolhe da direita para a esquerda e, se o mob bate, pula para a frente — por isso o bot olha a barra.
         static bool IsChannelGreen(int c) { int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c); return g >= 80 && g > b + 40 && g > r * 1.3; }
@@ -757,29 +777,32 @@ namespace NvsHunting
 
         // 3.42: o "Menu do jogo" (ESC) está aberto? Linhas em que 60%+ da largura do botão é vermelho escuro; o menu dá ~12 faixas,
         // a tela de caça no máximo 2 (barras de vida das plaquinhas). Medido nos 39 prints de 09/12.
-        public static bool GameMenuOpen(Frame f)
+        public static bool GameMenuOpen(Frame f) { return RedButtons(f, 2.2); }
+        // 4.69 (Regra 84): chão avermelhado (Durotar, Orgrimmar, Mil Agulhas) tem o vermelho 2,2 a 3 vezes o resto e pode passar na conta acima; o botão do WoW é vermelho
+        // puro (36 a 400 vezes nos prints dele). false = o menu "aberto" pode ser só o chão (o CloseGameMenu confere se o ESC resolveu)
+        public static bool GameMenuSure(Frame f) { return RedButtons(f, 4); }
+        static bool RedButtons(Frame f, double times)
         {
             int x0 = f.X(Ref.GameMenuX0, Anchor.Center), x1 = f.X(Ref.GameMenuX1, Anchor.Center), y0 = f.Y(Ref.GameMenuY0), y1 = f.Y(Ref.GameMenuY1);
             int step = Math.Max(1, f.L(4)), minRun = Math.Max(2, f.L(4));
             int bands = 0, run = 0;
             for (int y = y0; y <= y1 + 1; y++)
             {
-                bool wide = false;
-                if (y <= y1)
-                {
-                    int n = 0, hit = 0;
-                    for (int x = x0; x <= x1; x += step)
-                    {
-                        int c = f.Get(x, y); n++;
-                        int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-                        if (r >= 55 && r > 2.2 * g && r > 2.2 * b) hit++;
-                    }
-                    wide = n > 0 && hit / (double)n >= 0.6;
-                }
-                if (wide) run++;
+                if (y <= y1 && RedShare(f, y, x0, x1, step, times) >= 0.6) run++;
                 else { if (run >= minRun) bands++; run = 0; }
             }
             return bands >= 6;
+        }
+        // quanto da linha y (0..1) é vermelho "times" vezes mais forte que o verde e o azul
+        static double RedShare(Frame f, int y, int x0, int x1, int step, double times)
+        {
+            int n = 0, hit = 0;
+            for (int x = x0; x <= x1; x += step)
+            {
+                int c = f.Get(x, y), r = Frame.R(c); n++;
+                if (r >= 55 && r > times * Frame.G(c) && r > times * Frame.B(c)) hit++;
+            }
+            return n > 0 ? hit / (double)n : 0;
         }
 
         // 3.70 (vídeo 21-26-12: 6 de 8 corpos sem loot, "O G não selecionou o corpo (quadro do alvo: não)" e o quadro na tela
@@ -794,7 +817,7 @@ namespace NvsHunting
         public static bool TargetGoneGreen(Frame f)
         {
             double blue, green; FriendBand(f, out blue, out green);
-            return green > 0.30 && blue < 0.10 && !TargetFramePresent(f);
+            return green > 0.30 && blue < 0.10 && TargetBox(f) != 1 && !TargetFramePresent(f);
         }
         static void FriendBand(Frame f, out double blueF, out double greenF)
         {
@@ -822,7 +845,7 @@ namespace NvsHunting
                     int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
                     if (r >= 45 && r >= 1.4 * g && r >= 1.6 * b) hit++;
                 }
-            if (n == 0 || hit / (double)n < 0.35) return false;
+            if (n == 0 || hit / (double)n < 0.35 || TargetBox(f) == 0) return false;
             int bx0 = f.X(Ref.TargetBarLeft + 2, Anchor.Center), bx1 = f.X(Ref.TargetBarRight - 1, Anchor.Center);
             int by0 = f.Y(Ref.TargetBarY - 6), by1 = f.Y(Ref.TargetBarY + 7);
             int m = 0, gold = 0, dark = 0;
@@ -837,7 +860,8 @@ namespace NvsHunting
             return m > 0 && gold >= Math.Max(4, m / 60) && dark / (double)m >= 0.6;
         }
 
-        public static bool TargetFramePresent(Frame f)
+        public static bool TargetFramePresent(Frame f) { return TargetBanner(f) && (TargetBox(f) != 0 || TargetHp(f) > 0); }
+        static bool TargetBanner(Frame f)   // a faixa do nome é vermelha (mob inimigo)
         {
             // Bug de 05/12 (print do usuário na floresta): a faixa do nome sai marrom-avermelhada (ex. 84,49,12) com a luz
             // da zona e a regra antiga (R > 2,5×G) dava 0,32 < 0,35 → "Cliquei no mob mas ele não virou alvo" sem parar.
@@ -887,21 +911,26 @@ namespace NvsHunting
             int x0 = f.X(Ref.NpX0, Anchor.Center), x1 = f.X(Ref.NpX1, Anchor.Center);
             int y0 = f.Y(Ref.NpY0), y1 = f.Y(Ref.NpY1);
             x0 = Math.Max(0, x0); x1 = Math.Min(f.W - 1, x1);
+            // 4.69 (Regra 83): a barra em cima da beirada desta área saía cortada — parecia mob machucado, com o centro até 62 px fora do lugar (37 de 1.641
+            // barras nas fotos e no vídeo dele). O vermelho que encosta na beirada é seguido até onde a barra começa ou acaba de verdade.
+            int far = f.L(Ref.NpWidth + 12), xa = Math.Max(0, x0 - far), xb = Math.Min(f.W - 1, x1 + far);
             int minRun = f.L(5);
             var runs = new List<int[]>(); // y, xs, xe
             var px = f.Px;
             for (int y = y0; y <= y1; y++)
             {
                 int start = -1, lastRed = -1, maxGap = f.L(3), row = y * f.W;
-                for (int x = x0; x <= x1 + maxGap + 1; x++)
+                for (int x = x0; x <= x1 + maxGap + 1 || start >= 0; x++)
                 {
                     if (start < 0)   // 4.60 (Regra 58): fora de um trecho vermelho só interessa achar o próximo (a mesma conta de IsPlateRed)
                     {
                         while (x <= x1) { int c = px[row + x], r = (c >> 16) & 255; if (r >= 45) { int g = (c >> 8) & 255, b = c & 255; if (r >= 2.2 * (g > b ? g : b) + 12) break; } x++; }
                         if (x > x1) break;
-                        start = lastRed = x; continue;
+                        start = lastRed = x;
+                        if (x - x0 <= maxGap) for (int k = x - 1, miss = 0; k >= xa && miss <= maxGap; k--) { if (IsPlateRed(px[row + k])) { start = k; miss = 0; } else miss++; }
+                        continue;
                     }
-                    bool red = x <= x1 && IsPlateRed(px[row + x]);
+                    bool red = x <= xb && IsPlateRed(px[row + x]);
                     if (red) lastRed = x;
                     else if (x - lastRed > maxGap)
                     {
@@ -983,6 +1012,8 @@ namespace NvsHunting
                     for (int y = np.Y0 + 1; y < np.Y1; y++) { tot++; if (IsYellow(f.Get(minX - f.L(d), y))) yel++; }
                     if (tot > 0 && yel >= 0.8 * tot) np.IsTarget = true;
                 }
+                if (!np.IsTarget && (np.FullCx < x0 || np.FullCx > x1)) continue;   // o clique é no centro: fora desta área, só interessa se for o alvo
+                if (!np.IsTarget && PlateFill(f, np) < (maxX - minX + 1 < full / 2 ? 0.88 : 0.8)) continue;
                 res.Add(np);
             }
             if (!extras) { res.Sort((a, c) => c.Cy.CompareTo(a.Cy)); return res; }
@@ -992,6 +1023,16 @@ namespace NvsHunting
             if (!res.Any(n => n.IsTarget)) { var t = TargetPlateByFrame(f, x0, y0, x1, y1); if (t != null) { res.RemoveAll(n => Math.Abs(n.Cy - t.Cy) <= f.L(8) && n.X0 <= t.FullCx + full / 2 && n.X1 >= t.FullCx - full / 2); res.Add(t); } }
             res.Sort((a, c) => c.Cy.CompareTo(a.Cy));
             return res;
+        }
+
+        // 4.69 (Regra 87): em cima da neve as letras do aviso vermelho passavam como barra de mob (28 dos 46 avisos reais dele colados num chão claro), e a copa de
+        // uma árvore vermelha também. Na barra de verdade o vermelho é inteiro: 91% do retângulo ou mais nas fotos dele (88% numa barra com outra por cima, 95%
+        // nas de mob machucado); nas letras, 41 a 49%.
+        static double PlateFill(Frame f, Nameplate np)
+        {
+            int all = 0, red = 0;
+            for (int y = np.Y0; y <= np.Y1; y++) for (int x = np.X0; x <= np.X1; x++) { all++; if (IsPlateRed(f.Get(x, y))) red++; }
+            return red / (double)Math.Max(1, all);
         }
 
         // 4.44: o alvo com pouca vida (a parte vazia é transparente: grama e números de dano aparecem por dentro) ou com o aviso vermelho
@@ -1009,7 +1050,15 @@ namespace NvsHunting
                     while (x <= x1)   // 4.60 (Regra 58): a mesma conta de IsFrameYellow, sem chamar uma função por ponto
                     {
                         int c = px[row + x], r = (c >> 16) & 255, g = (c >> 8) & 255;
-                        if (r > 130 && g > 120 && r - (c & 255) > 45 && r - g < 30 && g - r < 60) { if (start < 0) { start = x; hits = 0; } last = x; hits++; }   // 4.67: o 30 era 60 — a areia de dia entrava
+                        if (r > 130 && g > 120 && r - (c & 255) > 45 && r - g < 30 && g - r < 60)   // 4.67: o 30 era 60 — a areia de dia entrava
+                        {
+                            if (start < 0)
+                            {
+                                start = x; hits = 0;
+                                if (x - x0 <= gapMax) for (int k = x - 1, miss = 0; k >= 0 && x0 - k <= full && miss <= gapMax; k--) { if (IsFrameYellow(px[row + k])) { start = k; hits++; miss = 0; } else miss++; }   // 4.69 (Regra 83)
+                            }
+                            last = x; hits++;
+                        }
                         else if (start >= 0) break;
                         x++;
                     }

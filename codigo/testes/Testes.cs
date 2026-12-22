@@ -69,6 +69,7 @@ namespace NvsHunting
                     case "virar": Virar(false); break;
                     case "virar2": Virar(true); break;
                     case "loot": Atordoado(); break;
+                    case "chao": Chao(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
                     case "regua": Regua(); break;
@@ -504,7 +505,7 @@ namespace NvsHunting
                 using (var br = new SolidBrush(Color.FromArgb(26, 20, 18))) g.FillRectangle(br, x0 - 3, y - h, x1 - x0 + 7, 2 * h + 1);
                 using (var br = new SolidBrush(Color.FromArgb(30, 150, 20)))
                 {
-                    if (vida > 0) g.FillRectangle(br, x0, y - h, (int)Math.Round((x1 - x0 + 1) * vida), 2 * h + 1);
+                    if (vida > 0) g.FillRectangle(br, x0, y - h, (int)Math.Round((x1 - x0 + 1) * vida), 2 * h);   // a última linha fica escura: é ela que separa a barra da linha clara do quadro (y 710)
                     if (capim) g.FillRectangle(br, x0 - 2, y - 1, 2, 2);   // só do lado de fora da barra, como o capim de 20/12
                 }
                 if (exp) using (var c = new Bitmap(Path.Combine(dados, "quadros", "corpo_1.png")))   // o "EXP: 170" roxo em cima do personagem
@@ -633,7 +634,8 @@ namespace NvsHunting
             Action anda = () => { de = new Point(Math.Max(5, Math.Min(280, de.X + g.Next(-25, 26))), Math.Max(120, Math.Min(450, de.Y + g.Next(-25, 26)))); };   // o fundo atrás do chat transparente anda com a câmera
             Func<Frame> foto = () => { anda(); return TelaChat(px, fundo, de, brilho, linhas, agora); };
             Func<int, int> olha = vezes => { int sim = 0; for (int i = 0; i < vezes; i++) { agora += 0.3; var f = foto(); Palco.Fonte = () => f; Por(b, "deadSince", DateTime.MaxValue); if ((bool)mLoot.Invoke(b, null)) sim++; } return sim; };
-            foreach (var cena in new[] { new { onde = "areia", f = ar, br = 1.0 }, new { onde = "areia à noite", f = ar, br = 0.65 }, new { onde = "mato", f = mato, br = 1.0 } })
+            var neve = ChaoDe(Color.FromArgb(226, 232, 240), Color.FromArgb(196, 206, 222));   // 4.69 (Regra 86): chão claro atrás do chat transparente
+            foreach (var cena in new[] { new { onde = "areia", f = ar, br = 1.0 }, new { onde = "areia à noite", f = ar, br = 0.65 }, new { onde = "mato", f = mato, br = 1.0 }, new { onde = "neve", f = neve, br = 1.0 }, new { onde = "neve na sombra", f = neve, br = 0.75 } })
             {
                 fundo = cena.f; brilho = cena.br; agora = 1000; linhas = new List<NoChat> { new NoChat { P = E[0], T = 885 }, new NoChat { P = D, T = 886 }, new NoChat { P = E[1], T = 940 }, new NoChat { P = S[0], T = 943 } };
                 Por(b, "lootChatBase", GameText.ChatInk(foto())); int n = olha(12); Ok(n == 0, cena.onde + ": nada entrou no chat e ele disse " + n + " vez(es) que pegou o loot");
@@ -642,6 +644,7 @@ namespace NvsHunting
                 agora = 1009.5; n = olha(8); Ok(n == 0, cena.onde + ": uma linha velha sumiu e ele disse que pegou o loot");
                 linhas.Add(new NoChat { P = S[1], T = agora }); n = olha(1); Ok(n == 1, cena.onde + ": entrou a linha do saque e ele não viu"); n = olha(3); Ok(n == 0, cena.onde + ": contou o mesmo saque de novo");
                 linhas.Add(new NoChat { P = D, T = agora }); n = olha(1); Ok(n == 1, cena.onde + ": entrou o dinheiro e ele não viu");
+                var li = GameText.ReadChatLines(foto(), -1); n = li.Count(z => GameText.ParseItems(z) > 0); Ok(n >= 1, cena.onde + ": a linha \"Você recebe o saque\" está no chat e o texto lido foi [" + string.Join(" / ", li.ToArray()) + "]");
             }
             // 40 mortes seguidas, com as linhas entrando e sumindo nas horas da caçada: nenhum loot falso e nenhum perdido
             int falso = 0, perdeu = 0, comLoot = 0; fundo = ar; brilho = 0.8; linhas.Clear(); agora = 0;
@@ -1168,6 +1171,105 @@ namespace NvsHunting
                 var ar = new object[] { false, false }; try { mWalk.Invoke(b, ar); } finally { Palco.Ao = null; Palco.Fonte = null; }
                 Ok(nF == 1 && f1a >= ce.ate && f1a < ce.ate + 1.1, "loot, " + ce.nome + ": o F saiu " + nF + " vez(es), a primeira em " + f1a.ToString("0.0") + " s");
             }
+        }
+
+        // ---------- 4.69: chão da cor do que o bot procura na tela, barra de mob na beirada da área e mob que morreu fora da luta ----------
+        // uma tela só de chão: faixas deitadas das duas cores (como as camadas de pedra dos cânions), com um pouco de variação; e os pedaços de fotos dele colados em cima
+        static Frame ChaoDe(Color a, Color b, params KeyValuePair<string, Rectangle>[] pedacos)
+        {
+            var px = new int[1920 * 1080]; var g = new Random(7);
+            for (int y = 0; y < 1080; y++) for (int x = 0; x < 1920; x++)
+                {
+                    var c = Math.Sin(y * 2 * Math.PI / 38 + 0.6 * Math.Sin(x / 90.0)) > 0 ? a : b; double k = 0.94 + 0.12 * g.NextDouble();
+                    px[y * 1920 + x] = Cor(Math.Min(255, c.R * k), Math.Min(255, c.G * k), Math.Min(255, c.B * k));
+                }
+            foreach (var p in pedacos)
+            {
+                Frame o; if (!abertos.TryGetValue(p.Key, out o)) abertos[p.Key] = o = Abrir(Path.Combine(dados, "quadros", p.Key + ".png"));
+                for (int y = p.Value.Top; y < p.Value.Bottom; y++) Array.Copy(o.Px, y * 1920 + p.Value.Left, px, y * 1920 + p.Value.Left, p.Value.Width);
+            }
+            return new Frame(1920, 1080, px, 0, 0);
+        }
+        static Frame ComMenu(Frame f)   // o Menu do jogo aberto: fundo escuro e 12 botões vermelhos puros (vermelho 36 vezes o verde ou mais nos botões do WoW dele)
+        {
+            using (var bm = f.Crop(0, 0, f.W, f.H)) using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(122, 3, 2)))
+            { g.FillRectangle(Brushes.Black, 850, 290, 220, 490); for (int i = 0; i < 12; i++) g.FillRectangle(br, 866, 310 + 38 * i, 188, 24); return Frame.FromBitmap(bm, 0, 0); }
+        }
+        static void Chao()
+        {
+            Func<string, int, int, int, int, KeyValuePair<string, Rectangle>> peca = (n, x, y, w, h) => new KeyValuePair<string, Rectangle>(n, new Rectangle(x, y, w, h));
+            // cores medidas nas fotos dele: pedra de Durotar, terra de Mil Agulhas, chão de Orgrimmar; e a grama
+            var rocha = Color.FromArgb(170, 70, 20); var rocha2 = Color.FromArgb(120, 74, 52); var terra = Color.FromArgb(75, 39, 22); var terra2 = Color.FromArgb(96, 52, 43); var grama = Color.FromArgb(60, 132, 34); var grama2 = Color.FromArgb(44, 96, 26);
+            var alvo = peca("alvo_cheio_1", 1172, 672, 220, 72); var corpo = peca("corpo_1", 1172, 672, 220, 72);
+
+            // Regra 84: sem alvo, o chão vermelho ou verde não é quadro de alvo nem vida de alvo; com alvo, o quadro e a vida continuam sendo lidos em cima dele
+            foreach (var c in new[] { new { n = "pedra vermelha", a = rocha, b = rocha2 }, new { n = "terra vermelha", a = terra, b = terra2 }, new { n = "grama", a = grama, b = grama2 }, new { n = "neve", a = Color.FromArgb(226, 232, 240), b = Color.FromArgb(196, 206, 222) } })
+            {
+                var so = ChaoDe(c.a, c.b); double v = Vision.TargetHp(so);
+                Ok(!Vision.TargetFramePresent(so) && !Vision.TargetFrameReal(so) && !Vision.TargetCorpseFrame(so) && v <= 0, c.n + " sem alvo: quadro do alvo " + (Vision.TargetFramePresent(so) ? "sim" : "não") + ", corpo " + (Vision.TargetCorpseFrame(so) ? "sim" : "não") + ", vida " + Txt(v));
+                Ok(!Vision.ErrorText(so), c.n + ": viu aviso vermelho sem ter");
+                var com = ChaoDe(c.a, c.b, alvo); v = Vision.TargetHp(com); Ok(Vision.TargetFramePresent(com) && Vision.TargetFrameReal(com) && Math.Abs(v - 1) < 0.03, c.n + " com alvo cheio: quadro " + (Vision.TargetFramePresent(com) ? "sim" : "não") + ", vida " + Txt(v));
+                var morto = ChaoDe(c.a, c.b, corpo); Ok(Vision.TargetCorpseFrame(morto) && Vision.TargetFramePresent(morto) && Vision.TargetHp(morto) <= 0, c.n + ": o corpo selecionado não foi reconhecido");
+                Ok(Vision.ErrorText(Briga(so, false, 1, 0, 0, "O alvo precisa estar à sua frente.")), c.n + ": o aviso vermelho está na tela e ele não viu");
+            }
+
+            // Regra 84: em cima do chão vermelho o ESC não pode sair a caçada inteira; o Menu do jogo de verdade continua sendo fechado, em qualquer chão
+            ushort esc = (ushort)(Input.Scan("ESC") & 0xFF); var mMenu = typeof(Bot).GetMethod("CloseGameMenu", BF);
+            foreach (bool vermelho in new[] { true, false })
+            {
+                var chao = vermelho ? ChaoDe(rocha, rocha2) : ChaoDe(grama, grama2); var menu = ComMenu(chao); List<string> log; var b = BotParado(out log); bool aberto = false; int n = 0, fim = 0; string q = vermelho ? "chão vermelho" : "grama";
+                Ok(Vision.GameMenuOpen(menu), q + ": o Menu do jogo aberto não foi reconhecido");
+                Palco.Fonte = () => aberto ? menu : chao; Palco.Ao = (s, desce) => { if (desce && s == esc) { n++; aberto = !aberto; } };   // sem alvo, o ESC abre e fecha o menu
+                for (int i = 0; i < 9; i++) { if (i == 6) fim = n; mMenu.Invoke(b, new object[] { Palco.Tela() }); }
+                Ok(!aberto && n - fim == 0 && n <= 4, q + ", sem menu: apertou ESC " + n + " vez(es), " + (n - fim) + " nas 3 últimas olhadas, e o menu ficou " + (aberto ? "aberto" : "fechado"));
+                for (int i = 0; i < 3; i++) { aberto = true; n = 0; mMenu.Invoke(b, new object[] { Palco.Tela() }); Ok(!aberto && n == 1, q + ": o Menu do jogo aberto não foi fechado com 1 ESC (" + n + ")"); }
+                Palco.Ao = null; Palco.Fonte = null;
+            }
+
+            // Regra 83: barra cheia em cima da beirada da área de procura (x 270 e 1650) é uma barra cheia, com o centro no lugar certo; com o centro fora dela não interessa
+            var fundo = ChaoDe(Color.FromArgb(70, 100, 40), Color.FromArgb(60, 88, 36));
+            foreach (int x in new[] { 285, 300, 320, 600, 1600, 1620, 1640 })
+            {
+                var l = Vision.FindNameplates(Briga(fundo, false, 1, x, 400)); double larga = l.Count == 1 ? (l[0].X1 - l[0].X0 + 1) / (double)Ref.NpWidth : 0;
+                Ok(l.Count == 1 && Math.Abs(l[0].FullCx - x) <= 4 && larga > 0.95, "barra de mob cheia com o centro em x " + x + ": " + (l.Count == 0 ? "não viu" : "centro " + l[0].FullCx + ", " + (int)(larga * 100) + "% cheia"));
+            }
+            foreach (int x in new[] { 225, 250, 1670, 1700 }) { var l = Vision.FindNameplates(Briga(fundo, false, 1, x, 400)); Ok(l.Count == 0, "barra com o centro em x " + x + " (fora da área): ia clicar em " + (l.Count == 0 ? "" : l[0].ToString())); }
+
+            // Regra 87: em cima da neve, as letras do aviso vermelho (tiradas das fotos dele) não são barra de mob; e a barra de mob continua sendo achada
+            var neve = ChaoDe(Color.FromArgb(226, 232, 240), Color.FromArgb(196, 206, 222));
+            foreach (string n in new[] { "conjurando_1", "conjurando_2", "conjurando_3", "erro_nao_pronto", "noite_areia_clara" })
+            {
+                var o = Abrir(Path.Combine(dados, "quadros", n + ".png")); var px = (int[])neve.Px.Clone();
+                Func<int, int, bool> letra = (x, y) => { int c = o.Get(x, y); return Frame.R(c) >= 60 && Frame.R(c) >= 2.4 * Math.Max(Frame.G(c), Frame.B(c)); };
+                for (int y = 110; y < 152; y++) for (int x = 700; x < 1220; x++)   // a letra e o contorno escuro dela
+                    {
+                        int c = o.Get(x, y); bool contorno = Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))) < 90 && Enumerable.Range(0, 9).Any(k => letra(x + k % 3 - 1, y + k / 3 - 1));
+                        if (contorno || letra(x, y)) px[y * 1920 + x] = c;
+                    }
+                var t = new Frame(1920, 1080, px, 0, 0); var l = Vision.FindNameplates(t);
+                Ok(Vision.ErrorText(t) && l.Count == 0, "aviso vermelho de " + n + " em cima da neve: aviso " + (Vision.ErrorText(t) ? "sim" : "não") + ", " + l.Count + " barra(s) de mob que não existe(m) " + string.Join(" ", l.Select(z => z.ToString()).ToArray()));
+            }
+            { var l = Vision.FindNameplates(Briga(neve, false, 1, 600, 400)); Ok(l.Count == 1 && Math.Abs(l[0].FullCx - 600) <= 4, "a barra de um mob em cima da neve não foi achada (" + l.Count + ")"); }
+
+            // Regra 82: a mana gasta na Armadura/pedra/pet no meio do descanso recomeça a conta dos 45 s; vida que cai, não
+            {
+                List<string> log; var b = BotParado(out log);
+                foreach (string campo in new[] { "restRise", "travelRise" })
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var w = ((Array)Campo(b, campo)).GetValue(i); var see = w.GetType().GetMethod("See", BF); see.Invoke(w, new object[] { 0.62 }); Por(w, "bestAt", DateTime.Now.AddSeconds(-46)); see.Invoke(w, new object[] { 0.50 });
+                        double parado = (double)w.GetType().GetProperty("StillSec", BF).GetValue(w, null); Ok(i == 1 ? parado < 5 : parado > 45, "descanso: " + (i == 1 ? "a mana gasta numa magia contou como mana que não sobe" : "a vida caindo deixou de contar como vida que não sobe") + " (" + Txt(parado) + " s)");
+                    }
+            }
+
+            // Regra 85: o mob que morreu fora da luta (só o EXP roxo aparece) também tem corpo: fica marcado para a volta do loot; com a bolsa cheia, não
+            if (WinOcr.Available)
+                foreach (bool cheia in new[] { false, true })
+                {
+                    List<string> log; var b = BotParado(out log); ((Config)Campo(b, "cfg")).AutoLoot = true; b.BagFull = cheia; var tela = Abrir(Path.Combine(dados, "quadros", "corpo_1.png")); Palco.Fonte = () => tela; Por(b, "deadSince", DateTime.MaxValue);
+                    typeof(Bot).GetMethod("CatchMissedKill", BF).Invoke(b, new object[] { tela }); int falta = (int)Campo(b, "lootPending"); Palco.Fonte = null;
+                    Ok(b.Kills == 1 && falta == (cheia ? 0 : 1), "mob que morreu fora da luta" + (cheia ? ", bolsa cheia" : "") + ": contou " + b.Kills + " mob(s) e marcou " + falta + " corpo(s) para buscar [" + string.Join(" | ", log.ToArray()) + "]");
+                }
         }
 
         static void Iguais(string quando, SortedDictionary<string, string> a, SortedDictionary<string, string> b)
