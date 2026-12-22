@@ -155,22 +155,38 @@ namespace NvsHunting
             int bottom = -1;
             foreach (var r in runs) if (!(r[3] - r[2] + 1 <= 2 && r[1] - r[0] <= 2)) bottom = Math.Max(bottom, r[3]);
             if (bottom < 7 || bottom + 2 >= H) return null;
-            var sb = new StringBuilder();
+            // 4.72 (Regra 101): tom do chão atrás do texto (metade dos pontos da faixa é mais escura que ele); ver embaixo
+            var tones = new int[256]; int ground = 0;
+            for (int y = 6; y < H; y++) for (int x = 0; x < W; x++) tones[mn[y, x]]++;
+            for (int sum = tones[0]; sum < W * (H - 6) / 2 && ground < 255; ) sum += tones[++ground];
+            var sb = new StringBuilder(); int end = -1, dots = 0; bool comma = false;
             foreach (var r in runs)
             {
-                if (r[3] - r[2] + 1 <= 2 && r[1] - r[0] <= 2) { sb.Append('.'); continue; }
+                // 4.72 (Regra 101): número que se apagou em cima da grama deixa um buraco ("41.4" virava "4.4"): melhor não ler do que ler errado.
+                // Medido em 1.689 leituras: 1 a 3 pixels entre um e outro, 4 ou 5 só depois da vírgula.
+                if (end >= 0 && r[0] - end > (comma ? 6 : 3)) return null;
+                bool dot = r[3] - r[2] + 1 <= 2 && r[1] - r[0] <= 2; end = r[1]; comma = dot && ++dots == 2;
+                if (dot) { sb.Append('.'); continue; }
                 if (r[1] - r[0] > 7 || r[0] < 1 || r[0] + 5 > W) return null;
-                var v = new double[60]; int k = 0; double vmin = 999, vmax = -1;
-                for (int y = bottom - 7; y <= bottom + 2; y++)
-                    for (int x = r[0] - 1; x < r[0] + 5; x++) { double val = mn[y, x]; v[k++] = val; vmin = Math.Min(vmin, val); vmax = Math.Max(vmax, val); }
-                for (int i = 0; i < 60; i++) v[i] = (v[i] - vmin) / (vmax - vmin + 1e-6);
                 double best = double.MaxValue, second = double.MaxValue; char bc = '?';
                 var bestBy = new Dictionary<char, double>();
-                foreach (var smp in Samples)
+                // 4.72 (Regra 101; 22/12, Selva Maleva): a beirada esquerda da letra é meio transparente e, em cima de chão escuro, não conta como tinta: o dígito
+                // ficava 1 pixel fora do lugar e TODO 6 era lido como 5 ("46.2" = "45.2"). E na areia clara de dia a sombra preta da letra deixava o chão tão claro
+                // quanto o meio dela ("42.1, 48.7" não era lido). Compara com 1 pixel para cada lado, com e sem a sombra (tudo mais escuro que o chão = chão):
+                // 2.609 dígitos certos em 2.609 nas fotos dele (2.605 contra a posição do addon, 4 a olho). Só vale sem o addon: com ele a posição vem do farol.
+                for (int pass = 0; pass < 6; pass++)
                 {
-                    double d = 0; var t = smp.Value;
-                    for (int i = 0; i < 60; i++) { double q = v[i] - t[i]; d += q * q; }
-                    double old; if (!bestBy.TryGetValue(smp.Key, out old) || d < old) bestBy[smp.Key] = d;
+                    int left = r[0] - 2 + pass % 3, floor = pass < 3 ? 0 : ground; if (left < 0 || left + 6 > W) continue;
+                    var v = new double[60]; int k = 0; double vmin = 999, vmax = -1;
+                    for (int y = bottom - 7; y <= bottom + 2; y++)
+                        for (int x = left; x < left + 6; x++) { double val = Math.Max(mn[y, x], floor); v[k++] = val; vmin = Math.Min(vmin, val); vmax = Math.Max(vmax, val); }
+                    for (int i = 0; i < 60; i++) v[i] = (v[i] - vmin) / (vmax - vmin + 1e-6);
+                    foreach (var smp in Samples)
+                    {
+                        double d = 0; var t = smp.Value;
+                        for (int i = 0; i < 60; i++) { double q = v[i] - t[i]; d += q * q; }
+                        double old; if (!bestBy.TryGetValue(smp.Key, out old) || d < old) bestBy[smp.Key] = d;
+                    }
                 }
                 foreach (var kv in bestBy)
                 {

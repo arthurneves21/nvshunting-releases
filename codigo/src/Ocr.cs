@@ -306,14 +306,27 @@ namespace NvsHunting
             return p;
         }
 
-        // 4.66 (Regra 74): aceita um espaço no meio do número ("9 9 de experiência" virava 9) e o "ri" lido como "n" ("expenéncta": a linha era jogada fora)
-        static readonly Regex XpRx = new Regex(@"(\d(?:[\d\. ]*\d)?)\s*(de\s*)?expe[rn]", RegexOptions.IgnoreCase), XpWordRx = new Regex("xpe[rn]", RegexOptions.IgnoreCase);
+        // 4.66 (Regra 74): aceita um espaço no meio do número ("9 9 de experiência" virava 9) e o "ri" lido como "n" ("expenéncta": a linha era jogada fora).
+        // 4.72 (Regra 94): e a letra antes do "per" trocada ("216 de ekperiênch", simulador 22/12) — com a tela parada (atordoado) a leitura sai igual até desistir
+        static readonly Regex XpRx = new Regex(@"(\d(?:[\d\. ]*\d)?)\s*(de\s*)?\w{1,2}pe[rn]", RegexOptions.IgnoreCase), XpWordRx = new Regex(@"\wpe[rn]", RegexOptions.IgnoreCase);
 
         public static int ParseXp(string line)
         {
             var m = XpRx.Match(line);
             if (!m.Success) return 0;
             int v; return int.TryParse(m.Groups[1].Value.Replace(".", "").Replace(" ", ""), out v) ? v : 0;
+        }
+
+        // As linhas do chat da fileira fromRow (contada do topo dele) para baixo, prontas para o leitor do Windows; -1 = o chat inteiro.
+        // 4.72 (Regra 94): com uma linha nova só, a imagem era uma tira de 25 px, e em tira fina ele trocava dígito ("341" no lugar de 141: é de onde vinham
+        // os EXP que mob nenhum dá) ou não devolvia nada. Vão junto 45 px em branco no lugar das linhas de cima: nas fotos dele, 871 recortes certos em 871
+        // (sem eles, 866; com 12, 20 ou 60 px, 867).
+        static Bitmap ChatImage(Frame f, int fromRow, Func<int, double> ink)
+        {
+            var r = ChatRect(f); var ground = ChatGround(f);
+            if (fromRow <= 0) return WinOcr.Prepare(f, r, ink, 3, ground);
+            int top = r.Top + Math.Min(fromRow, r.Height - 8);
+            return WinOcr.Prepare(f, Rectangle.FromLTRB(r.Left, top - f.L(45), r.Right, r.Bottom), ink, 3, (x, y) => y < top || ground != null && ground(x, y));
         }
 
         // Experience lines of the combat-log chat (purple/blue text), top to bottom.
@@ -324,14 +337,12 @@ namespace NvsHunting
         {
             var res = new List<string>();
             if (f == null || !WinOcr.Available) return res;
-            var r = ChatRect(f);
-            if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
-            using (var bmp = WinOcr.Prepare(f, r, c =>
+            using (var bmp = ChatImage(f, fromRow, c =>
             {
                 int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
                 if (b < 70) return 0;                       // XP lines are purple-blue (~120,115,205)
                 return (b - Math.Max(rr, g) - 30) / 50.0 * Lilac(rr, g);   // 4.66: 30/50 leu todas as linhas em 79 fotos (noite e dia); com 15/55 faltava 1 em cada 5
-            }, 3, ChatGround(f)))
+            }))
             {
                 foreach (var line in WinOcr.Lines(bmp))
                     if (XpWordRx.IsMatch(line)) res.Add(line);
@@ -357,8 +368,20 @@ namespace NvsHunting
         public static string ReadTargetName(Frame f)
         {
             if (f == null || !WinOcr.Available) return null;
+            // 4.72 (Regra 96): às vezes o leitor devolve só uma palavra ("Espancador", 35 de 97 fotos na Selva Maleva): aí lê de novo com outro aumento,
+            // até sair o nome com duas; se não sair, fica com o mais comprido
+            string best = null;
+            foreach (int zoom in new[] { 3, 2, 4 })
+            {
+                string t = TargetNameAt(f, zoom); if (t != null && t.IndexOf(' ') > 0) return t;
+                if (t != null && (best == null || t.Length > best.Length)) best = t;
+            }
+            return best;
+        }
+        static string TargetNameAt(Frame f, int zoom)
+        {
             var r = Rectangle.FromLTRB(f.X(Ref.TargetNameX0, Anchor.Center), f.Y(Ref.TargetNameY0), f.X(Ref.TargetNameX1, Anchor.Center), f.Y(Ref.TargetNameY1));
-            using (var bmp = WinOcr.Prepare(f, r, NameInk, 3))
+            using (var bmp = WinOcr.Prepare(f, r, NameInk, zoom))
                 foreach (var line in WinOcr.Lines(bmp))
                 {
                     var t = System.Text.RegularExpressions.Regex.Replace(line, @"[^\p{L}\s'\-]", "").Trim();
@@ -537,14 +560,12 @@ namespace NvsHunting
         {
             var res = new List<string>();
             if (f == null || !WinOcr.Available) return res;
-            var r = ChatRect(f);
-            if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
-            using (var bmp = WinOcr.Prepare(f, r, c =>
+            using (var bmp = ChatImage(f, fromRow, c =>
             {
                 int rr = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
                 if (Math.Min(rr, g) < 110) return 0;              // loot lines are yellow (~225,230,120)
                 return (Math.Min(rr, g) - b - 30) / 60.0;
-            }, 3, ChatGround(f)))
+            }))
             {
                 foreach (var line in WinOcr.Lines(bmp))
                     if (line.IndexOf("saque", StringComparison.OrdinalIgnoreCase) >= 0) res.Add(line);
@@ -587,9 +608,7 @@ namespace NvsHunting
         {
             var res = new List<string>();
             if (f == null || !WinOcr.Available) return res;
-            var r = ChatRect(f);
-            if (fromRow > 0) { fromRow = Math.Min(fromRow, r.Height - 8); r = Rectangle.FromLTRB(r.Left, r.Top + fromRow, r.Right, r.Bottom); }
-            using (var bmp = WinOcr.Prepare(f, r, ChatTextInk, 3, ChatGround(f)))
+            using (var bmp = ChatImage(f, fromRow, ChatTextInk))
                 res.AddRange(WinOcr.Lines(bmp));
             return res;
         }

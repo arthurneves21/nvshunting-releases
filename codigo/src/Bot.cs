@@ -831,7 +831,7 @@ namespace NvsHunting
             bool loopPressed = false;
             while (DateTime.Now < limit && (HardCc || (!isLoop && Silenced)))
             {
-                if (Silenced && !isLoop && !loopPressed && LoopOn != true && !string.IsNullOrEmpty(cfg.KeyLoop)) { Key(cfg.KeyLoop); loopPressed = true; Log("Silenciado — ligando " + SN(cfg.KeyLoop) + " (varinha) enquanto isso", LogKind.Action); }
+                if (Silenced && !isLoop && !loopPressed && LoopOn != true && !string.IsNullOrEmpty(cfg.KeyLoop) && !LoopLit()) { Key(cfg.KeyLoop); loopPressed = true; Log("Silenciado — ligando " + SN(cfg.KeyLoop) + " (varinha) enquanto isso", LogKind.Action); }
                 Step = CcText + " — esperando passar";
                 Wait(150);
                 var g = Cap();
@@ -1199,7 +1199,8 @@ namespace NvsHunting
             // 3.41: só aceita a busca se ela bater com o que medi no print dele; senão usa a medida
             if (!Vision.CheckBars())
             {
-                Log("A busca das barras achou outra coisa (" + (bars ?? "nada") + ") — uso as posições medidas no seu print (2 barras, principal em 684,798, botões a cada 42 px). Se você mudou as barras de lugar, me mande um print.", LogKind.Info);
+                if (Vision.TopRowSeen) Log("Barras de ação no lugar de sempre (vi a fileira de cima; a borda da de baixo some no chão claro).", LogKind.Good);
+                else Log("A busca das barras achou outra coisa (" + (bars ?? "nada") + ") — uso as posições medidas no seu print (2 barras, principal em 684,798, botões a cada 42 px). Se você mudou as barras de lugar, me mande um print.", LogKind.Info);
                 bars = null;
             }
             if (votes.Select(v => v.Value[3] + "/" + v.Value[2] + "/" + v.Value[6]).Distinct().Count() > 1) Log("Leitura das barras variou entre quadros — fiquei com a que mais repetiu", LogKind.Info);
@@ -2837,6 +2838,7 @@ namespace NvsHunting
             {
                 if (kv.Value.Fights < 2 || string.Equals(kv.Key, n, StringComparison.OrdinalIgnoreCase)) continue;
                 string a = n.ToLowerInvariant(), b = kv.Key.ToLowerInvariant();
+                if (!SameWords(a, b, kv.Key == lastFightName && (DateTime.Now - lastFightAt).TotalMinutes < 30)) continue;
                 double d = Lev(a, b) / (double)Math.Max(a.Length, b.Length);
                 if (a.Length >= 8 && b.StartsWith(a)) d = Math.Min(d, 0.2);          // nome cortado ("Andarilho do")
                 // o quadro do alvo corta nomes compridos: compara com o começo do nome conhecido (mesmo tamanho), com margem maior
@@ -2844,6 +2846,19 @@ namespace NvsHunting
                 if (d < bestD - 0.02 || (Math.Abs(d - bestD) <= 0.02 && kv.Value.Fights > bestF)) { bestD = d; best = kv.Key; bestF = kv.Value.Fights; }
             }
             return best != null && bestD <= 0.35 ? best : n;
+        }
+        // 4.72 (Regra 96; 22/12, Selva Maleva): o urso "Espancador Garraivoso" entrava na conta do "Espancador do Planalto", de outro mapa: a 1ª palavra igual já
+        // bastava para os dois "parecerem". Se um dos dois já tivesse matado o personagem, o outro era pulado, e o descanso saía pelo custo do mob errado.
+        // Agora a 1ª palavra e o resto do nome têm de parecer cada um por si (letra trocada pelo leitor continua valendo: "cias rlnic" = "das Planic").
+        // Só a 1ª palavra lida, o resto perdido: vale se foi o mob da última luta (just).
+        static bool SameWords(string a, string b, bool just)
+        {
+            int i = a.IndexOf(' '), j = b.IndexOf(' ');
+            if (j > 0 && i < 0 && b.StartsWith(a + " ")) return just;
+            if (i < 0 || j < 0) return true;
+            string ra = a.Substring(i + 1), rb = b.Substring(j + 1);
+            if (Lev(a.Substring(0, i), b.Substring(0, j)) > 0.65 * Math.Max(i, j)) return false;
+            return Lev(ra, rb) <= 0.6 * Math.Max(ra.Length, rb.Length) || rb.Length > ra.Length && Lev(ra, rb.Substring(0, ra.Length)) <= 0.6 * ra.Length;   // o quadro corta nome comprido
         }
         static int Lev(string a, string b)
         {
@@ -2873,7 +2888,7 @@ namespace NvsHunting
         {
             ownActionAt = DateTime.Now;
             JoinXp(1500);   // 3.14b: a leitura do EXP do mob anterior termina antes (usa a base do chat)
-            var f0 = CapNow();
+            var f0 = CapNow(); LoopIdleAgain(f0);
             fightStart = new[] { Vision.PlayerHp(f0), Vision.PlayerMana(f0), Vision.PetHp(f0) };
             xpFillAtStart = Vision.XpLevelFill(f0);
             if (WinOcr.Available) chatBase = GameText.ChatInk(f0);
@@ -2987,7 +3002,8 @@ namespace NvsHunting
             int slot = SlotOfKey(cfg.KeyLoop);
             if (slot < 0) return;
             double b, rg; Vision.IconLook(f, Ref.MainRowX + slot * Ref.SlotPitch, Ref.MainRowY, out b, out rg);
-            loopBright = b; loopRG = rg;
+            loopBright = b; loopRG = rg; sweepFull = Vision.SweepLook(f);
+            if (Vision.TargetHp(f) <= 0) loopIdle = loopSeen = LoopLight(f);
         }
 
         // Chamado a cada quadro na luta: guarda a última vez que o ícone do 1 piscou/girou.
@@ -2996,7 +3012,41 @@ namespace NvsHunting
             int slot = SlotOfKey(cfg.KeyLoop);
             if (slot < 0 || double.IsNaN(loopBright)) return;
             double b, rg; Vision.IconLook(f, Ref.MainRowX + slot * Ref.SlotPitch, Ref.MainRowY, out b, out rg);
-            if (Math.Abs(rg - loopRG) > 0.2 || Math.Abs(b - loopBright) > 0.1 * loopBright) loopActiveAt = DateTime.Now;
+            if (Math.Abs(rg - loopRG) > 0.2 || Math.Abs(b - loopBright) > 0.1 * loopBright) { loopActiveAt = DateTime.Now; litAt = DateTime.MinValue; }
+            if (sweepFull != null) { var s = Vision.SweepLook(f); for (int i = 0; i < s.Length; i++) if (s[i] > sweepFull[i]) sweepFull[i] = s[i]; }
+        }
+
+        // 4.72 (Regras 97, 99 e 100), gravado nos botões dele em 22/12, umas 28 vezes por segundo: com a varinha ligada cada tiro trava TODAS as magias (e a
+        // Pedra de Vida) por 1,1 s e sobram 0,7 s livres até o tiro seguinte. O aperto no começo da trava é recusado na hora ("não está pronto"); no último
+        // quarto dela o WoW guarda o aperto e solta a magia assim que ela acaba. O bot não via essa trava: a Corrupção era recusada e pulada (~6 s cada).
+        double[] sweepFull;      // brilho dos 12 botões sem trava: medido parado, no começo, e corrigido para cima na luta
+        void WaitShot()
+        {
+            if (LoopOn != true || sweepFull == null) return;
+            var end = DateTime.Now.AddMilliseconds(1300);
+            while (DateTime.Now < end && Vision.SweepLight(Vision.SweepLook(CapNow()), sweepFull) < 0.8) Wait(40);
+        }
+
+        // A varinha está atirando AGORA? Desligada, o botão dela fica com o brilho de parado o tempo todo (até na trava das outras magias); ligada, pisca ou
+        // escurece na trava e passa pelo brilho de parado só por um instante: três olhadas a 90 ms nunca caíram as três nele (923 olhadas com ela ligada).
+        double loopIdle = double.NaN, loopSeen = double.NaN;   // brilho do botão com a varinha parada: o que vale e o da última vez
+        DateTime litAt = DateTime.MinValue;                    // disse que está ligada e o WatchLoop ainda não confirmou
+        double LoopLight(Frame f) { return Vision.IconLight(f, Ref.MainRowX + SlotOfKey(cfg.KeyLoop) * Ref.SlotPitch, Ref.MainRowY); }
+        // Mob novo no alvo: a varinha está parada. Confere a medida do começo (ligado no meio de uma briga, varinha trocada): vale quando duas seguidas batem.
+        void LoopIdleAgain(Frame f)
+        {
+            if (SlotOfKey(cfg.KeyLoop) < 0) return;
+            double v = LoopLight(f); if (Math.Abs(v - loopSeen) <= 0.01 * v) loopIdle = v; loopSeen = v;
+        }
+        bool LoopLit()
+        {
+            if (SlotOfKey(cfg.KeyLoop) < 0 || double.IsNaN(loopIdle)) return false;
+            for (int i = 0; i < 3; i++)
+            {
+                if (i > 0) Wait(90);
+                if (Math.Abs(LoopLight(CapNow()) - loopIdle) > 0.03 * loopIdle) return true;
+            }
+            return false;
         }
 
         // null = não dá para saber (tecla não é 1–0 ou sem medida parado)
@@ -3028,8 +3078,15 @@ namespace NvsHunting
                 if (!WaitCc(cfg.KeyLoop)) return;
                 // 4.22 (regra 2, vídeo de 17/12: Atirar apertado 0,3 s depois de outra magia → "O feitiço ainda não está pronto"
                 // e a varinha não ligava): o Atirar também tem GCD no WoW Forever — espera ela acabar antes de apertar
-                int gcdLeft = (int)(GcdMs - (DateTime.Now - lastSpellAt).TotalMilliseconds);
-                if (gcdLeft > 0) { Wait(gcdLeft); if (!HostileAlive(Cap()) || LoopOn == true) return; }
+                // 4.72 (Regra 100): depois de uma magia instantânea (ou de uma recusada) a varinha costuma continuar atirando, e apertar o 1 a DESLIGAVA:
+                // 16 vezes em 22/12, ~3,5 s sem atirar cada uma. Olha no fim dessa espera, para não gastar tempo
+                Func<int> gcdLeft = () => (int)(GcdMs - (DateTime.Now - lastSpellAt).TotalMilliseconds);
+                bool waits = gcdLeft() > 0; if (gcdLeft() > 200) Wait(gcdLeft() - 200);
+                bool lit = litAt == DateTime.MinValue && LoopLit();   // disse que sim e ninguém confirmou em 3 s: a medida não serve, aperta
+                if (!lit && gcdLeft() > 0) Wait(gcdLeft());
+                if (waits && (!HostileAlive(Cap()) || LoopOn == true)) return;
+                if (lit) { litAt = loopActiveAt = DateTime.Now; Log(SN(cfg.KeyLoop) + " continua ligado (ícone girando)", LogKind.Good); return; }
+                litAt = DateTime.MinValue;
                 Key(cfg.KeyLoop);
                 lastSpellAt = DateTime.Now;
                 Log(attempt == 1 ? "Ataque: " + SN(cfg.KeyLoop) + " (em loop)" : SN(cfg.KeyLoop) + " não ligou — apertando de novo", LogKind.Action);
@@ -3053,6 +3110,7 @@ namespace NvsHunting
         {
             int left = (int)(GcdMs - (DateTime.Now - lastSpellAt).TotalMilliseconds);
             if (left > 0) Wait(left);
+            WaitShot();
         }
 
         // Presses the opener until its debuff shows under the target frame.
@@ -3162,6 +3220,7 @@ namespace NvsHunting
             if (!(me >= 0 && me < cfg.LowSkipHp / 100.0)) return false;
             return SpellBook.SplitKeys(cfg.LowSkipKeys).Any(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
         }
+        bool DrainLow(double me) { return cfg.DrainOnlyHp > 0 && me >= 0 && me < cfg.DrainOnlyHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyDrainLife); }   // vida na faixa da regra "só Drenar Vida"
         List<string> MissingNow(List<double[]> icons, double me)
         {
             if (manaOut) return new List<string>();   // 3.53: sem mana não reaplica nada — só o 1
@@ -3206,6 +3265,13 @@ namespace NvsHunting
                 if (attempt > 1)
                 {
                     double hpNow = Vision.PlayerHp(Cap());
+                    // 4.72 (Regra 93): com a vida na faixa do "só Drenar Vida" (3.25) não insiste na tecla que não pegou — cada volta custa uns 2 s sem
+                    // drenar (15/12 21:50:33 e 18/12 13:40:18, vida 48%). Só a que a regra mantém no mob (o 3) é tacada de novo.
+                    if (SkipLow(key, hpNow) || DrainLow(hpNow) && !string.Equals(key, (cfg.DrainKeepKey ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        Log(string.Format("Vida em {0:0}% — não insisto em {1}, cuido da vida primeiro", hpNow * 100, SN(key)), LogKind.Info);
+                        return true;
+                    }
                     if (hpStart > 0 && hpNow >= 0 && hpStart - hpNow >= 0.15)
                     {
                         Log(string.Format("Apanhando forte (vida {0:0}% → {1:0}%) — deixo {2} para depois e cuido da luta", hpStart * 100, hpNow * 100, SN(key)), LogKind.Warn);
@@ -3213,6 +3279,7 @@ namespace NvsHunting
                     }
                 }
                 if (first || attempt > 1) CenterOnTarget();   // 3.64
+                WaitShot();
                 var f0 = CapNow();
                 if (!HostileAlive(f0)) return false;
                 var before = Vision.TargetDebuffSigs(f0);
@@ -3238,7 +3305,7 @@ namespace NvsHunting
                 var gcdEnd = pressAt.AddMilliseconds(GcdMs);
                 end = Max(end, gcdEnd);
                 var hardEnd = DateTime.Now.AddMilliseconds((castMs > 0 ? castMs : 1500) + 3500);
-                bool retry = false, sawNotReady = false;
+                bool retry = false, sawNotReady = false, shot = false;
                 while (DateTime.Now < end)
                 {
                     Wait(120);
@@ -3275,8 +3342,16 @@ namespace NvsHunting
                         // nem aperta de novo agora — segue olhando o ícone até a GCD deste aperto acabar (+0,2 s); se até lá
                         // o ícone não veio, aí aperta de novo (já fora da GCD, o WoW não recusa).
                         if ((lastErrorLogged ?? "").ToLowerInvariant().Contains("pronto")) sawNotReady = true;
+                        // 4.72 (Regra 97): aviso novo com a varinha atirando = o aperto caiu na trava de um tiro; não há o que esperar deste aperto
+                        if (sawNotReady && !errBefore && LoopOn == true && (DateTime.Now - pressAt).TotalMilliseconds >= 350) { shot = true; break; }
                         end = Max(end, gcdEnd.AddMilliseconds(200));
                     }
+                }
+                if (shot)
+                {
+                    if (attempt == tries) { Log("O WoW diz que " + SN(key) + " não está pronto — pulo agora", LogKind.Warn); return true; }
+                    Log(SN(key) + " caiu no meio de um tiro da varinha (\"não está pronto\") — aperto de novo assim que ele liberar", LogKind.Info);
+                    continue;
                 }
                 if (!retry && sawNotReady)
                 {
@@ -3633,8 +3708,8 @@ namespace NvsHunting
             string msg = GameText.ReadErrorText(f);
             if (msg.Length > 0 && msg != lastErrorLogged) { lastErrorLogged = msg; Log("WoW disse: \"" + msg + "\"", LogKind.Warn); }
             string m = msg.ToLowerInvariant();
-            if (m.Contains("alcance") || m.Contains("longe") || m.Contains("distante")) return "alcance";
-            if (m.Contains("frente") || m.Contains("olhando") || m.Contains("virad") || m.Length == 0) return "frente";
+            if (m.Contains("alcance") || m.Contains("longe") || m.Contains("distante") || m.Contains("fora de")) return "alcance";   // 4.72: "fora de", "sua fre" = o fim da frase às vezes sai cortado ou trocado
+            if (m.Contains("frente") || m.Contains("sua fre") || m.Contains("olhando") || m.Contains("virad") || m.Length == 0) return "frente";
             return "outro";
         }
 
@@ -4597,7 +4672,7 @@ namespace NvsHunting
         // recarga e o bot entrou na briga contando com ela). Duas provas de recarga: (1) o WoW disse que o item não está pronto
         // (vale 60 s); (2) o botão da pedra escurecido pela sombra da recarga (como o 1 "girando"): brilho abaixo de 62% do
         // mais claro já visto nesse botão.
-        double stoneBright = double.NaN; DateTime stoneCdUntil = DateTime.MinValue, stoneDarkSince = DateTime.MinValue;
+        double stoneBright = double.NaN; DateTime stoneCdUntil = DateTime.MinValue, stoneDarkSince = DateTime.MinValue, stoneDarkLast = DateTime.MinValue;
         bool stoneSlotWrong;   // 3.84: a pedra da bolsa não é a do botão (outro nível) — não espera recarga nem tenta criar a toda hora
         bool StoneCooling(Frame f)
         {
@@ -4611,7 +4686,9 @@ namespace NvsHunting
             // global (1,5 s) passa em todos os botões. Usei a pedra há pouco = recarga dela; senão só conta escuro por 2 s fora dessa sombra.
             if ((DateTime.Now - stoneUsedAt).TotalMinutes < 2.5) return true;
             if ((DateTime.Now - lastSpellAt).TotalMilliseconds < GcdMs + 300) { stoneDarkSince = DateTime.MinValue; return false; }
-            if (stoneDarkSince == DateTime.MinValue) stoneDarkSince = DateTime.Now;
+            // 4.72: 2 s SEGUIDOS vendo escuro — dois tiros da varinha vistos com um intervalo no meio não são recarga
+            if (stoneDarkSince == DateTime.MinValue || (DateTime.Now - stoneDarkLast).TotalMilliseconds > 700) stoneDarkSince = DateTime.Now;
+            stoneDarkLast = DateTime.Now;
             return (DateTime.Now - stoneDarkSince).TotalSeconds >= 2;
         }
         int attackers; DateTime attackersAt = DateTime.MinValue;
@@ -5050,11 +5127,11 @@ namespace NvsHunting
                 // Vida também cura — um tique dele virava "a pedra pegou". Agora a prova é o NÚMERO em cima do botão da pedra
                 // (1 → 0). Só se não der para ler o número vale o salto de vida, e maior (12%: a pedra cura ~20% da vida dele).
                 int cnt0 = StoneCount(Cap());
-                double after = -1; bool healed = false;
+                double after = -1; bool healed = false; DateTime first = DateTime.Now, pressed = first;
                 for (int tries = 0; tries < 3 && !healed; tries++)
                 {
                     StopChannel();   // canalizando (Drenar Vida/Alma), o aperto do item pode não pegar
-                    Key(cfg.KeyStone);
+                    Key(cfg.KeyStone); pressed = DateTime.Now;
                     double prev = me;
                     for (int k = 0; k < 10 && !healed; k++)
                     {
@@ -5069,9 +5146,19 @@ namespace NvsHunting
                             string em = GameText.ReadErrorText(g).ToLowerInvariant();
                             if (em.Contains("item") && em.Contains("pronto"))
                             {
-                                stoneCdUntil = DateTime.Now.AddSeconds(60);
-                                Log("O WoW diz que a Pedra de Vida ainda está em recarga — não aperto de novo por 60 s", LogKind.Warn);
-                                return false;
+                                // 4.72 (Regra 99): nas 8 vezes em que o WoW disse isso (11 a 18/12) a pedra não estava em recarga — o último uso tinha mais de 8
+                                // minutos e a varinha estava ligada: era a trava de 1,1 s de um tiro, que vale para ela também (WaitShot). O bot desistia da
+                                // pedra por 60 s, e em 15/12 20:07:46 e 18/12 13:40:25 ele morreu 22 e 15 s depois. Agora só é recarga se ela foi usada há
+                                // pouco ou se a recusa passa de um tiro inteiro; antes disso aperta de novo a cada 0,2 s (a folga entre os tiros é de 0,7 s).
+                                bool used = (DateTime.Now - stoneUsedAt).TotalMinutes < 2.5;
+                                if (used || (DateTime.Now - first).TotalMilliseconds > 2400)
+                                {
+                                    int s = used ? 60 : 20; stoneCdUntil = DateTime.Now.AddSeconds(s);
+                                    Log("O WoW diz que a Pedra de Vida ainda está em recarga — não aperto de novo por " + s + " s", LogKind.Warn);
+                                    return false;
+                                }
+                                WarnOnce("stoneshot", "A Pedra de Vida caiu no meio de um tiro da varinha (\"não está pronto\") — aperto até ela entrar", 20);
+                                if ((DateTime.Now - pressed).TotalMilliseconds >= 180) { Key(cfg.KeyStone); pressed = DateTime.Now; }
                             }
                         }
                         prev = v; after = v;

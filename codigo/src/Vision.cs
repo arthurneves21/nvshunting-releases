@@ -684,9 +684,32 @@ namespace NvsHunting
             // ao lado do quadro caía nessa folga e a leitura dava "1% de vida" sem nada verde dentro da barra.
             int x0 = f.X(Ref.TargetBarLeft, Anchor.Center), x1 = f.X(Ref.TargetBarRight, Anchor.Center), y = f.Y(Ref.TargetBarY), dy = Math.Max(2, f.L(5));
             if (v >= 0 && TargetBox(f) == 0 && !TargetBanner(f)) return -1;   // 4.69 (Regra 84): sem alvo, a grama no lugar do quadro dava "vida" (30 a 100%)
-            if (v < 0 || v > 1.5 / (x1 - x0 + 1)) return v;
-            for (int yy = y - dy; yy <= y + dy; yy++) if (IsBarGreen(f.Get(x0, yy))) return v;
-            return -1;
+            bool ok = v > 1.5 / (x1 - x0 + 1);
+            for (int yy = y - dy; yy <= y + dy && v >= 0 && !ok; yy++) ok = IsBarGreen(f.Get(x0, yy));
+            return ok ? v : TargetSliver(f) ? 0.01 : -1;
+        }
+        // 4.72 (Regra 95; 22/12 10:31:48, na Selva Maleva: "66 / 4.364" escrito na barra e o bot disse "Mob morto!"): o começo da barra fica debaixo da moldura e,
+        // com menos de ~3% de vida, não sobra verde para ver. O número branco só aparece com o mob vivo (36 fotos dele: 56 a 78 pixels claros; em 189 de mob
+        // morto, onde está escrito "Morto" em dourado, no máximo 5). Sem o "texto de status" do WoW ligado não há número: segue a conferência antiga (3.83).
+        static bool TargetSliver(Frame f)
+        {
+            int box = TargetBox(f); if (box == 0 || box < 0 && !TargetBanner(f)) return false;
+            int n, white, gold, dark; TargetBarInk(f, out n, out white, out gold, out dark);
+            return n > 0 && white * 70 >= n && gold * 100 < n && dark * 10 >= n * 6;
+        }
+        // o que está escrito dentro da barra de vida do alvo (sem a moldura, que também é dourada): pontos olhados, brancos, dourados e escuros
+        static void TargetBarInk(Frame f, out int n, out int white, out int gold, out int dark)
+        {
+            int x0 = f.X(Ref.TargetBarLeft + 2, Anchor.Center), x1 = f.X(Ref.TargetBarRight - 1, Anchor.Center), y0 = f.Y(Ref.TargetBarY - 6), y1 = Math.Min(f.Y(Ref.TargetBarY + 5), f.Y(Ref.TargetBoxY) - 1);
+            n = white = gold = dark = 0;
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    int c = f.Get(x, y), r = Frame.R(c), g = Frame.G(c), b = Frame.B(c); n++;
+                    if (Math.Min(r, Math.Min(g, b)) >= 170) white++;
+                    else if (r >= 140 && g >= 95 && b <= 0.6 * r && r > g) gold++;
+                    else if (Math.Max(r, Math.Max(g, b)) < 80) dark++;
+                }
         }
         // 4.69 (Regra 84): o quadro do alvo está na tela? A cor da faixa do nome muda com o chão, porque ela é meio transparente, e chão avermelhado ou grama passavam por
         // quadro de alvo. A moldura não muda: a linha clara embaixo da barra de vida (y 710), com uma escura em cima e outra logo abaixo, saiu igual em 1.677
@@ -847,17 +870,8 @@ namespace NvsHunting
                     if (r >= 45 && r >= 1.4 * g && r >= 1.6 * b) hit++;
                 }
             if (n == 0 || hit / (double)n < 0.35 || TargetBox(f) == 0) return false;
-            int bx0 = f.X(Ref.TargetBarLeft + 2, Anchor.Center), bx1 = f.X(Ref.TargetBarRight - 1, Anchor.Center);
-            int by0 = f.Y(Ref.TargetBarY - 6), by1 = f.Y(Ref.TargetBarY + 7);
-            int m = 0, gold = 0, dark = 0;
-            for (int y = by0; y <= by1; y++)
-                for (int x = bx0; x <= bx1; x += 2)
-                {
-                    int c = f.Get(x, y); m++;
-                    int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-                    if (r >= 140 && g >= 95 && b <= 0.6 * r && r > g) gold++;
-                    if (Math.Max(r, Math.Max(g, b)) < 80) dark++;
-                }
+            // 4.72 (Regra 95): a conta do dourado descia até a moldura, que também é dourada: no escuro, TODO alvo com a barra vazia parecia "Morto"
+            int m, white, gold, dark; TargetBarInk(f, out m, out white, out gold, out dark);
             return m > 0 && gold >= Math.Max(4, m / 60) && dark / (double)m >= 0.6;
         }
 
@@ -1340,9 +1354,14 @@ namespace NvsHunting
         }
 
         // 3.41: só aceita a busca se ela bater com o que medi no print dele; senão usa a medida (devolve false)
+        // 4.72 (Regra 98): em 133 de 151 inícios a busca só acha a fileira DE CIMA (a borda da de baixo some no chão claro), no lugar de sempre: isso confirma as
+        // posições medidas (TopRowSeen), não é "outra coisa".
+        public static bool TopRowSeen;
         public static bool CheckBars()
         {
-            if (Math.Abs(Ref.MainRowX - Ref.MeasMainX) <= 10 && Math.Abs(Ref.MainRowY - Ref.MeasMainY) <= 8 && Math.Abs(Ref.SlotPitch - Ref.MeasPitch) <= 4) return true;
+            bool side = Math.Abs(Ref.MainRowX - Ref.MeasMainX) <= 10 && Math.Abs(Ref.SlotPitch - Ref.MeasPitch) <= 4;
+            TopRowSeen = side && Math.Abs(Ref.MainRowY - Ref.MeasTopY) <= 8;
+            if (side && Math.Abs(Ref.MainRowY - Ref.MeasMainY) <= 8) return true;
             Ref.MainRowX = Ref.MeasMainX; Ref.MainRowY = Ref.MeasMainY; Ref.SlotPitch = Ref.MeasPitch; Ref.IconSize = Ref.MeasIcon;
             Ref.TopRowX = Ref.MeasMainX; Ref.TopRowY = Ref.MeasTopY; Ref.TopCount = 12;
             return false;
@@ -1473,6 +1492,27 @@ namespace NvsHunting
             int ry = topRow ? Ref.TopRowY : Ref.MainRowY;
             return new Point(f.X(rx, Anchor.Center), f.Y(ry));
         }
+        // 4.72 (Regra 97): a sombra da trava entre magias (GCD) roda nos ícones como um relógio: escurece tudo e clareia a partir do alto, no sentido horário.
+        // Mede o brilho do pedaço das 9 horas dos 12 ícones da fileira principal: ele clareia quando 3/4 da trava já passaram.
+        public static double[] SweepLook(Frame f)
+        {
+            var o = new double[12];
+            for (int i = 0; i < 12; i++)
+            {
+                var c = SlotCenter(f, false, i); int n = 0; long s = 0;
+                for (int dx = 4; dx <= 13; dx++)
+                    for (int dy = -(dx * 2 / 5); dy <= dx * 2 / 5; dy++) { int p = f.Get(c.X - f.L(dx), c.Y + f.L(dy)); s += Math.Max(Frame.R(p), Math.Max(Frame.G(p), Frame.B(p))); n++; }
+                o[i] = s / (double)n;
+            }
+            return o;
+        }
+        // quanto do brilho cheio (medido sem trava) esse pedaço tem agora: o ícone do meio dos 12, para um botão apagado, piscando ou em recarga própria não enganar
+        public static double SweepLight(double[] now, double[] full)
+        {
+            var l = new List<double>(); for (int i = 0; i < now.Length && i < full.Length; i++) if (full[i] >= 40) l.Add(now[i] / full[i]);
+            if (l.Count < 5) return 1;
+            l.Sort(); return l[l.Count / 2];
+        }
 
         // Finds the action-bar icon that looks like the given icon. Returns ref coordinates,
         // the best score and the best score of any other slot (to judge ambiguity).
@@ -1525,6 +1565,15 @@ namespace NvsHunting
                 }
             bright = (sr + sg + sb) / (3.0 * n);
             redGreen = sr / (sg + 1);
+        }
+
+        // Brilho do botão inteiro pelo canal mais forte de cada ponto. No da varinha dele (22/12, 8.485 olhadas): parada, 125 cravado; ligada, de 70 a 178.
+        public static double IconLight(Frame f, int refX, int refY)
+        {
+            int cx = f.X(refX, Anchor.Center), cy = f.Y(refY), r = f.L(14), n = 0; long s = 0;
+            for (int y = cy - r; y <= cy + r; y += 2)
+                for (int x = cx - r; x <= cx + r; x += 2) { int c = f.Get(x, y); s += Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))); n++; }
+            return s / (double)n;
         }
 
         // (G+B)/2R of an action-button icon. Out-of-range tint (red) makes this collapse.

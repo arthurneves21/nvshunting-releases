@@ -68,6 +68,7 @@ namespace NvsHunting
                     case "combate": Combate(); break;
                     case "virar": Virar(false); break;
                     case "virar2": Virar(true); break;
+                    case "varinha": Varinha(); break;
                     case "loot": Atordoado(); break;
                     case "chao": Chao(); break;
                     case "icones": Icones(); break;
@@ -182,6 +183,33 @@ namespace NvsHunting
                 var fa = Abrir(pAreia); var bxa = Vision.TargetDebuffBoxes(fa);
                 Ok(Vision.TargetDebuffCount(fa) == 3, "debuffs_areia: debuffs " + Vision.TargetDebuffCount(fa) + " (na tela 3)");
                 Ok(bxa.Count == 3 && bxa[0].X == 1186 && bxa[1].X == 1210 && bxa[2].X == 1234, "debuffs_areia: ícones em " + string.Join(" ", bxa.Select(r => r.X.ToString()).ToArray()) + " (na tela 1186 1210 1234)");
+            }
+            // 4.72 (Regras 95 e 96): ursos da Selva Maleva, fotos da tela dele de 22/12. Com menos de ~3% de vida a barra do alvo parece vazia, e o bot dava o mob por
+            // morto antes da hora (vivo mostra "66 / 4.364"; morto, "Morto" em dourado). E do nome só saía a 1ª palavra
+            foreach (var t in new[] { new { n = "alvo_fiapo", tela = "66 de 4.364" }, new { n = "alvo_urso_morto", tela = "Morto" } })
+            {
+                var pu = Path.Combine(pasta, t.n + ".png"); if (!File.Exists(pu)) { Ok(false, "falta o quadro " + t.n + " (foto de 22/12)"); continue; }
+                var fu = Abrir(pu); double hu = Vision.TargetHp(fu); bool vivo = t.tela != "Morto"; string nome = (string)Le(typeof(GameText), "ReadTargetName", fu) ?? "";
+                Ok(vivo ? hu > 0 && hu < 0.03 : hu <= 0, t.n + ": vida do alvo " + Txt(hu) + " (na tela " + t.tela + ")"); Sim(t.n, "corpo", vivo ? "n" : "s", Vision.TargetCorpseFrame(fu));
+                Ok(nome.StartsWith("Espancador Garra"), t.n + ": nome \"" + nome + "\" (na tela Espancador Garraivoso)");
+            }
+            // 4.72 (Regra 101): sem o addon, a posição sai do texto embaixo do minimapa. Na Selva Maleva todo 6 era lido como 5, e na areia de dia não saía nada
+            // (escrito aqui o que aparece na tela, conferido a olho). Com um número apagado ("48.1, 4_.6") tem que não ler, em vez de ler 4.6
+            foreach (var t in new[] { "mapa_seis|38.7, 46.2", "areia_sem_alvo|42.1, 48.7", "debuffs_areia|42.1, 48.7", "pedra_zero|52.0, 44.7", "pedra_um|48.1, 49.6", "pedra_um|" })
+            {
+                string nq = t.Split('|')[0], tela = t.Split('|')[1], pmm = Path.Combine(pasta, nq + ".png"); if (!File.Exists(pmm)) { Ok(false, "falta o quadro " + nq + " (foto de 22/12)"); continue; }
+                var fm = Abrir(pmm); if (tela == "") for (int y = 215; y <= 226; y++) for (int x = 1814; x <= 1820; x++) fm.Px[y * fm.W + x] = fm.Px[229 * fm.W + x];
+                var lm = CoordReader.Read(fm); Ok((lm.HasValue ? lm.Value.ToString() : "") == tela, nq + (tela == "" ? " sem o 9 do 49.6" : "") + ": posição no minimapa \"" + (lm.HasValue ? lm.Value.ToString() : "") + "\" (na tela \"" + (tela == "" ? "48.1, 4_.6" : tela) + "\")");
+            }
+            // 4.72 (Regra 98): em 133 de 151 começos a busca só acha a fileira de cima, no lugar certo, e o bot avisava "a busca das barras achou outra coisa"
+            {
+                var guarda = new[] { Ref.TopRowX, Ref.TopRowY, Ref.MainRowX, Ref.MainRowY, Ref.SlotPitch, Ref.IconSize, Ref.TopCount }; var viu = typeof(Vision).GetField("TopRowSeen", BF); var confere = typeof(Vision).GetMethod("CheckBars", BF);
+                foreach (var t in new[] { new { x = 682, y = 752, p = 42, cima = true }, new { x = 684, y = 798, p = 42, cima = false }, new { x = 902, y = 300, p = 42, cima = false }, new { x = 682, y = 752, p = 33, cima = false } })
+                {
+                    Ref.MainRowX = t.x; Ref.MainRowY = t.y; Ref.SlotPitch = t.p; bool achou = (bool)confere.Invoke(null, null);
+                    Ok(viu != null && (bool)viu.GetValue(null) == t.cima && achou == (t.y == 798) && Math.Abs(Ref.MainRowY - Ref.MeasMainY) <= 8, "fileira achada em " + t.x + "," + t.y + " a cada " + t.p + ": " + (viu == null ? "não sabe que é a de cima" : (bool)viu.GetValue(null) ? "é a de cima" : "não é a de cima") + ", usa y " + Ref.MainRowY);
+                }
+                Ref.TopRowX = guarda[0]; Ref.TopRowY = guarda[1]; Ref.MainRowX = guarda[2]; Ref.MainRowY = guarda[3]; Ref.SlotPitch = guarda[4]; Ref.IconSize = guarda[5]; Ref.TopCount = guarda[6];
             }
             // 4.65 (Regra 68): as espadas do retrato também na areia e com o retrato novo do personagem (prints de 21/12)
             foreach (var q in new[] { "debuffs_areia s", "pet_nivel50 s", "pedra_um n", "pedra_zero n", "areia_sem_alvo n" })
@@ -735,8 +763,15 @@ namespace NvsHunting
             }
             foreach (var t in new[] { new { s = "EXP: 170", n = 170 }, new { s = "EXP: 19()", n = 190 }, new { s = "EXP: 205.0", n = 205 }, new { s = "EXP: 1.050", n = 1050 }, new { s = "EXP: 1050", n = 1050 }, new { s = ": 75", n = 0 }, new { s = "XP99", n = 99 } })
             { var mRoxo = typeof(GameText).GetMethod("ParseFloatXp", BF); int v = mRoxo == null ? -1 : (int)mRoxo.Invoke(null, new object[] { t.s }); Ok(v == t.n, "EXP: \"" + t.s + "\" no roxo virou " + v); }
-            foreach (var t in new[] { new { s = "Hiena Patapústula morre, você ganha 141 de experiência.", n = 141 }, new { s = "Urso morre, você ganha 9 9 de experiência.", n = 99 }, new { s = "Urso morre, você ganha 1.205 de experiência.", n = 1205 }, new { s = "Urso morre, você ganha 456 de experiência. (+228 bônus de Experiência de Descanso)", n = 456 }, new { s = "Você recebe o saque: [Linho Mágico]x2", n = 0 } })
+            foreach (var t in new[] { new { s = "Hiena Patapústula morre, você ganha 141 de experiência.", n = 141 }, new { s = "Urso morre, você ganha 9 9 de experiência.", n = 99 }, new { s = "Urso morre, você ganha 1.205 de experiência.", n = 1205 }, new { s = "Urso morre, você ganha 456 de experiência. (+228 bônus de Experiência de Descanso)", n = 456 }, new { s = "Você recebe o saque: [Linho Mágico]x2", n = 0 }, new { s = "Observador Silicouro morre, você ganha 216 de ekperiênch.", n = 216 }, new { s = "Sua pericia em Defesa subiu para 254.", n = 0 } })
             { int v = GameText.ParseXp(t.s); Ok(v == t.n, "EXP: \"" + t.s + "\" virou " + v); }
+            // 4.72 (Regra 94): a linha nova sozinha numa tira fina virava "341" (era 141), sumia, ou vinha com uma letra trocada e era jogada fora; atordoado, o número roxo
+            // está tapado e só existe esta leitura (de 21 a 22/12, 14 dos 16 EXP que faltaram)
+            foreach (var t in new[] { new { n = "exp_tonto", linhas = 1, certo = "161" }, new { n = "exp_tonto_sim", linhas = 1, certo = "216" }, new { n = "exp_141", linhas = 1, certo = "141" }, new { n = "exp_228", linhas = 3, certo = "228" } })
+            {
+                var f = Abrir(Path.Combine(q, t.n + ".png")); string v = string.Join(" ", GameText.ReadXpLines(f, GameText.ChatInk(f).Length - 12 * t.linhas - 4).Select(z => GameText.ParseXp(z).ToString()).ToArray());
+                Ok(v == t.certo, "EXP nas " + t.linhas + " últimas linhas do chat de " + t.n + ": \"" + v + "\" (certo " + t.certo + ")");
+            }
             Palco.Fonte = null;
         }
 
@@ -1047,6 +1082,41 @@ namespace NvsHunting
                 Ok(acabou && virou && primeira == e, "mob nas minhas costas: " + (primeira == quatro ? "apertou a magia de novo antes de virar" : "não resolveu") + " (" + seg.ToString("0.0", Inv) + " s)" + diario());
                 Por(b, "state", RunState.Stopped); fio.Join(3000);
             }
+            // 4.72 (Regra 93): a magia não pegou. Com a vida abaixo de 50% (faixa do "só Drenar Vida") só insiste na Ruína (o 3), que a regra mantém no mob
+            {
+                var mMagia = typeof(Bot).GetMethod("NextSpell", BF);
+                foreach (var t in new[] { new { k = "2", v = 0.40, mais = false }, new { k = "4", v = 0.40, mais = false }, new { k = "3", v = 0.40, mais = true }, new { k = "2", v = 0.80, mais = true } })
+                {
+                    b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); var cf = (Config)Campo(b, "cfg"); cf.DrainOnlyHp = 50; cf.DrainKeepKey = "3"; cf.KeyChannel = cf.KeyDrainLife = "ALT+2"; cf.KeyStone = ""; cf.LowSkipKeys = "4"; cf.LowSkipHp = 50;
+                    var semIcone = Briga(Eu(t.v, 0.60, Alvo(0.60)), true); lock (Palco.Teclas) Palco.Teclas.Clear(); Palco.Fonte = () => semIcone; bb = b; string k = t.k; ushort s = (ushort)(Input.Scan(k) & 0xFF);
+                    fio = new Thread(() => { try { mMagia.Invoke(bb, new object[] { k, false }); } catch { } }) { IsBackground = true }; fio.Start();
+                    Func<int> vezes = () => { lock (Palco.Teclas) return Palco.Teclas.Count(z => z == s); };
+                    var ini = DateTime.Now; while (fio.IsAlive && (DateTime.Now - ini).TotalSeconds < 7 && vezes() < 2) Thread.Sleep(50);
+                    Ok(t.mais ? vezes() == 2 : vezes() == 1 && !fio.IsAlive, "a magia do " + k + " não pegou com a vida em " + (t.v * 100).ToString("0") + "%: apertou " + vezes() + "×" + diario());
+                    Por(b, "state", RunState.Stopped); fio.Join(3000);
+                }
+            }
+            // 4.72 (Regra 96): o nome lido só vira o de um mob conhecido quando as duas partes se parecem ("Espancador Garraivoso" não é o "Espancador do Planalto").
+            // Só a 1ª palavra lida: é o mob da última luta, e só ele
+            {
+                var mNome = typeof(Bot).GetMethod("KnownName", BF);
+                foreach (var t in new[] { new { le = "Espancador Garraivo", antes = "", certo = "Espancador Garraivo" }, new { le = "Catador ratavil", antes = "", certo = "Catador Patavil" }, new { le = "Rastcintc cias rlnic", antes = "", certo = "Rastcintc das Planic" },
+                    new { le = "Espancador do rlana", antes = "", certo = "Espancador do Plana" }, new { le = "Espancador", antes = "", certo = "Espancador" }, new { le = "Espancador", antes = "Espancador do Plana", certo = "Espancador do Plana" }, new { le = "Observador", antes = "Espancador do Plana", certo = "Observador" } })
+                {
+                    b = BotParado(out log); var ap = (Learning)Campo(b, "learn"); ap.Mobs.Clear();
+                    foreach (var m in new[] { "Espancador do Plana", "Catador Patavil", "Rastcintc das Planic", "Observador Silicou" }) ap.Mobs[m] = new Learning.MobStat { Fights = 40, Kills = 40 };
+                    Por(b, "lastFightName", t.antes.Length > 0 ? t.antes : null); Por(b, "lastFightAt", DateTime.Now); string r = (string)mNome.Invoke(b, new object[] { t.le });
+                    Ok(r == t.certo, "nome lido \"" + t.le + "\"" + (t.antes.Length > 0 ? " depois de lutar com \"" + t.antes + "\"" : "") + ": virou \"" + r + "\" (certo: \"" + t.certo + "\")");
+                }
+            }
+            // 4.72: o fim da frase do aviso vermelho às vezes sai cortado ou trocado (2.592 avisos dos logs)
+            {
+                var mAviso = typeof(Bot).GetMethod("ErrorKind", BF); var fundo = Alvo(0.60);
+                foreach (var t in new[] { "Fora de alcance.>alcance", "Fora de alc>alcance", "O alvo precisa estar à sua frente.>frente", "O alvo precisa estar à sua fre>frente", "O feitiço ainda não está pronto.>outro" })
+                {
+                    var p = t.Split('>'); b = BotParado(out log); string r = (string)mAviso.Invoke(b, new object[] { Briga(fundo, true, 1, 0, 0, p[0]) }); Ok(r == p[1], "aviso \"" + p[0] + "\": entendeu \"" + r + "\" (certo: \"" + p[1] + "\")" + diario());
+                }
+            }
             // 4.71 (Regra 90; 16/12 11:42:12–11:42:57): o mob brigava só com o pet, fora do alcance — o bot ficava parado esperando ele vir e o pet morria
             {
                 var mAprox = typeof(Bot).GetMethod("Approach", BF); ushort w = (ushort)(Input.Scan("W") & 0xFF);
@@ -1065,6 +1135,119 @@ namespace NvsHunting
                 }
             }
             Palco.Fonte = null;
+        }
+
+        // ---------- a varinha ligada trava as magias e a pedra (4.72, Regras 97, 99 e 100) ----------
+        // O WoW medido em 22/12: um tiro a cada 1,82 s, e cada tiro trava todas as magias e a Pedra de Vida por 1,1 s. O aperto na trava é recusado (o aviso fica 2,05 s); nos
+        // últimos 0,4 s dela o WoW guarda a magia e a solta quando ela acaba — o item, não. O botão da varinha pisca com ela ligada; desligada, fica igual o tempo todo.
+        sealed class WowVarinha
+        {
+            public bool Ligada = true, Segue = true, Recarga; public double PegouEm = -1, PedraEm = -1; public int Magias, Pedras, Uns, Aceitas;   // Magias, Pedras, Uns: apertos de cada tecla
+            public Func<double, int, int, bool, bool, Frame> Quadro;   // quanto falta da trava (0 a 1), varinha (0 desligada, 1 e 2 piscando), aviso (0 nada, 1 magia, 2 item), a magia está no mob, usou a pedra
+            double tiro, proximo, gcd = -9, avisoAte = -1; int aviso; readonly System.Diagnostics.Stopwatch rel = System.Diagnostics.Stopwatch.StartNew();
+            readonly ushort um = S("1"), quatro = S("4"), sete = S("7"); static ushort S(string k) { return (ushort)(Input.Scan(k) & 0xFF); }
+            public double T { get { return rel.Elapsed.TotalSeconds; } }
+            public WowVarinha(double fase) { tiro = -fase; proximo = tiro + 1.82; }   // fase: há quanto tempo foi o último tiro
+            double Falta(double t, out double total)
+            {
+                while (Ligada && t >= proximo) if (gcd + 1.5 > proximo) proximo = gcd + 2.0; else { tiro = proximo; proximo += 1.82; }
+                double m = gcd + 1.5 - t, v = tiro + 1.1 - t; total = m > v ? 1.5 : 1.1; return Math.Min(total, Math.Max(0, Math.Max(m, v)));
+            }
+            public void Tecla(ushort s, bool desce)
+            {
+                if (desce) lock (this)
+                {
+                    double t = T, tot, f = Falta(t, out tot);
+                    if (s == um) { Uns++; if (Ligada) Ligada = false; else { Ligada = true; proximo = Math.Max(t, gcd + 1.5) + 0.7; } }
+                    else if (s == quatro) { Magias++; if (f > 0.4) { aviso = 1; avisoAte = t + 2.05; return; } Aceitas++; gcd = t + f; if (PegouEm < 0) PegouEm = gcd; if (!Segue) Ligada = false; }
+                    else if (s == sete) { Pedras++; if (PedraEm >= 0 || Recarga || f > 0) { aviso = 2; avisoAte = t + 2.05; } else PedraEm = t; }
+                }
+            }
+            public Frame Tela() { lock (this) { double t = T, tot, f = Falta(t, out tot); return Quadro(f / tot, !Ligada ? 0 : t % 0.8 < 0.4 ? 1 : 2, t < avisoAte ? aviso : 0, PegouEm >= 0 && t > PegouEm + 0.15, PedraEm >= 0 && t > PedraEm + 0.1); } }
+        }
+        static void Varinha()
+        {
+            Vision.CheckBars(); var nu = Abrir(Path.Combine(dados, "quadros", "noite_icones.png")); int w = nu.W;   // três debuffs no mob, botões sem trava e a varinha parada
+            var parado = Abrir(Path.Combine(dados, "quadros", "pedra_um.png"));   // os mesmos botões, sem mob
+            var caixas = Vision.TargetDebuffBoxes(nu); var sig = Vision.TargetDebuffSigs(nu); if (caixas.Count != 3 || sig.Count != 3) { Ok(false, "varinha: a foto do teste não tem os três debuffs"); return; }
+            // o quadro parado de cada situação: vida, a magia do 4 já está no mob, o número no botão da pedra
+            var base_ = new Dictionary<string, Frame>(); Func<double, bool, bool, Frame> fundo = (vida, tem, usou) =>
+            {
+                string k = vida + "/" + tem + "/" + usou; Frame f; if (base_.TryGetValue(k, out f)) return f;
+                var px = (int[])Eu(usou ? vida + 0.40 : vida, 0.60, nu).Px.Clone(); var o = Abrir(Path.Combine(dados, "quadros", usou ? "pedra_zero.png" : "pedra_um.png"));
+                for (int y = 734; y < 774; y++) Array.Copy(o.Px, y * w + 1084, px, y * w + 1084, 42);
+                var r = caixas[2]; r.Inflate(3, 3); if (!tem) for (int y = r.Top; y < r.Bottom; y++) Array.Copy(nu.Px, y * w + r.Left + 60, px, y * w + r.Left, r.Width);   // sem o 4: tampado com o chão ao lado
+                return base_[k] = new Frame(w, nu.H, px, 0, 0);
+            };
+            // o aviso vermelho, só os pontos que mudam
+            Func<string, List<KeyValuePair<int, int>>> tinta = s => { var a = Briga(nu, true, 1, 0, 0, s); var b0 = Briga(nu, true); var l = new List<KeyValuePair<int, int>>(); for (int i = 110 * w; i < 155 * w; i++) if (a.Px[i] != b0.Px[i]) l.Add(new KeyValuePair<int, int>(i, a.Px[i])); return l; };
+            var avisos = new[] { null, tinta("O feitiço ainda não está pronto."), tinta("O item ainda não está pronto.") };
+            Func<double, Func<double, int, int, bool, bool, Frame>> monta = vida => (falta, pisca, aviso, tem, usou) =>
+            {
+                var px = (int[])fundo(vida, tem, usou).Px.Clone();
+                for (int linha = 0; linha < 2; linha++) for (int i = 0; i < 12; i++)
+                {
+                    bool um = linha == 1 && i == 0; double g = um && pisca == 0 ? 0 : falta, e = um && pisca > 0 ? pisca == 1 ? 1.16 : 1.3 : 1; if (g <= 0 && e == 1) continue; int cx = (int)Math.Round(682 + 42.27 * i), cy = linha == 0 ? 752 : 797;
+                    for (int dy = -17; dy <= 17; dy++) for (int dx = -17; dx <= 17; dx++)
+                    {
+                        if (linha == 0 && dx > 0 && dy > 4) continue; double an = Math.Atan2(dx, -dy) / (2 * Math.PI); if (an < 0) an += 1; double k = e * (an >= 1 - g ? 0.35 : 1);   // a sombra clareia a partir do alto; o número fica por cima dela
+                        int p = (cy + dy) * w + cx + dx, c = px[p]; px[p] = Cor((int)Math.Min(255, ((c >> 16) & 255) * k), (int)Math.Min(255, ((c >> 8) & 255) * k), (int)Math.Min(255, (c & 255) * k));
+                    }
+                }
+                if (aviso > 0) foreach (var t in avisos[aviso]) px[t.Key] = t.Value;
+                return new Frame(w, nu.H, px, 0, 0);
+            };
+            var q7 = monta(0.70); var q25 = monta(0.25); Func<Frame, int> icones = f => Vision.TargetDebuffSigs(f).Count;
+            Ok(icones(q7(0, 0, 0, false, false)) == 2 && icones(q7(0.5, 1, 1, true, false)) == 3 && Vision.TargetHp(q7(0, 0, 0, false, false)) > 0.4 && Vision.ErrorText(q7(0, 0, 1, false, false)) && !Vision.ErrorText(q7(0, 0, 0, false, false)) && GameText.ReadErrorText(q25(0, 0, 2, false, false)).Contains("item")
+                && Math.Abs(Vision.PlayerHp(q25(0, 0, 0, false, false)) - 0.25) < 0.03 && Math.Abs(Vision.PlayerHp(q25(0, 0, 0, false, true)) - 0.65) < 0.03, "varinha: os quadros do teste não servem (" + icones(q7(0, 0, 0, false, false)) + " e " + icones(q7(0.5, 1, 1, true, false)) + " ícones; \"" + GameText.ReadErrorText(q25(0, 0, 2, false, false)) + "\")");
+
+            List<string> log = null; Bot b = null; WowVarinha v = null; Func<string> diario = () => { lock (log) return " [" + string.Join(" | ", log.Skip(1).ToArray()) + "]"; };
+            Action<double, double> novo = (vida, fase) =>
+            {
+                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); var cf = (Config)Campo(b, "cfg"); cf.KeyLoop = "1"; cf.KeyOpener = "4,3,2"; cf.KeyChannel = cf.KeyDrainLife = ""; cf.KeyStone = "ALT+7"; cf.StoneHp = 30; cf.SecondDelayMs = 2000; cf.KeyCamera = "";
+                var ap = (Learning)Campo(b, "learn"); ap.DebuffSig.Clear(); ap.DebuffSig["3"] = sig[0]; ap.DebuffSig["2"] = sig[1]; ap.DebuffSig["4"] = sig[2]; Por(b, "stoneHave", true);
+                var q = vida > 0.5 ? q7 : q25; typeof(Bot).GetMethod("MeasureLoopIdle", BF).Invoke(b, new object[] { parado }); Por(b, "loopActiveAt", DateTime.Now);
+                v = new WowVarinha(fase) { Quadro = q }; Palco.Ao = v.Tecla; Palco.Fonte = v.Tela;
+            };
+            Func<string, object[], double, object> roda = (nome, args, limite) =>
+            {
+                object r = null; var bb = b; var fio = new Thread(() => { try { r = typeof(Bot).GetMethod(nome, BF).Invoke(bb, args) ?? "acabou"; } catch (Exception ex) { r = ex; } }) { IsBackground = true }; fio.Start();
+                if (!fio.Join((int)(limite * 1000))) { Por(bb, "state", RunState.Stopped); fio.Join(3000); return null; } return r;
+            };
+            Func<double, string> S = z => z.ToString("0.0", Inv);
+            // (Regra 97) a Corrupção que saiu do mob volta com a varinha atirando, em qualquer ponto do tiro — sem perder um tiro inteiro e sem tacar duas vezes
+            foreach (double fase in new[] { 0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75 })
+            {
+                novo(0.70, fase); var r = roda("NextSpell", new object[] { "4", false }, 9); double t = v.T;
+                Ok(r is bool && (bool)r && v.PegouEm >= 0 && v.PegouEm < 2.4 && v.Aceitas == 1 && t < 3.2, "magia " + S(fase) + " s depois de um tiro: " + (v.PegouEm < 0 ? "não entrou" : "entrou em " + S(v.PegouEm) + " s") + " com " + v.Magias + " aperto(s), " + S(t) + " s ao todo" + diario());
+            }
+            // (Regra 99) vida em 25% e só a varinha: a pedra recusada por causa do tiro não está em recarga — aperta até ela entrar
+            foreach (double fase in new[] { 0, 0.3, 0.6, 0.9, 1.2, 1.7 })
+            {
+                novo(0.25, fase); roda("UseStoneIfLow", new object[] { 0.25 }, 9); double t = v.T; bool usou; lock (log) usou = log.Any(z => z.StartsWith("Curou"));
+                Ok(v.PedraEm >= 0 && v.PedraEm < 2 && usou && t < 3.2, "pedra " + S(fase) + " s depois de um tiro: " + (v.PedraEm < 0 ? "não usou" : "usou em " + S(v.PedraEm) + " s") + " com " + v.Pedras + " aperto(s)" + diario());
+            }
+            // a recarga de verdade continua valendo: usada há pouco, larga na 1ª recusa; sem saber do uso (o bot acabou de abrir), larga depois de um tiro inteiro
+            foreach (bool sabe in new[] { true, false })
+            {
+                novo(0.25, 1.3); v.Recarga = true; if (sabe) Por(b, "stoneUsedAt", DateTime.Now.AddSeconds(-100)); roda("UseStoneIfLow", new object[] { 0.25 }, 9); double t = v.T; bool disse; lock (log) disse = log.Any(z => z.Contains("em recarga"));
+                Ok(disse && v.PedraEm < 0 && t < (sabe ? 1.5 : 4.5), "pedra em recarga de verdade" + (sabe ? ", usada há 100 s" : "") + ": " + (disse ? "levou " + S(t) + " s para largar" : "não percebeu") + diario());
+            }
+            // (Regra 100) depois da magia a varinha pode continuar atirando: aí o 1 não é apertado (desligaria); se ela parou, liga com um aperto
+            foreach (bool ligada in new[] { true, false }) foreach (double fase in new[] { 0, 0.4, 0.8, 1.2, 1.6 })
+            {
+                novo(0.70, fase); v.Ligada = ligada; Por(b, "loopActiveAt", DateTime.MinValue); roda("EnsureLoopOn", null, 9);
+                Ok(v.Ligada && v.Uns == (ligada ? 0 : 1), "varinha " + (ligada ? "já atirando, " : "parada, ") + S(fase) + " s depois de um tiro: apertou o 1 " + v.Uns + " vez(es) e ela ficou " + (v.Ligada ? "ligada" : "desligada") + diario());
+            }
+            // o brilho do botão parado foi medido errado (bot ligado no meio de uma briga): a varinha não pode ficar desligada para sempre, e a medida se conserta
+            if (typeof(Bot).GetField("loopIdle", BF) != null)
+            {
+                novo(0.70, 0); v.Ligada = false; Por(b, "loopActiveAt", DateTime.MinValue); Por(b, "loopIdle", 150.0); roda("EnsureLoopOn", null, 9); Por(b, "loopActiveAt", DateTime.MinValue); roda("EnsureLoopOn", null, 9);
+                Ok(v.Ligada && v.Uns == 1, "brilho do botão medido errado: apertou o 1 " + v.Uns + " vez(es) e a varinha ficou " + (v.Ligada ? "ligada" : "desligada") + diario());
+                var mede = typeof(Bot).GetMethod("LoopIdleAgain", BF); double certo = (double)typeof(Vision).GetMethod("IconLight", BF).Invoke(null, new object[] { parado, Ref.MainRowX, Ref.MainRowY }); Por(b, "loopIdle", 150.0); Por(b, "loopSeen", 150.0);
+                mede.Invoke(b, new object[] { parado }); double uma = (double)Campo(b, "loopIdle"); mede.Invoke(b, new object[] { parado }); double duas = (double)Campo(b, "loopIdle"); Ok(uma == 150 && Math.Abs(duas - certo) < 0.01, "a medida do botão parado: " + S(uma) + " e depois " + S(duas) + " (certo " + S(certo) + ")");
+            }
+            Palco.Ao = null; Palco.Fonte = null;
         }
 
         // ---------- virar para o mob (4.66, Regra 71) ----------

@@ -1,8 +1,8 @@
 # WoW de mentira: o bot de verdade caça num mundo simulado (testes\Mundo.cs), com o tempo andando muito mais rápido que o normal.
 #   pwsh -NoProfile -File codigo\testes\mundo.ps1 [-Seg 1800] [-Sementes '1,2,3'] [-Cenarios 'normal,perigo'] [-Fonte <pasta codigo>] [-Juntos 4] [-Foto <início do nome>] [-Ajuste "Chave=valor"] [-Saida <pasta>]
 # (as listas vão entre aspas: sem elas o pwsh separa os números e eles caem nos outros parâmetros)
-# Cenários: normal, dois, perigo, resiste, semalma, tonto, costas, outros, bolsa, vazio, armadura, fraco, pausa, lento, foge, petfraco, torto, ou "todos".
-# Qualquer um pode ser em outro chão: "normal@noite" (noite, grama, vermelho, neve, marrom, laranja, cinza, roxo).
+# Cenários: normal, dois, perigo, resiste, semalma, tonto, costas, outros, bolsa, vazio, armadura, fraco, pausa, lento, foge, petfraco, torto, ataca, rochas, morro, semfarol, semrota, semclique, urso, seco, ou "todos".
+# Dois ou mais juntos com +: "dois+rochas". Qualquer um pode ser em outro chão: "normal@noite" (noite, grama, vermelho, neve, marrom, laranja, cinza, roxo).
 # Como no testar.ps1, trabalha numa CÓPIA do código com teclado, mouse, tela, relógio e pasta de dados trocados: não toca no WoW nem no config.ini.
 param([int]$Seg = 1800, [string[]]$Sementes = @('1'), [string[]]$Cenarios = @('normal'), [string]$Fonte = '', [int]$Juntos = 4, [string]$Foto = '', [string[]]$Ajuste = @(), [string]$Saida = '')
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,7 @@ if (-not $Fonte) { $Fonte = Join-Path $raiz 'codigo' }
 if (-not $Saida) { $Saida = Join-Path $tmp 'saida' }
 if ($Foto -and -not [IO.Path]::IsPathRooted($Foto)) { $Foto = Join-Path $Saida $Foto }   # tem um pedaço de print dele: nunca na pasta do repositório
 $Sementes = @($Sementes | ForEach-Object { $_ -split ',' }); $Cenarios = @($Cenarios | ForEach-Object { $_ -split ',' })
-if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'ataca', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
+if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'ataca', 'rochas', 'morro', 'semfarol', 'semrota', 'semclique', 'urso', 'seco', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
 
 function Edit-Copy([string]$arquivo, [string]$de, [string]$para, [int]$vezes = 1) {
     $t = [IO.File]::ReadAllText($arquivo).Replace("`r`n", "`n")

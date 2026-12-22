@@ -140,7 +140,7 @@ namespace NvsHunting
     sealed class Fala { public string S; public int Cor; public double T; }   // uma linha do chat e quando entrou
     sealed class Mob
     {
-        public string Nome; public double X, Y, CasaX, CasaY, Vida = 1, Dano = 0.035, Fala = 1; public int Exp = 190;
+        public string Nome; public double X, Y, CasaX, CasaY, Vida = 1, Dano = 0.035, Fala = 1; public int Exp = 190, VidaTotal = 3000;
         public bool Vivo = true, Loot, Imune, Longe, Alheio, Parado, Fugiu; public double MorreuEm, VoltaEm, ProxGolpe, MedoAte, MedoDir, IndoX, IndoY, IndoAte, ApanhouEm = -99, EstrangeiroEm, PassaEm, PassaAte, TontoEm = -99;
         public int Vitima;   // 0 = ninguém, 1 = eu, 2 = o pet
         public readonly List<Efeito> Efeitos = new List<Efeito>();
@@ -149,12 +149,18 @@ namespace NvsHunting
 
     sealed class Cenario
     {
-        public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46;
-        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto; public double AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
+        public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46; public bool Urso;
+        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto, SemFarol, Seco; public int Rochas = 0; public bool Morro, SemRota, SemClique; public double AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
         public static Cenario De(string n)
         {
             var c = new Cenario { Nome = n };
             int ar = n.IndexOf('@'); if (ar > 0) { c.Chao = n.Substring(ar + 1); n = n.Substring(0, ar); }   // "normal@noite" = o mesmo cenário em outro chão (ver Pincel.Chaos)
+            foreach (var p in n.Split('+')) c.Poe(p);   // "semrota+perigo" = os dois juntos
+            return c;
+        }
+        void Poe(string n)
+        {
+            var c = this;
             if (n == "dois") { c.Dobro = 0.6; c.Mobs = 46; }
             else if (n == "lento") c.Lento = 0.6;         // servidor lento: a magia aceita na hora só faz efeito 0,2 a 1 s depois
             else if (n == "foge") c.Foge = true;          // mob que foge com pouca vida e chama os outros
@@ -172,8 +178,14 @@ namespace NvsHunting
             else if (n == "armadura") c.ArmaduraMin = 3;
             else if (n == "fraco") { c.Vida0 = 0.35; c.Mana0 = 0.15; c.EuVitima = 0.9; }
             else if (n == "pausa") c.PausaCada = 95;
+            else if (n == "rochas") { c.Rochas = 32; c.Mobs = 8; c.Volta = 900; }   // pedras no caminho da rota (e pouco mob, para ele andar bastante): tem de pular, contornar ou desistir do ponto
+            else if (n == "morro") { c.Rochas = 16; c.Morro = true; c.Mobs = 8; c.Volta = 900; }   // morros de 36 a 50 m no meio do caminho: às vezes não dá para contornar
+            else if (n == "semfarol") c.SemFarol = true;  // sem o addon: a posição vem do texto embaixo do minimapa (de 0,1 em 0,1) e a direção, só de andar
+            else if (n == "semrota") { c.SemRota = true; c.Mobs = 13; c.Volta = 150; }   // sem rota: caça em volta de onde deu Iniciar e volta sempre para lá
+            else if (n == "semclique") c.SemClique = true;   // "Mover por clique" desligado no WoW e no app: o F só pega o corpo que está do lado
+            else if (n == "urso") { c.Urso = true; c.Mobs = 30; }   // mobs de 3.474 a 4.364 de vida, como na Selva Maleva (22/12): luta de uns 30 s e mais tempo com o mob por um fio
+            else if (n == "seco") { c.Seco = true; c.Mana0 = 0.05; c.AtacaCada = 45; c.EuVitima = 1; }   // quase sem mana e apanhando: só a varinha e a Pedra de Vida (as mortes de 15/12 20:07 e 18/12 13:40)
             else if (n != "normal") throw new Exception("não conheço o cenário " + n);
-            return c;
         }
     }
 
@@ -186,7 +198,7 @@ namespace NvsHunting
         int atrasos;   // golpes que atrasaram a magia atual (no máximo 2)
         // eu
         public double X, Y, Dir, Vida, Mana; public bool Sentado, Morto; public int Almas = 9, Pedra = 1, MortosPorMim, LootPego, LootHavia; public double Andei, Girei, Exp = 0.40, ExpGanho;
-        public Mob Alvo, UltimoAlvo; double pedraAte = -1, armaduraAte, segundoBuff = 900, gcdAte = -1, golpeEm = -99, brigaAte = -1, regenEm, presoAte = -1, tontoAte = -1; string tontoTexto;
+        public Mob Alvo, UltimoAlvo; double pedraAte = -1, armaduraAte, segundoBuff = 900, gcdAte = -1, gcdTot = 1.5, golpeEm = -99, brigaAte = -1, regenEm, presoAte = -1, tontoAte = -1; string tontoTexto; bool travaTiro;
         string conj; double conjIni, conjFim; string canal; double canalIni, canalFim, canalProx; bool varinha; double tiroEm; string fila; double filaAte; double uivoAte = -1;
         readonly List<KeyValuePair<double, Action>> chegando = new List<KeyValuePair<double, Action>>();   // servidor lento: o que ainda não chegou
         Mob indo; double indoLootEm = -1; Mob falhouLoot; double puloAte = -1; public bool Menu; bool camTorta;
@@ -206,6 +218,13 @@ namespace NvsHunting
             { int s = Input.Scan(k); if (s != 0) nomes[(s & 0xFF) | ((s & 0x8000) != 0 ? 0x100 : 0)] = k; }
             Vida = cen.Vida0; Mana = cen.Mana0; armaduraAte = cen.ArmaduraMin * 60; if (cen.SemPedra) Pedra = 0; if (cen.SemAlma) Almas = 0;
             X = rota[0].X * PorX + 6; Y = rota[0].Y * PorY + 4; Dir = 1.0; PetX = X - 3; PetY = Y;
+            for (int i = 0; i < cen.Rochas; i++)
+            {
+                var a = rota[i % rota.Count]; var b = rota[(i + 1) % rota.Count]; double u = Sorteio(0.3, 0.7), r = cen.Morro ? Sorteio(18, 25) : Sorteio(2, 12);
+                Rochas.Add(new[] { (a.X + (b.X - a.X) * u) * PorX + Sorteio(-2, 2), (a.Y + (b.Y - a.Y) * u) * PorY + Sorteio(-2, 2), r, r < 3.2 ? 1 : 0 });   // as pequenas dá para pular
+                if (cen.SemRota) { double an = Sorteio(0, 2 * Math.PI), ra = 60 * Math.Sqrt(sorte.NextDouble()); Rochas[i][0] = X + ra * Math.Cos(an); Rochas[i][1] = Y + ra * Math.Sin(an); }
+            }
+            Rochas.RemoveAll(p => rota.Any(z => Dist(z.X * PorX, z.Y * PorY, p[0], p[1]) < p[2] + 5) || Dist(X, Y, p[0], p[1]) < p[2] + 5);
             for (int i = 0; i < cen.Mobs; i++) Nasce(new Mob(), true);
             Linha("Espretareia Escorpídeo morre, você ganha 201 de experiência.", 0); Linha("Você recebe o saque: [Carne Misteriosa]", 1); Linha("Você recebe o saque: [Vesícula de Peçonha Vazia]", 1);
         }
@@ -218,10 +237,13 @@ namespace NvsHunting
             {
                 int i = sorte.Next(rota.Count); var a = rota[i]; var b = rota[(i + 1) % rota.Count]; double u = sorte.NextDouble();
                 m.CasaX = (a.X + (b.X - a.X) * u) * PorX + Sorteio(-32, 32); m.CasaY = (a.Y + (b.Y - a.Y) * u) * PorY + Sorteio(-32, 32);
-                if (Dist(m.CasaX, m.CasaY, X, Y) > (inicio ? 16 : 45)) break;
+                if (Cen.SemRota) { double an = Sorteio(0, 2 * Math.PI), ra = 48 * Math.Sqrt(sorte.NextDouble()); m.CasaX = rota[0].X * PorX + 6 + ra * Math.Cos(an); m.CasaY = rota[0].Y * PorY + 4 + ra * Math.Sin(an); }
+                if (Dist(m.CasaX, m.CasaY, X, Y) > (inicio ? 16 : Cen.SemRota ? 22 : 45)) break;
             }
             m.X = m.CasaX; m.Y = m.CasaY; m.Vida = 1; m.Vivo = true; m.Vitima = 0; m.Loot = false; m.Efeitos.Clear(); m.MedoAte = -1; m.ApanhouEm = -99; m.IndoAte = 0; m.Alheio = false; m.EstrangeiroEm = 0; m.Fugiu = false;
             m.Nome = Tipos[sorte.Next(Tipos.Length)]; m.Exp = sorte.Next(180, 228); bool forte = sorte.NextDouble() < Cen.Forte; m.Dano = Sorteio(0.028, 0.045) * (forte ? 2 : 1); m.Fala = forte ? 1.4 : 1;
+            m.VidaTotal = 2600 + 2 * m.Exp;
+            if (Cen.Urso) { int u = sorte.Next(5); m.Nome = u == 0 ? "Catador Patavil" : "Espancador Garraivoso"; m.VidaTotal = u == 0 ? 3474 : u < 3 ? 4169 : 4364; m.Exp = u < 3 ? 251 : 275; m.Fala *= m.VidaTotal / 3000.0; m.Dano *= 0.6; }
             if (sorte.NextDouble() < Cen.Estranho) m.EstrangeiroEm = t + Sorteio(5, 400);
             // às vezes nasce junto de outro (os dois brigam juntos)
             if (sorte.NextDouble() < Cen.Dobro) { var o = Mobs.Where(z => z != m && z.Vivo && z.Vitima == 0).OrderBy(z => sorte.Next()).FirstOrDefault(); if (o != null && Dist(o.X, o.Y, X, Y) > 30 && !Mobs.Any(z => z != m && z != o && z.Vivo && Dist(z.X, z.Y, o.X, o.Y) < 14)) { m.CasaX = m.X = o.X + Sorteio(-7, 7); m.CasaY = m.Y = o.Y + Sorteio(-7, 7); } }
@@ -289,7 +311,9 @@ namespace NvsHunting
                 {
                     if (AMim(Alvo) > 30) { varinha = false; Erro("Fora de alcance."); }
                     else if (!NaMinhaFrente(Alvo)) { varinha = false; Erro("O alvo precisa estar à sua frente."); }
-                    else { tiroEm = t + 1.6; if (sorte.NextDouble() > Cen.Resistir) Fere(Alvo, 0.036, true); }
+                    // medido nos botões dele (22/12): um tiro a cada 1,82 s, e ele trava todas as magias e a pedra por 1,1 s
+                    else if (t < gcdAte) tiroEm = gcdAte + 0.5;
+                    else { tiroEm = t + 1.82; gcdAte = t + 1.1; gcdTot = 1.1; travaTiro = true; if (sorte.NextDouble() > Cen.Resistir) Fere(Alvo, 0.041, true); }
                 }
             }
             // mobs
@@ -303,12 +327,26 @@ namespace NvsHunting
             {
                 regenEm = t + 1; bool b = EmBriga;
                 if (!b) { Vida = Math.Min(1, Vida + (Sentado ? 0.0049 : 0.0039)); if (Pet) PetVida = Math.Min(1, PetVida + 0.02); }
-                Mana = Math.Min(1, Mana + (b ? 0.0025 : 0.0046));
+                Mana = Math.Min(1, Mana + (b ? 0.0025 : 0.0046) * (Cen.Seco ? 0.15 : 1));
             }
             if (Vida <= 0 && !Morto) { Morto = true; varinha = false; conj = null; canal = null; indo = null; Vida = 0; Mana = 0; Diz("MORRI com " + EmMim + " mob(s) em mim"); }
             if (Andando || EmBriga || Sentado || conj != null || canal != null) ParadoDesde = t;
         }
-        void Move(double dx, double dy, double an) { X += dx; Y += dy; Andei += an; Levanta(); }
+        // {x, y, raio, dá para pular}: andando de frente ele para na rocha; de lado, escorrega em volta dela, como no jogo
+        public readonly List<double[]> Rochas = new List<double[]>(); public double Travado; double travadoAte; public int Batidas;
+        void Move(double dx, double dy, double an)
+        {
+            double passo = Math.Sqrt(dx * dx + dy * dy);
+            foreach (var p in Rochas)
+            {
+                if (p[3] > 0 && t < puloAte) continue;
+                double d = Dist(X, Y, p[0], p[1]); if (Dist(X + dx, Y + dy, p[0], p[1]) >= p[2] || d < 0.01 || d < p[2] - 0.6) continue;
+                double rx = (X - p[0]) / d, ry = (Y - p[1]) / d, dentro = -(dx * rx + dy * ry), lado = -dx * ry + dy * rx; if (dentro <= 0) continue;
+                if (t > travadoAte) { Batidas++; Conte("bateu numa rocha"); if (DizTeclas) Diz("bati numa rocha de " + (2 * p[2]).ToString("0") + " m" + (p[3] > 0 ? " (dá para pular)" : "")); } travadoAte = t + 3; Travado += passo / 7;
+                if (dentro > passo * 0.82) { dx = dy = an = 0; } else { dx = -ry * lado; dy = rx * lado; an *= Math.Abs(lado) / Math.Max(1e-9, passo); }
+            }
+            X += dx; Y += dy; Andei += an; Levanta();
+        }
         // os ícones em cima do mob e quanto do tempo de cada um já passou (o do Drenar Vida aparece enquanto ele canaliza)
         public List<KeyValuePair<string, double>> Icones()
         {
@@ -448,7 +486,12 @@ namespace NvsHunting
             if (E(k, cfg.InteractKey))
             {
                 Levanta(); if (t < tontoAte) { if (Alvo != null && !Alvo.Vivo) Conte("F no corpo atordoado"); return; }
-                if (Alvo != null && !Alvo.Vivo) { if (AMim(Alvo) < 60) { indo = Alvo; indoLootEm = -1; } }
+                if (Cen.SemClique && (Alvo == null || !Alvo.Vivo))
+                {
+                    var c = Mobs.Where(z => !z.Vivo && (Alvo == null || z == Alvo) && AMim(z) < 5.5 && NaMinhaFrente(z)).OrderBy(z => z.Loot ? 0 : 1).ThenBy(AMim).FirstOrDefault();
+                    if (c != null) PegaLoot(c); else Conte("F longe do corpo");
+                }
+                else if (Alvo != null && !Alvo.Vivo) { if (AMim(Alvo) < 60) { indo = Alvo; indoLootEm = -1; } }
                 else if (Alvo != null) { indo = null; Conte("F num mob vivo"); }
                 else Conte("F sem alvo");
                 return;
@@ -469,11 +512,12 @@ namespace NvsHunting
             if (q == "usapedra")   // item: não gasta a espera entre magias
             {
                 if (Pedra <= 0) { Erro("Item não encontrado."); return; } if (t < pedraAte) { Erro("O item ainda não está pronto."); return; }
+                if (t < gcdAte) { Erro("O item ainda não está pronto."); Conte(travaTiro ? "pedra recusada na trava do tiro" : "pedra recusada na espera entre magias"); return; }
                 Pedra--; pedraAte = t + 120; Vida = Math.Min(1, Vida + 0.40); Conte("usou a pedra"); Diz("usei a pedra (vida " + (int)(Vida * 100) + "%)"); return;
             }
             if (q == "varinha" && varinha) { varinha = false; Conte("apertou Atirar com ele ligado (desligou)"); Diz("Atirar DESLIGADO pela tecla"); return; }
             if (conj != null) { Erro("Outra ação está em andamento."); return; }
-            if (t < gcdAte) { if (gcdAte - t <= 0.4) { fila = k; filaAte = t + 0.6; return; } Erro("O feitiço ainda não está pronto."); return; }
+            if (t < gcdAte) { if (gcdAte - t <= 0.4) { fila = k; filaAte = t + 0.6; return; } Erro("O feitiço ainda não está pronto."); if (travaTiro) Conte("magia recusada na trava do tiro"); return; }
             bool comAlvo = q == "varinha" || q == "debuff" || q == "vida" || q == "alma" || q == "medo" || q == "seducao";
             if (comAlvo)
             {
@@ -492,7 +536,7 @@ namespace NvsHunting
             if ((q == "criapedra" || q == "pet") && Almas <= 0) { Erro("Reagente ausente: Fragmento de Alma"); return; }
             if (q == "canibal") { Erro("Alvo inválido."); return; }
             if (q == "seducao") { Erro("Alvo inválido."); return; }
-            Levanta(); gcdAte = t + (q == "varinha" ? 0.5 : 1.5);
+            Levanta(); if (q != "varinha") { gcdAte = t + 1.5; gcdTot = 1.5; travaTiro = false; }
             if (Cen.Lento <= 0) { Efetua(k, q, custo); return; }
             var quem = comAlvo ? Alvo : null;
             chegando.Add(new KeyValuePair<double, Action>(t + Cen.Lento * Sorteio(0.4, 1.6), () =>
@@ -504,9 +548,10 @@ namespace NvsHunting
         void Efetua(string k, string q, double custo)   // a magia foi aceita: o que ela faz
         {
             canal = null; atrasos = 0;
-            if (q != "varinha" && varinha) { varinha = false; Conte("magia desligou a varinha"); }
+            // no jogo dele, depois de uma magia instantânea a varinha continua em metade das vezes (18 de 32 nos registros de 16 a 22/12)
+            if (q != "varinha" && varinha) { if (q == "debuff" && sorte.NextDouble() < 0.5) Conte("a varinha seguiu depois da magia"); else { varinha = false; Conte("magia desligou a varinha"); } }
             double tempo = q == "criapedra" ? 3 : q == "pet" ? 6 : q == "medo" ? 1.5 : q == "uivo" ? 1.5 : 0;
-            if (q == "varinha") { varinha = true; tiroEm = t + 0.5; gcdAte = t + 0.5; Seguro(Alvo); return; }
+            if (q == "varinha") { varinha = true; tiroEm = t + 0.7; Seguro(Alvo); return; }
             if (q == "vida" || q == "alma") { Mana -= custo; canal = q; canalIni = t; canalFim = t + (q == "vida" ? 5 : 15); canalProx = t + 1; if (sorte.NextDouble() < Cen.Resistir) { canal = null; Conte("canal resistido"); } Seguro(Alvo); return; }
             if (tempo > 0) { conj = q + "|" + custo.ToString(CultureInfo.InvariantCulture); conjIni = t; conjFim = t + tempo; if (Andando) { conj = null; Erro("Não é possível fazer isso em movimento."); } return; }
             Mana -= custo; Terminou(q == "debuff" ? "debuff" + k : q);
@@ -540,6 +585,8 @@ namespace NvsHunting
                 if (!m.Vivo) continue; int px, py; if (!NaTela(m, out px, out py)) continue;
                 if (Math.Abs(MouseX - px) <= 68 && Math.Abs(MouseY - py) <= 11) { double d = AMim(m); if (d < melhor) { melhor = d; achei = m; } }
             }
+            if (dir && Cen.SemClique && achei == null)   // botão direito no corpo
+                foreach (var m in Mobs) { int px, py; if (m.Vivo || AMim(m) > 5.5 || !NaTela(m, out px, out py)) continue; if (Math.Abs(MouseX - px) <= 60 && MouseY - py > 25 && MouseY - py < 120) { Conte("clique no corpo"); PegaLoot(m); return; } }
             Conte(achei != null ? "clique num mob" : "clique no chão");
             if (achei != null) { if (sorte.NextDouble() < 0.02) { Conte("clique perdido"); return; } Seleciona(achei); }
             else if (!dir) { Alvo = null; varinha = false; }
@@ -581,14 +628,14 @@ namespace NvsHunting
             if (Pet) pin.Barra(1086, 1153, 915, 924, PetVida, 0, true);
             pin.ExpBarra(Exp);
             bool foraAlc = Alvo != null && Alvo.Vivo && AMim(Alvo) > 30;
-            pin.Botoes(t < gcdAte ? (gcdAte - t) / 1.5 : 0, foraAlc, varinha && (t % 0.8) < 0.4, Pedra, t < pedraAte);
-            if (Alvo != null) { pin.QuadroAlvo(Alvo.Nome, Alvo.Vida, !Alvo.Vivo); if (Alvo.Vivo) pin.Debuffs(Icones()); }
+            pin.Botoes(t < gcdAte ? (gcdAte - t) / gcdTot : 0, foraAlc, !varinha ? 0 : (t % 0.8) < 0.4 ? 1.3 : 1.16, Pedra, t < pedraAte);
+            if (Alvo != null) { pin.QuadroAlvo(Alvo.Nome, Alvo.Vida, !Alvo.Vivo, Alvo.VidaTotal); if (Alvo.Vivo) pin.Debuffs(Icones()); }
             if (conj != null) pin.Conjura((t - conjIni) / Math.Max(0.1, conjFim - conjIni), false); else if (canal != null) pin.Conjura((canalFim - t) / Math.Max(0.1, canalFim - canalIni), true);
             if (t < erroAte && erro.Length > 0) pin.Aviso(erro);
             if (t < tontoAte) pin.Perda(tontoTexto, tontoAte - t);
             pin.Conversa(Chat, t);
             if (Menu) pin.MenuJogo();
-            pin.Farol(X / PorX, Y / PorY, Dir, Almas, Cen.BolsaCheia && t > 240 ? 0 : 40);
+            if (Cen.SemFarol) pin.Coordenadas(X / PorX, Y / PorY); else pin.Farol(X / PorX, Y / PorY, Dir, Almas, Cen.BolsaCheia && t > 240 ? 0 : 40);
             return new Frame(W, H, px, 0, 0);
         }
     }
@@ -707,7 +754,8 @@ namespace NvsHunting
             int n = (int)(592 * v);
             for (int y = 934; y <= 943; y++) for (int i = 0; i < 592; i++) Px[y * W + 384 + i] = i < n ? unchecked((int)0xFF502A70) : unchecked((int)0xFF2A1E16);
         }
-        public void Botoes(double gcd, bool foraAlc, bool piscando, int pedra, bool pedraRecarga)
+        // pisca = 0: varinha desligada — o botão dela fica igual o tempo todo, nem a trava das outras magias roda nele (gravado no jogo dele, 22/12)
+        public void Botoes(double gcd, bool foraAlc, double pisca, int pedra, bool pedraRecarga)
         {
             Cola(pedra > 0 ? pedra1 : pedra0, 42, 40, 1084, 734);
             for (int linha = 0; linha < 2; linha++)
@@ -715,24 +763,26 @@ namespace NvsHunting
                 {
                     int cx = 684 + 42 * k + (k > 5 ? 1 : 0), cy = linha == 0 ? 754 : 798; double g = gcd;
                     if (linha == 0 && k == 10) { if (pedraRecarga) g = 1; }
-                    bool pisca = linha == 1 && k == 0 && piscando;
-                    if (g > 0 || pisca)
+                    bool um = linha == 1 && k == 0; if (um && pisca <= 0) g = 0;
+                    if (g > 0 || um && pisca > 0)
                         for (int y = 0; y < 38; y++) for (int x = 0; x < 38; x++)
                             {
-                                if (g > 0 && ang[y * 38 + x] < 1 - g && !pisca) continue; int p = (cy - 19 + y) * W + cx - 19 + x, c = Px[p]; if (y > 22 && x > 18 && linha == 0) continue;
-                                double e = pisca ? 1.45 : 0.42; Px[p] = Rgb(Math.Min(255, ((c >> 16) & 255) * e), Math.Min(255, ((c >> 8) & 255) * e), Math.Min(255, (c & 255) * e));
+                                double e = (um ? pisca : 1) * (g > 0 && ang[y * 38 + x] >= 1 - g ? 0.35 : 1); if (e == 1) continue; int p = (cy - 19 + y) * W + cx - 19 + x, c = Px[p]; if (y > 22 && x > 18 && linha == 0) continue;
+                                Px[p] = Rgb(Math.Min(255, ((c >> 16) & 255) * e), Math.Min(255, ((c >> 8) & 255) * e), Math.Min(255, (c & 255) * e));
                             }
                     if (foraAlc && ((linha == 1 && k <= 3) || (linha == 0 && k == 5)))   // o número da tecla fica vermelho
                         for (int y = cy - 15; y < cy - 4; y++) for (int x = cx - 3; x < cx + 18; x++) { int c = Px[y * W + x]; int mn = Math.Min((c >> 16) & 255, Math.Min((c >> 8) & 255, c & 255)); if (mn > 110) Px[y * W + x] = unchecked((int)0xFFCC1A1A); }
                 }
         }
-        public void QuadroAlvo(string nome, double vida, bool morto)
+        // o começo da barra fica debaixo da moldura (com menos de ~3% de vida não sobra verde) e o WoW escreve a vida em cima: "66 / 4.364"
+        public void QuadroAlvo(string nome, double vida, bool morto, int total)
         {
             Copia(d, 1180, 664, 200, 60);
             for (int y = 680; y <= 694; y++) { int c = d.Px[y * W + 1303]; for (int x = 1186; x < 1306; x++) Px[y * W + x] = c; }
             string n = nome.Length > 20 ? nome.Substring(0, 19) + "..." : nome; Texto(Tinta(n, "Arial", 11, FontStyle.Regular), 1188, 680, 0xFFD200, true);
-            Barra(1187, 1304, 697, 709, vida, 0, true);
-            if (morto) { Barra(1187, 1304, 697, 709, 0, 0, true); Texto(Tinta("Morto", "Arial", 12, FontStyle.Bold), 1228, 696, 0xFFD200, false); }
+            Barra(1187, 1304, 697, 709, morto ? 0 : (121 * vida - 3) / 118, 0, true); var pt = new CultureInfo("pt-BR");
+            if (morto) Texto(Tinta("Morto", "Arial", 12, FontStyle.Bold), 1228, 696, 0xFFD200, false);
+            else { var m = Tinta(Math.Max(1, (int)Math.Round(vida * total)).ToString("#,0", pt) + " / " + total.ToString("#,0", pt), "Arial", 11, FontStyle.Bold); Texto(m, 1246 - m.Item1 / 2, 697, 0xFFFFFF, true); }
         }
         public void Debuffs(List<KeyValuePair<string, double>> l) { for (int i = 0; i < l.Count && i < 6; i++) { Cola(icone[l[i].Key], 24, 26, 1185 + 24 * i, 724); Ponteiro(1186 + 24 * i, 725, l[i].Value); } }
         // o relógio que o WoW desenha em cima do ícone: o tempo que já passou fica escuro e um ponteiro claro gira a partir do alto
@@ -775,6 +825,21 @@ namespace NvsHunting
             }
         }
         public void MenuJogo() { Ret(850, 340, 220, 420, 0x15100C); for (int i = 0; i < 12; i++) Ret(866, 360 + 32 * i, 188, 22, 0x7A1210); }
+        // o texto embaixo do minimapa ("48.6, 51.0"), com as letras que o bot tem guardadas do jogo dele
+        static List<KeyValuePair<char, double[]>> letras;
+        public void Coordenadas(double mx, double my)
+        {
+            if (letras == null) letras = (List<KeyValuePair<char, double[]>>)typeof(CoordReader).GetProperty("Samples", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null, null);
+            string s = mx.ToString("0.0", CultureInfo.InvariantCulture) + ", " + my.ToString("0.0", CultureInfo.InvariantCulture); int x = 1774, pe = 225; Ret(1762, 213, 96, 18, 0x101010);
+            foreach (char ch in s)
+            {
+                if (ch == ' ') { x += 4; continue; }
+                if (ch == '.' || ch == ',') { Ret(x + 1, pe - 1, 2, 2, 0xE8E8E8); x += 4; continue; }
+                var g = letras.First(l => l.Key == ch).Value;
+                for (int i = 0; i < 60; i++) { int v = 16 + (int)(g[i] * 220); Px[(pe - 7 + i / 6) * W + x + i % 6] = v << 16 | v << 8 | v; }
+                x += 7;
+            }
+        }
         public void Farol(double mx, double my, double dir, int almas, int livres)
         {
             Func<int, int, int> cor = (hi, lo) => hi << 16 | lo << 8 | (hi * 7 + lo * 13 + 101) % 256;
@@ -806,8 +871,11 @@ namespace NvsHunting
             var cao = new System.Threading.Timer(_ => { long n = Relogio.Ticks; if (n == ultimo) { if (++parado >= 8) { Console.WriteLine("TRAVOU em " + Relogio.Agora.ToString("HH:mm:ss.f")); Environment.Exit(3); } } else { parado = 0; ultimo = n; } }, null, 5000, 5000);
             var c = Config.Load(); c.GetType().GetField("noSave", BF).SetValue(c, true);
             c.ObsPrints = false; c.DeathCam = false; c.OpenBag = false; c.TurnCalibrated = Relogio.Agora.ToString("yyyy-MM-dd");
+            if (((List<MapPos>)typeof(Bot).GetMethod("ParseRoute", BF).Invoke(null, new object[] { c.Route })).Count < 3)   // ele está sem rota marcada: uma volta de 16 pontos
+                c.Route = string.Join(";", Enumerable.Range(0, 16).Select(i => string.Format(CultureInfo.InvariantCulture, "{0:0.00},{1:0.00}", 50 + 2.0 * Math.Cos(i * Math.PI / 8), 48 + 2.8 * Math.Sin(i * Math.PI / 8))).ToArray());
             var rota = (List<MapPos>)typeof(Bot).GetMethod("ParseRoute", BF).Invoke(null, new object[] { c.Route });
             var m = new Mundo(c, Cenario.De(a[2]), semente, rota, a[3]); Palco.M = m; Relogio.Passo = m.Avanca; m.Diz = s => Escreve("            ~ " + s);
+            if (m.Cen.SemRota) c.RouteOn = false; if (m.Cen.SemClique) c.ClickMoveLoot = false;
             if (m.Cen.Torto) { string ap = Path.Combine(Environment.GetEnvironmentVariable("NVS_TESTE_DADOS"), "aprendizado.ini"); File.WriteAllLines(ap, File.ReadAllLines(ap).Where(l => !l.StartsWith("Debuff_3=")).Concat(new[] { "Debuff_3=" + RuinaTorta }).ToArray()); }
             var b = new Bot(c); b.Avoid = new Rectangle(471, 6, 979, 74); int pct = 0;
             b.OnLog += (msg, k) => { var s = b.Snap; Escreve(string.Format("[{0}]  v{1:0} m{2:0} p{3:0} a{4:0} | v{5:0} m{6:0} {7}{8}{9}  {10}", b.Step, s.Hp * 100, s.Mana * 100, s.PetHp * 100, s.TargetHp * 100, m.Vida * 100, m.Mana * 100, m.Sentado ? "s" : "", m.EmMim > 0 ? "e" + m.EmMim : "", m.Varinha ? "w" : m.Canalizando ? "c" : "", msg)); };
@@ -815,6 +883,7 @@ namespace NvsHunting
             int pegos = 0, saques = 0; b.OnLog += (msg, k) =>   // o que ele diz do loot x o que aconteceu
             {
                 if (Palco.Guarda && msg.StartsWith("Saque: ")) Palco.Salva(a[4].Replace(".txt", "-saque" + ++saques), 1);
+                if (msg.StartsWith("Não li a mensagem de EXP")) { m.Conte("!! não leu o EXP"); if (Palco.Guarda) Palco.Salva(a[4].Replace(".txt", "-semexp" + m.Conta["!! não leu o EXP"]), 99, new Rectangle(0, 0, 1920, 1080)); }
                 var ex = System.Text.RegularExpressions.Regex.Match(msg, @"(?:^|\()\+(\d+) EXP(?:$|\))");
                 if (ex.Success) lock (m.UltimosExp)
                 {
@@ -859,7 +928,7 @@ namespace NvsHunting
                 double v = Vision.PlayerHp(f); if (m.Vida > 0.04) Se(Math.Abs(v - m.Vida) <= 0.03, "minha vida", "leu " + P(v) + ", era " + P(m.Vida), f, diz);
                 v = Vision.PlayerMana(f); if (m.Mana > 0.04) Se(Math.Abs(v - m.Mana) <= 0.03, "minha mana", "leu " + P(v) + ", era " + P(m.Mana), f, diz);
                 v = Vision.PetHp(f); Se(m.Pet ? m.PetVida < 0.06 || Math.Abs(v - m.PetVida) <= 0.05 : v < 0, "vida do pet", "leu " + P(v) + ", era " + (m.Pet ? P(m.PetVida) : "sem pet"), f, diz);
-                bool vivo = m.Alvo != null && m.Alvo.Vivo; v = Vision.TargetHp(f); Se(vivo ? m.Alvo.Vida < 0.03 || Math.Abs(v - m.Alvo.Vida) <= 0.03 : v <= 0, "vida do alvo", "leu " + P(v) + ", era " + (vivo ? P(m.Alvo.Vida) : "sem alvo vivo"), f, diz);
+                bool vivo = m.Alvo != null && m.Alvo.Vivo; v = Vision.TargetHp(f); Se(vivo ? v > 0 && Math.Abs(v - m.Alvo.Vida) <= 0.04 : v <= 0, "vida do alvo", "leu " + P(v) + ", era " + (vivo ? P(m.Alvo.Vida) : "sem alvo vivo"), f, diz);
                 Se(Vision.TargetFramePresent(f) == (m.Alvo != null), "quadro do alvo", m.Alvo != null ? "tem alvo e não viu" : "viu alvo sem ter", f, diz);
                 int db = Vision.TargetDebuffBoxes(f).Count, dv = vivo ? Math.Min(6, m.Icones().Count) : 0; Se(db == dv || dv == 0 && db == 0, "ícones no mob", "leu " + db + ", eram " + dv, f, diz);
                 Se(Vision.Casting(f) == q.Conjura || q.ConjuraNoFim, "barra de conjuração", q.Conjura ? "tem e não viu" : "viu sem ter", f, diz);
