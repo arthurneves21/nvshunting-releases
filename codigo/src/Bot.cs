@@ -1318,6 +1318,9 @@ namespace NvsHunting
         DateTime nextVCheck = DateTime.MinValue;
         void CheckPlatesOff(Frame f)
         {
+            // 4.68 (Regra 81): descansando ele fica parado e pode não ter mob nenhum por perto — esse tempo não conta. Os 4 avisos de 21 e 22/12 fora do começo
+            // da caçada saíram assim, com as barras ligadas (quem seguisse o conselho e apertasse V as desligava)
+            if (resting || RouteActive && travelWaitSince != DateTime.MinValue) { Vision.LastPlateTick = Environment.TickCount; return; }
             if (DateTime.Now < nextVCheck) return;
             nextVCheck = DateTime.Now.AddSeconds(20);
             // 4.48: saía 145 vezes por dia com as barras LIGADAS (nenhum mob perto e algo vermelho na tela) — e apertar V aí DESLIGA

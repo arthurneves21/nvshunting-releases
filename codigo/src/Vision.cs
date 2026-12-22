@@ -211,7 +211,15 @@ namespace NvsHunting
             return b >= 110 && b >= 2 * g && b >= 2 * r;
         }
 
-        public static double PlayerMana(Frame f) { return BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue, 2, false); }
+        // 4.68 (Regra 80; 22/12 03:55:02, com a foto do mesmo descanso): a parte vazia da barra é meio transparente e, de noite, uma faixa clara da areia atrás
+        // dela (39,44,58) passou por azul escuro: 35% de mana virou 89% por um instante e o descanso acabou. Na sombra das letras o vermelho vai até 0,51 do
+        // azul (356 fotos); no cenário através da barra, de 0,66 para cima. Só corta o que ficou longe do resto (a compressão do vídeo borra a cor perto das letras).
+        public static double PlayerMana(Frame f)
+        {
+            double v = BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue, 2, false); if (v < 0) return v;
+            double sure = BarFill(f, Ref.PlayerBarLeft, Ref.PlayerBarRight, Ref.PlayerManaY, IsBarBlue, 3, false);
+            return v - sure > 0.08 ? sure : v;
+        }
 
         // 0..1 do nível atual, ou -1 sem barra de EXP.
         public static double XpLevelFill(Frame f)
@@ -249,7 +257,7 @@ namespace NvsHunting
 
         public static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen) { return BarFill(f, refLeft, refRight, refY, IsBarGreen, 0, false); }
 
-        // tintEnd: 0 = só a cor forte; 1 = aceita verde escuro no fim; 2 = azul escuro. snapFull: 96%+ vira 100% (barra estreita do pet).
+        // tintEnd: 0 = só a cor forte; 1 = aceita verde escuro no fim; 2 = azul escuro; 3 = azul escuro quase sem vermelho. snapFull: 96%+ vira 100% (barra estreita do pet).
         static double BarFill(Frame f, int refLeft, int refRight, int refY, Func<int, bool> IsBarGreen, int tintEnd, bool snapFull, bool needLeft = true)
         {
             int y = f.Y(refY), x0 = f.X(refLeft, Anchor.Center), x1 = f.X(refRight, Anchor.Center);
@@ -267,7 +275,7 @@ namespace NvsHunting
             {
                 if (tintEnd == 0) return false;
                 int r = Frame.R(c), g = Frame.G(c), b = Frame.B(c);
-                return tintEnd == 2 ? b >= 45 && b > r * 1.5 && b > g * 1.1 : g >= 45 && g > r * 1.4 && g > b * 1.8;
+                return tintEnd >= 2 ? b >= 45 && b > r * 1.5 && b > g * 1.1 && (tintEnd == 2 || b >= 90 || r < b * 0.58) : g >= 45 && g > r * 1.4 && g > b * 1.8;
             };
             for (int x = x1 + 3; x >= x0; x--)
             {

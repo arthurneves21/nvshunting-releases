@@ -760,6 +760,29 @@ namespace NvsHunting
             var antes = Eu(0.95, 0.60); var depois = Eu(0.80, 0.75); var soMana = Eu(0.95, 0.75);
             Ok(Math.Abs(Vision.PlayerHp(antes) - 0.95) < 0.03 && Math.Abs(Vision.PlayerMana(antes) - 0.60) < 0.03 && Math.Abs(Vision.PlayerHp(depois) - 0.80) < 0.03, "descanso: os quadros do teste não servem (" + Txt(Vision.PlayerHp(antes)) + ", " + Txt(Vision.PlayerMana(antes)) + ")");
 
+            // 4.68 (Regra 80): a parte vazia da barra de mana é meio transparente; de noite uma faixa clara da areia atrás dela quase passa por azul escuro e não pode
+            // virar mana (35% virou 89% e o descanso acabou). A sombra azul de verdade, embaixo das letras do número, continua valendo
+            Func<double, double, double, Color, double> manaCom = (mana, de, ate, cor) =>
+            {
+                var o = Eu(0.90, mana); var px = (int[])o.Px.Clone(); int x0 = o.X(Ref.PlayerBarLeft, Anchor.Center), w = o.X(Ref.PlayerBarRight, Anchor.Center) - x0 + 1, y = o.Y(Ref.PlayerManaY);
+                for (int x = x0 + (int)(w * de); x < x0 + (int)(w * ate); x++) for (int yy = y + 1; yy <= y + 4; yy++) px[yy * o.W + x] = Cor(cor.R, cor.G, cor.B);
+                return Vision.PlayerMana(new Frame(o.W, o.H, px, 0, 0));
+            };
+            double ma = manaCom(0.35, 0.85, 0.89, Color.FromArgb(38, 43, 58)); Ok(Math.Abs(ma - 0.35) < 0.03, "mana 35% com a areia da noite aparecendo no fim da barra vazia: leu " + Txt(ma));
+            ma = manaCom(0.60, 0.60, 0.72, Color.FromArgb(3, 34, 76)); Ok(Math.Abs(ma - 0.72) < 0.03, "mana 72% com o fim do azul na sombra das letras: leu " + Txt(ma));
+
+            // 4.68 (Regra 81): 2 min descansando sem mob por perto não é "barras dos mobs desligadas" (apertar V aí as desliga), nem logo depois do descanso;
+            // caçando 2 min sem ver barra nenhuma, com nome vermelho na tela, continua avisando
+            Frame nomes; using (var bm = antes.Crop(0, 0, antes.W, antes.H)) using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(255, 30, 30))) using (var fo = new Font("Arial", 22, FontStyle.Bold, GraphicsUnit.Pixel))
+            { g.DrawString("Escorpid da Areia", fo, br, 500, 300); nomes = Frame.FromBitmap(bm, 0, 0); }
+            var mPlacas = typeof(Bot).GetMethod("CheckPlatesOff", BF); Ok(Vision.RedNamePixels(nomes, Rectangle.Empty) > 40 && Vision.FindNameplates(nomes).Count == 0, "barras desligadas: o quadro do teste não serve");
+            foreach (bool descansa in new[] { true, false })
+            {
+                b = BotParado(out log); Por(b, "resting", descansa); Vision.LastPlateTick = unchecked(Environment.TickCount - 130000);
+                mPlacas.Invoke(b, new object[] { nomes }); Por(b, "resting", false); Por(b, "nextVCheck", DateTime.MinValue); mPlacas.Invoke(b, new object[] { nomes });
+                Ok(log.Any(x => x.StartsWith("Faz 2 min")) != descansa, descansa ? "2 min descansando sem mob por perto: mandou apertar V" : "2 min caçando sem ver barra nenhuma: não avisou das barras desligadas");
+            }
+
             // 4.58 (Regra 51): a Conversão de Vida com o efeito atrasado vale; sem efeito nenhum, ou com a vida lida que nunca cai, continua parando
             var mTap = typeof(Bot).GetMethod("LifeTap", BF);
             Func<Func<double, Frame>, double> conversao = tela =>   // por quantos segundos ele fica sem usar a Conversão
