@@ -407,6 +407,11 @@ namespace NvsHunting
                 if (sorte.NextDouble() < Cen.Costas) { double a = Math.PI + Sorteio(-1.4, 1.4), fx = -Math.Sin(Dir), fy = -Math.Cos(Dir); m.IndoX = X + 1.8 * (fx * Math.Cos(a) - fy * Math.Sin(a)); m.IndoY = Y + 1.8 * (fy * Math.Cos(a) + fx * Math.Sin(a)); m.PassaAte = t + 1; Conte("mob passou para as minhas costas"); }
             }
             if (t < m.PassaAte) { double di = Dist(m.X, m.Y, m.IndoX, m.IndoY); if (di > 0.2) Anda(m, (m.IndoX - m.X) / di, (m.IndoY - m.Y) / di, 7.4 * dt); }
+            else if (m != Alvo && dv <= 2.4 && dv > 0.3)   // dois mobs batendo no mesmo lugar abrem para os lados (nas fotos dele as plaquinhas ficam ~90 px uma da outra); no mesmo ponto, o bot só veria uma
+            {
+                var junto = Mobs.Where(z => z != m && z.Vivo && z.Vitima == m.Vitima && t > z.MedoAte && Dist(z.X, z.Y, m.X, m.Y) < 1.6).OrderBy(z => Dist(z.X, z.Y, m.X, m.Y)).FirstOrDefault();
+                if (junto != null) { double tx = -(m.Y - vy) / dv, ty = (m.X - vx) / dv, la = tx * (m.X - junto.X) + ty * (m.Y - junto.Y); if (Math.Abs(la) < 0.05) la = Mobs.IndexOf(m) - Mobs.IndexOf(junto); Anda(m, tx * Math.Sign(la), ty * Math.Sign(la), 2.5 * dt); }
+            }
             if (dv > 2.2) Anda(m, (vx - m.X) / dv, (vy - m.Y) / dv, 7.4 * dt);
             else if (t >= m.ProxGolpe)
             {
@@ -545,7 +550,8 @@ namespace NvsHunting
                 if (!NaMinhaFrente(Alvo)) { Erro("O alvo precisa estar à sua frente."); return; }
                 if (Andando && q != "debuff") { Erro("Não é possível fazer isso em movimento."); return; }
             }
-            double custo = k == "4" ? 0.06 : k == "3" ? 0.04 : k == "2" ? 0.035 : q == "vida" ? 0.055 : q == "alma" ? 0.03 : q == "criapedra" ? 0.11 : q == "pet" ? 0.2 : q == "armadura" ? 0.08 : q == "uivo" ? 0.06 : q == "medo" ? 0.05 : 0;
+            // medidos nos logs dele, no nível 51 (15 a 22/12): Corrupção 5%, Ruína 4%, Maldição 2%, Armadura 27%, criar a pedra 17%; os outros são palpite
+            double custo = k == "4" ? 0.05 : k == "3" ? 0.04 : k == "2" ? 0.025 : q == "vida" ? 0.055 : q == "alma" ? 0.03 : q == "criapedra" ? 0.17 : q == "pet" ? 0.2 : q == "armadura" ? 0.27 : q == "uivo" ? 0.06 : q == "medo" ? 0.05 : 0;
             if (Mana < custo) { Erro("Mana insuficiente."); return; }
             if (q == "uivo" && t < uivoAte) { Erro("O feitiço ainda não está pronto."); return; }
             if (q == "criapedra" && Pedra > 0) { Erro("Você não pode carregar mais itens desse tipo."); return; }

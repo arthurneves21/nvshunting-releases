@@ -62,10 +62,12 @@ namespace NvsHunting
                     case "cenas3": Cenas3(); break;
                     case "luta": Luta(true); break;
                     case "luta2": Luta(false); break;
+                    case "uivo": Luta(true, true); break;
                     case "telegram": Telegram(); break;
                     case "descanso": Descanso(); break;
                     case "chat": Chat(); break;
                     case "combate": Combate(); break;
+                    case "alvo": AlvoErrado(); break;
                     case "virar": Virar(false); break;
                     case "virar2": Virar(true); break;
                     case "varinha": Varinha(); break;
@@ -558,7 +560,7 @@ namespace NvsHunting
                 return Frame.FromBitmap(bm, 0, 0);
             }
         }
-        static void Luta(bool consertos)   // em duas partes, para rodarem ao mesmo tempo: o que foi consertado e o que não podia mudar
+        static void Luta(bool consertos, bool uivo = false)   // em três partes, para rodarem ao mesmo tempo: o que foi consertado, o Uivo de emergência e o que não podia mudar
         {
             List<string> log = null; Bot b = null; bool acabou = false; var mLuta = typeof(Bot).GetMethod("Fight", BF); Action<Config> antes = null;
             Func<Func<double, Frame>, double, string> luta = (tela, limite) =>
@@ -578,32 +580,79 @@ namespace NvsHunting
             string q;
             if (consertos)
             {
-                Ok(Vision.TargetHp(mortoCapim) <= 0, "alvo morto com capim ao lado da barra: leu " + Txt(Vision.TargetHp(mortoCapim)) + " de vida");
-                // 4.57 (Regra 48): o mob morreu e ainda "lê" vida → a luta acaba em segundos e conta o mob (20/12: 2 min 15 s parado)
-                q = luta(s => s < 1.5 ? vivo10 : mortoCapim, 9);
-                Ok(acabou && b.Kills == 1, "mob morto lido como 1% de vida: " + q);
-                var fundo40 = Alvo(0.40, FaixaMorto);
-                q = luta(s => s < 1.5 ? vivo10 : fundo40, 10);
-                Ok(acabou && b.Kills == 1 && !Palco.Apertou("TAB"), "mob morto e o cenário lido como 40% de vida: " + q);
-                // 4.57 (Regra 49): o mob morreu e o WoW já selecionou o outro que batia → conta o mob e o EXP e vai nele, sem procurar o morto com TAB
-                if (WinOcr.Available)
+                if (!uivo)
                 {
-                    var outroExp = Alvo(1.0, null, false, true); int e = GameText.ReadFloatXp(outroExp); Ok(e == 170, "luta: o EXP do quadro do teste não serve (" + e + ")");
-                    q = luta(s => s < 1.5 ? vivo10 : outroExp, 6);
-                    Ok(!acabou && b.Kills == 1 && b.Xp == 170 && !Palco.Apertou("TAB"), "o mob morreu e o WoW selecionou outro: " + q);
+                    Ok(Vision.TargetHp(mortoCapim) <= 0, "alvo morto com capim ao lado da barra: leu " + Txt(Vision.TargetHp(mortoCapim)) + " de vida");
+                    // 4.57 (Regra 48): o mob morreu e ainda "lê" vida → a luta acaba em segundos e conta o mob (20/12: 2 min 15 s parado)
+                    q = luta(s => s < 1.5 ? vivo10 : mortoCapim, 9);
+                    Ok(acabou && b.Kills == 1, "mob morto lido como 1% de vida: " + q);
+                    var fundo40 = Alvo(0.40, FaixaMorto);
+                    q = luta(s => s < 1.5 ? vivo10 : fundo40, 10);
+                    Ok(acabou && b.Kills == 1 && !Palco.Apertou("TAB"), "mob morto e o cenário lido como 40% de vida: " + q);
+                    // 4.57 (Regra 49): o mob morreu e o WoW já selecionou o outro que batia → conta o mob e o EXP e vai nele, sem procurar o morto com TAB
+                    if (WinOcr.Available)
+                    {
+                        var outroExp = Alvo(1.0, null, false, true); int e = GameText.ReadFloatXp(outroExp); Ok(e == 170, "luta: o EXP do quadro do teste não serve (" + e + ")");
+                        q = luta(s => s < 1.5 ? vivo10 : outroExp, 6);
+                        Ok(!acabou && b.Kills == 1 && b.Xp == 170 && !Palco.Apertou("TAB"), "o mob morreu e o WoW selecionou outro: " + q);
+                }
                 }
                 // 4.62: vida baixa, na regra "só Drenar Vida", com a barra "Canalizando" na tela o tempo todo (o canal pegou)
                 Func<string, int> apertos = k => { lock (Palco.Teclas) return Palco.Teclas.Count(t => t == (ushort)(Input.Scan(k) & 0xFF)); };
                 var mob20 = Canal(Eu(0.40, 0.60, vivo20)); var mob60 = Canal(Eu(0.40, 0.60, Alvo(0.60))); var critico = Canal(Eu(0.25, 0.60, vivo20));
                 Ok(Vision.ChannelBar(mob20) > 0.5 && Math.Abs(Vision.PlayerHp(critico) - 0.25) < 0.03, "vida baixa: os quadros do teste não servem");
-                antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = "3"; cf.KeyStone = ""; };
-                q = luta(s => mob20, 4);   // (Regra 61) mob quase morto e sem a Ruína: não refaz, só drena
-                Ok(!Palco.Apertou("3") && Palco.Apertou("2"), "vida baixa e mob com 20%: refez a Ruína em vez de drenar: " + q);
-                q = luta(s => mob60, 4);
-                Ok(Palco.Apertou("3"), "vida baixa e mob com 60%: não manteve a Ruína no mob: " + q);
-                antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = ""; cf.KeyStone = "ALT+7"; cf.KeyMakeStone = "ALT+6"; cf.StoneHp = 30; Por(b, "stoneHave", true); Por(b, "stoneCdUntil", DateTime.Now.AddSeconds(60)); };
-                q = luta(s => critico, 7);   // (Regra 62) pedra em recarga: um canal inteiro, sem recomeçar no meio
-                Ok(!Palco.Apertou("7") && (bool)Campo(b, "stoneHave") && apertos("2") == 1, "pedra em recarga e vida em 25%: recomeçou o Drenar Vida (" + apertos("2") + " apertos em 7 s): " + q);
+                if (!uivo)
+                {
+                    antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = "3"; cf.KeyStone = ""; };
+                    q = luta(s => mob20, 4);   // (Regra 61) mob quase morto e sem a Ruína: não refaz, só drena
+                    Ok(!Palco.Apertou("3") && Palco.Apertou("2"), "vida baixa e mob com 20%: refez a Ruína em vez de drenar: " + q);
+                    q = luta(s => mob60, 4);
+                    Ok(Palco.Apertou("3"), "vida baixa e mob com 60%: não manteve a Ruína no mob: " + q);
+                    antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = ""; cf.KeyStone = "ALT+7"; cf.KeyMakeStone = "ALT+6"; cf.StoneHp = 30; Por(b, "stoneHave", true); Por(b, "stoneCdUntil", DateTime.Now.AddSeconds(60)); };
+                    q = luta(s => critico, 7);   // (Regra 62) pedra em recarga: um canal inteiro, sem recomeçar no meio
+                    Ok(!Palco.Apertou("7") && (bool)Campo(b, "stoneHave") && apertos("2") == 1, "pedra em recarga e vida em 25%: recomeçou o Drenar Vida (" + apertos("2") + " apertos em 7 s): " + q);
+                    antes = null; Palco.Fonte = null; return;
+                }
+                // 4.75 (Regra 105): sem pedra, a vida cai de 48% a menos de 25% dentro de UM canal → o Uivo de emergência sai na hora, sem esperar o canal acabar
+                antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = ""; cf.KeyStone = ""; cf.KeyEmerg = cf.KeyDrainLife; cf.KeyHowl = "="; };   // a "Emergência" sendo o próprio Drenar Vida não pode segurar o Uivo
+                Func<Func<double, double>, Func<double, double>, double, Func<double, Frame>> anda = (eu, mob, mana) => { var qs = Enumerable.Range(0, 37).Select(i => Canal(Eu(eu(i * 0.25), i < 6 ? 0.60 : mana, Alvo(mob(i * 0.25))))).ToArray(); return s => qs[Math.Min(qs.Length - 1, (int)(s / 0.25))]; };
+                q = luta(anda(s => Math.Max(0.20, 0.48 - 0.05 * s), s => 0.60, 0.55), 7.5);
+                Ok(Palco.Apertou("="), "vida crítica no meio do canal: não usou o Uivo na hora: " + q);
+                // e, com o mob caindo antes de mim, o canal vai até o fim (é ele que cura e mata); sem mana para o Uivo também
+                q = luta(anda(s => 0.36 - 0.02 * s, s => 0.64 - 0.04 * s, 0.55), 7.5);
+                Ok(!Palco.Apertou("=") && apertos("2") == 1, "vida crítica, mas o mob cai antes: largou o canal (" + apertos("2") + " apertos): " + q);
+                q = luta(anda(s => Math.Max(0.20, 0.48 - 0.05 * s), s => 0.60, 0.03), 7.5);
+                Ok(!Palco.Apertou("=") && apertos("2") == 1, "vida crítica no meio do canal e sem mana para o Uivo: largou o canal à toa (" + apertos("2") + " apertos): " + q);
+                // sem a regra "só Drenar Vida" (Drenar Vida só no fim do mob): largado o canal, o Uivo — e a pedra — vêm antes de religar a varinha, que trava os dois
+                foreach (bool pedra in new[] { false, true })
+                {
+                    antes = cf => { cf.DrainOnlyHp = 0; cf.KeyChannel = ""; cf.FinisherHp = 15; cf.KeyStone = pedra ? "ALT+7" : ""; cf.StoneHp = 30; cf.KeyEmerg = ""; cf.KeyHowl = "="; Por(b, "stoneHave", true); };
+                    q = luta(anda(s => Math.Max(0.20, 0.44 - 0.05 * s), s => 0.13, 0.55), 6.5); string salva = pedra ? "7" : "="; int nDreno, nSalva, nVarinha;
+                    lock (Palco.Teclas) { Func<string, int, int> acha = (k, de) => { for (int i = de; i < Palco.Teclas.Count; i++) if (Palco.Teclas[i] == (ushort)(Input.Scan(k) & 0xFF)) return i; return 999; }; nDreno = acha("2", 0); nSalva = acha(salva, nDreno); nVarinha = acha("1", nDreno); }
+                    Ok(nDreno < 999 && nSalva < nVarinha, "vida crítica no Drenar Vida do fim do mob: a varinha veio antes " + (pedra ? "da pedra" : "do Uivo") + " (" + nDreno + " " + nSalva + " " + nVarinha + "): " + q);
+                }
+                antes = cf => { cf.DrainOnlyHp = 50; cf.DrainKeepKey = ""; cf.KeyStone = ""; cf.KeyEmerg = cf.KeyDrainLife; cf.KeyHowl = "="; };
+                // Uivo em recarga na hora da vida crítica (só o alarme) → sai assim que a recarga acaba
+                var semBarra = Enumerable.Range(0, 9).Select(i => Eu(0.24 - 0.01 * i, 0.60, Alvo(0.60))).ToArray(); var antes1 = antes;
+                antes = cf => { antes1(cf); Por(b, "howlReady", DateTime.Now.AddSeconds(4.5)); };
+                q = luta(s => semBarra[Math.Min(8, (int)s)], 8);
+                Ok(q.Contains("só o alarme") && Palco.Apertou("="), "vida crítica com o Uivo em recarga: a recarga acabou e o Uivo não saiu: " + q);
+                var semMana = Enumerable.Range(0, 9).Select(i => Eu(0.24 - 0.01 * i, i < 1 ? 0.60 : i < 5 ? 0.03 : 0.08, Alvo(0.60))).ToArray(); antes = cf => { antes1(cf); Por(b, "stoneNext", DateTime.Now); };
+                q = luta(s => semMana[Math.Min(8, (int)s)], 8);   // a mesma coisa quando o que faltava era a mana
+                Ok(q.Contains("só o alarme") && Palco.Apertou("="), "vida crítica sem mana para o Uivo: a mana voltou e o Uivo não saiu: " + q);
+                // o golpe que deixa a vida crítica chega junto com "precisa estar à sua frente": primeiro o Uivo (não precisa de frente), depois o giro
+                var deCostas = Briga(Eu(0.22, 0.60, Alvo(0.60)), true, 1, 0, 0, "O alvo precisa estar à sua frente."); var deFrente = Eu(0.33, 0.60, Alvo(0.60)); antes = antes1;
+                q = luta(s => s < 3 ? deFrente : deCostas, 6.5);
+                Ok(Palco.Apertou("="), "vida crítica e mob fora da frente: foi virar antes do Uivo: " + q);
+                // 4.75 (Regra 106): o Uivo não troca o alvo. O principal correu para onde estava o 2º mob, ou morreu durante o Uivo: nada de G nem TAB atrás dele
+                var doisMobs = Abrir(Path.Combine(dados, "quadros", "dois_mobs_2.png")); var doAlvo = Vision.FindNameplates(doisMobs).FirstOrDefault(n => n.IsTarget); Ok(doAlvo != null, "Uivo: o quadro do teste não serve");
+                foreach (bool morre in new[] { false, true })
+                {
+                    b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.KeyHowl = "="; cf.LastTargetKey = "G"; var ini = DateTime.Now; lock (Palco.Teclas) Palco.Teclas.Clear();
+                    Palco.Fonte = () => morre && (DateTime.Now - ini).TotalSeconds > 1.5 ? mortoCapim : doisMobs;
+                    typeof(Bot).GetMethod("Howl", BF).Invoke(b, new object[] { Vision.TargetHp(doisMobs), doAlvo, "teste" });
+                    Ok(Palco.Apertou("=") && !Palco.Apertou("TAB") && !Palco.Apertou("G"), "Uivo e o principal " + (morre ? "morreu" : "continua no alvo") + ": saiu procurando com G/TAB [" + string.Join(" | ", log.ToArray()) + "]");
+                }
                 antes = null; Palco.Fonte = null; return;
             }
             // a faixa que some por menos de 1 s num mob vivo não encerra a luta, e alvo amigo continua sendo largado com ESC
@@ -982,7 +1031,7 @@ namespace NvsHunting
                 };
                 foreach (bool saiu in new[] { false, true })
                 {
-                    b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.OnlyDefend = true; cf.SitRest = true; cf.KeySit = "X"; string tecla = (string)Campo(((IList)Campo(b, "buffList"))[0], "Key");
+                    b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.OnlyDefend = true; cf.SitRest = true; cf.KeySit = "X"; cf.RestManaPct = 0; string tecla = (string)Campo(((IList)Campo(b, "buffList"))[0], "Key");   // piso 0: não espera a mana (Regra 104)
                     var tela0 = semBuff(saiu ? 0.60 : 0.10); var tela1 = saiu ? semBuff(0.43) : tela0; Palco.Fonte = () => Palco.Apertou(tecla) ? tela1 : tela0;
                     Por(b, "deadSince", DateTime.MaxValue); Por(b, "sitAt", DateTime.Now.AddSeconds(-5)); Por(b, "standAt", DateTime.Now.AddSeconds(-10));
                     lock (Palco.Teclas) Palco.Teclas.Clear();
@@ -990,6 +1039,15 @@ namespace NvsHunting
                     Ok(Palco.Apertou(tecla), "renovar o buff: não apertou a tecla [" + string.Join(" | ", log.ToArray()) + "]");
                     typeof(Bot).GetMethod("SitIfResting", BF).Invoke(b, null);
                     Ok(Palco.Apertou("X") == saiu, "renovar o buff " + (saiu ? "com a mana caindo (saiu, levantou): não sentou de novo" : "sem mana, sentado: apertou X de novo (fica em pé)") + " [" + string.Join(" | ", log.ToArray()) + "]");
+                }
+
+                // 4.75 (Regra 104; 22/12 14:43): descansando, a Armadura (27% da mana) espera a mana passar de 60%
+                foreach (var t in new[] { new { mana = 0.23, aperta = false }, new { mana = 0.50, aperta = false }, new { mana = 0.66, aperta = true } })
+                {
+                    b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); cf.OnlyDefend = true; cf.RestManaPct = 80; string tecla = (string)Campo(((IList)Campo(b, "buffList"))[0], "Key");
+                    var tela = semBuff(t.mana); Palco.Fonte = () => tela; Por(b, "deadSince", DateTime.MaxValue); lock (Palco.Teclas) Palco.Teclas.Clear();
+                    typeof(Bot).GetMethod("Idle", BF).Invoke(b, new object[] { tela });
+                    Ok(Palco.Apertou(tecla) == t.aperta, "Armadura com " + Txt(t.mana) + " de mana: " + (t.aperta ? "não renovou" : "gastou a mana no começo do descanso") + " [" + string.Join(" | ", log.ToArray()) + "]");
                 }
 
                 // 4.59 (Regra 54): o caminho de reserva do leitor de texto (grava um PNG) com erro devolve lista vazia, não derruba quem está lendo
@@ -1026,6 +1084,56 @@ namespace NvsHunting
             using (var fo = new Font("Arial", 19, FontStyle.Bold, GraphicsUnit.Pixel)) using (var sf = new StringFormat { Alignment = StringAlignment.Center })
             { g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; g.DrawString(aviso, fo, br, f.X(960, Anchor.Center), f.Y(120), sf); return Frame.FromBitmap(bm, 0, 0); }
         }
+        // 4.75 (Regra 108): o clique num mob longe pegou quem estava na frente dele (jogador, NPC): há barra de vida no quadro do alvo, mas a faixa do nome não é a
+        // vermelha de inimigo e nenhuma plaquinha da tela tem a borda de selecionado (22/12 13:57:32, e a morte de 15/12 00:18)
+        static void AlvoErrado()
+        {
+            var cinza = Color.FromArgb(92, 90, 88); var comBorda = Alvo(0.99, cinza); var tp = Vision.FindNameplates(comBorda).FirstOrDefault(n => n.IsTarget);
+            if (tp == null) { Ok(false, "alvo errado: o quadro do teste não tem a barra do alvo"); return; }
+            Func<Frame, Frame> semPlaca = f =>
+            {
+                using (var bm = f.Crop(0, 0, f.W, f.H)) using (var g = Graphics.FromImage(bm))
+                {
+                    var r = new Rectangle(tp.FullCx - 80, tp.Cy - 30, 160, 48); using (var chao = bm.Clone(new Rectangle(r.X - 200, r.Y, r.Width, r.Height), bm.PixelFormat)) g.DrawImage(chao, r);
+                    return Frame.FromBitmap(bm, 0, 0);
+                }
+            };
+            var antes = Briga(Eu(0.95, 0.90), false, 1, 1046, 330); var outro = Eu(0.95, 0.90, semPlaca(comBorda)); var errado = Briga(outro, false, 1, 1046, 330); var sumido = Eu(0.95, 0.90, semPlaca(Alvo(1.0)));
+            Func<Frame, bool> borda = f => Vision.FindNameplates(f).Any(n => n.IsTarget); var mob = Vision.FindNameplates(antes).FirstOrDefault();
+            Ok(mob != null && !borda(antes) && Vision.TargetHp(antes) <= 0 && Vision.TargetHp(errado) > 0.9 && !Vision.TargetFramePresent(errado) && !Vision.TargetFriendly(errado) && !borda(errado) && borda(comBorda) && !Vision.TargetFramePresent(comBorda)
+                && Vision.TargetFramePresent(sumido) && !borda(sumido), "alvo errado: os quadros do teste não servem"); if (mob == null) return;
+
+            List<string> log = null; Bot b = null; Func<string> diario = () => { lock (log) return " [" + string.Join(" | ", log.ToArray()) + "]"; };
+            Action<Func<Frame>> novo = tela =>
+            {
+                b = BotParado(out log); Por(b, "deadSince", DateTime.MaxValue); Por(b, "targetLatch", false); var cf = (Config)Campo(b, "cfg"); cf.KeyStone = ""; cf.KeyCamera = ""; cf.OnlyDefend = false; cf.AutoBuff = false;
+                Palco.Cliques = 0; Palco.Fonte = tela; lock (Palco.Teclas) Palco.Teclas.Clear();
+            };
+            double seg = 0; Func<string, object[], double, object> roda = (nome, args, limite) =>   // null = não acabou a tempo
+            {
+                object r = null; var bb = b; var fio = new Thread(() => { try { r = typeof(Bot).GetMethod(nome, BF).Invoke(bb, args) ?? "acabou"; } catch (Exception ex) { r = ex; } }) { IsBackground = true }; var ini = DateTime.Now; fio.Start();
+                bool acabou = fio.Join((int)(limite * 1000)); seg = (DateTime.Now - ini).TotalSeconds; if (!acabou) { Por(bb, "state", RunState.Stopped); fio.Join(3000); return null; } return r;
+            };
+            // 1. o clique: não aceita, solta com ESC e não gira nem ataca
+            novo(() => Palco.Cliques > 0 ? (Palco.Apertou("ESC") ? antes : errado) : antes); var r1 = roda("Engage", new object[] { antes, mob, true }, 6);
+            Ok(r1 != null && Palco.Cliques > 0 && Palco.Apertou("ESC") && !Palco.Apertou("E") && !Palco.Apertou("Q") && !Palco.Apertou("4"), "clique que selecionou outra coisa: " + (r1 == null ? "ficou nele " + seg.ToString("0.0", Inv) + " s" : "acabou") + diario());
+            // a faixa cinza na neve/neblina com a borda de alvo na plaquinha continua valendo (12/12 17:39:38)
+            novo(() => comBorda); Ok((bool)typeof(Bot).GetMethod("AcceptClickedTarget", BF).Invoke(b, new object[] { comBorda, -1.0, tp }), "mob na neve, com a borda de alvo na plaquinha: não aceitou");
+            // 2. apanhando com esse alvo selecionado: o TAB não acha ninguém e deixa o que estava — não luta com ele
+            novo(() => outro); Por(b, "lastMeHit", DateTime.Now); Por(b, "lastMeHitStrong", DateTime.Now); roda("AcquireAttacker", null, 5);
+            lock (log) Ok(!log.Any(m => m.StartsWith("Mob atacando")) && !Palco.Apertou("4"), "TAB com o alvo errado: foi lutar com ele [" + string.Join(" | ", log.ToArray()) + "]");
+            // 3. puxada minha e a plaquinha do mob não está em lado nenhum: uma volta e larga
+            novo(() => Palco.Apertou("ESC") ? antes : sumido); var r3 = roda("Approach", new object[] { new Point(1046, 330), false, -1 }, 12);
+            Ok(r3 is bool && !(bool)r3 && Palco.Apertou("ESC") && seg < 4.5, "mob escolhido que sumiu da tela: devolveu " + (r3 ?? "nada") + " em " + seg.ToString("0.0", Inv) + " s" + diario());
+            // 4. "Alvo inválido" na abertura: sem a faixa de inimigo larga na hora; com ela (o aviso era de outra tecla) segue
+            var invalido = Briga(outro, false, 1, 0, 0, "Alvo inválido."); var comFaixa = Briga(sumido, false, 1, 0, 0, "Alvo inválido.");
+            novo(() => Palco.Apertou("ESC") ? antes : Palco.Apertou("4") ? invalido : outro); Por(b, "targetLatch", true); var r4 = roda("NextSpell", new object[] { "4", false }, 9);
+            Ok(r4 is bool && !(bool)r4 && Palco.Apertou("ESC") && seg < 3, "\"Alvo inválido\" sem a faixa de inimigo: devolveu " + (r4 ?? "nada") + " em " + seg.ToString("0.0", Inv) + " s" + diario());
+            novo(() => Palco.Apertou("4") ? comFaixa : sumido); roda("NextSpell", new object[] { "4", false }, 2.5);
+            Ok(Palco.Apertou("4") && !Palco.Apertou("ESC"), "\"Alvo inválido\" com a faixa de inimigo: largou o mob" + diario());
+            Palco.Fonte = null;
+        }
+
         static void Combate()
         {
             List<string> log = null; Bot b = null; Func<string> diario = () => { lock (log) return " [" + string.Join(" | ", log.ToArray()) + "]"; };
@@ -1371,6 +1479,21 @@ namespace NvsHunting
             // 5. a barra parecia de um lado e o mob estava além das costas: percebe a recusa e vira mais 90° para o mesmo lado
             novo(lado, 250); w.Avisa(1); Thread.Sleep(300); t0 = w.T; roda("FixFacing", new object[] { null, "ALT+2" }, 14);
             Ok(w.CanalDe >= 0 && w.CanalDe - t0 < 3.2 && Math.Abs(w.Rumo - 180) < 40, "mob um pouco além das costas: o canal começou em " + (w.CanalDe - t0).ToString("0.0", Inv) + " s, virado " + w.Rumo.ToString("0", Inv) + "°" + diario());
+
+            // 4.75 (Regra 107): a barra do mob fora da tela (a câmera mostra uns 45° para cada lado) → acha em menos de uma volta; não está em lado nenhum → desiste em uma volta
+            var vistas = new Dictionary<int, Func<int, int, double, Frame>>();
+            Func<int, int, double, Frame> emVista = (a, s, rel) =>
+            {
+                double g = Math.IEEERemainder(rel, 360); if (Math.Abs(g) > 44) return nada(a, s, rel);
+                int x = 960 + (int)Math.Round(g / 4) * 60; Func<int, int, double, Frame> v; if (!vistas.TryGetValue(x, out v)) vistas[x] = v = monta(new Point(x, 400)); return v(a, s, rel);
+            };
+            foreach (int grau in new[] { 60, -60, 110, -110, 180 })
+            {
+                novo(emVista, grau); t0 = w.T; var rv = roda("FaceTarget", new object[] { null }, 12); double sv = w.T - t0;
+                Ok(rv is bool && (bool)rv && w.NaFrente && sv < 4, "mob fora da tela, a " + grau + "°: " + (rv is bool && (bool)rv ? "achou" : "não achou") + " em " + sv.ToString("0.0", Inv) + " s" + diario());
+            }
+            novo(nada, 180); t0 = w.T; var rn = roda("FaceTarget", new object[] { null }, 12); double sn = w.T - t0;
+            Ok(rn is bool && !(bool)rn && sn < 4, "mob que não aparece em lado nenhum: procurou por " + sn.ToString("0.0", Inv) + " s" + diario());
 
             var mAperta = M("PressFacing"); Ok(mAperta != null, "virar: falta o PressFacing"); if (mAperta == null) { Palco.Ao = null; Palco.Fonte = null; return; }
             Func<string, bool, double, bool?> aperta = (tecla, avisoVelho, limite) =>   // devolve o que ele concluiu; avisoVelho = o da recusa de antes ainda na tela

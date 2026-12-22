@@ -1431,10 +1431,11 @@ namespace NvsHunting
             {
                 // 1.88: vários buffs, cada um com o ícone recortado do jogo e a sua tecla (Classe e magias)
                 nextBuffCheck = DateTime.Now.AddSeconds(3);
-                bool all = true;
+                bool all = true, later = false;
                 foreach (var b in buffList)
                 {
                     if (Vision.BuffScore(f, b.Icon, 25) >= 0.6) continue;
+                    if (BuffTooDear(f)) { later = true; continue; }
                     DateTime ra; if (buffRetry.TryGetValue(b.Name, out ra) && DateTime.Now < ra) { all = false; continue; }
                     var gone = BuffReallyGone(b.Icon, b.Name);
                     if (gone == null) return true;      // atacado: luta primeiro
@@ -1459,22 +1460,25 @@ namespace NvsHunting
                     else { if (manaBefore >= 0 && manaAfter >= 0) CastRefused(); buffRetry[b.Name] = DateTime.Now.AddSeconds(20); Log("Não vi o ícone de " + b.Name + " perto do minimapa depois da tecla " + b.Key + " — tento de novo em 20 s", LogKind.Warn); }
                     return true;
                 }
-                buffOn = all; Snap.Buff = all ? 1 : 0;
+                if (!later) { buffOn = all; Snap.Buff = all ? 1 : 0; }
             }
             else if (cfg.AutoBuff && DateTime.Now >= nextBuffCheck)
             {
                 nextBuffCheck = DateTime.Now.AddSeconds(3);
                 double sc = Vision.BuffScore(f, buffIcon, 25);
-                bool covered = false;
-                if (sc < 0.6 && DateTime.Now > buffRetryAfter)
+                bool covered = false, later = sc < 0.6 && BuffTooDear(f);
+                if (sc < 0.6 && !later && DateTime.Now > buffRetryAfter)
                 {
                     var gone = BuffReallyGone(buffIcon, "Buff");
                     if (gone == null) return true;
                     covered = gone == false;
                 }
-                buffOn = sc >= 0.6 || covered;
-                Snap.Buff = buffOn ? 1 : 0;
-                if (!buffOn && DateTime.Now > buffRetryAfter) { Rebuff(); return true; }
+                if (!later)
+                {
+                    buffOn = sc >= 0.6 || covered;
+                    Snap.Buff = buffOn ? 1 : 0;
+                    if (!buffOn && DateTime.Now > buffRetryAfter) { Rebuff(); return true; }
+                }
             }
             if (LifeTap(f)) return true;
             if (MakeStone(f)) return true;
@@ -1482,6 +1486,10 @@ namespace NvsHunting
 
             return false;
         }
+
+        // 4.75 (Regra 104; 22/12 14:43): a Armadura custa ~27% da mana. Com 23% o WoW recusou; com 35% ela deixou 10%, e o mob que veio 7 s depois me pegou sem
+        // magia (vida a 27%). Abaixo do piso eu descanso de qualquer jeito: o buff espera a mana passar de 60% (ou do piso, se ele for menor).
+        bool BuffTooDear(Frame f) { double mana = Vision.PlayerMana(f); return mana >= 0 && mana < Math.Min(0.60, ManaFloor); }
 
         // 4.43 (20/12, "o loot fica em cima do buff"): a janela de saque abre onde o mouse está (estacionado na ponta direita da régua) e,
         // com a descrição do item, cobre os ícones de buff por um instante — o bot achava que a Armadura acabou e renovava à toa (19/12: 88 de
@@ -2691,6 +2699,7 @@ namespace NvsHunting
                 Log(string.Format("Cliquei no mob mas ele não virou alvo (quadro do alvo: {0}, barra: {1}) — tentando outro",
                     Vision.TargetFramePresent(f) ? "sim" : "não", th < 0 ? "?" : ((int)(th * 100)) + "%"), LogKind.Warn);
                 Shot("clique_sem_alvo");
+                DropWrongTarget();
                 return;
             }
             if (Vision.TargetHp(f) < 0.97 && !RecentlyOurs)
@@ -2753,11 +2762,17 @@ namespace NvsHunting
             double th = Vision.TargetHp(f);
             if (th <= 0 || Vision.TargetFriendly(f)) return false;   // 3.86: o clique pegou o pet/amigo
             bool fresh = thBefore < 0 || Vision.FindNameplates(f).Any(n => n.IsTarget && Math.Abs(n.FullCx - clicked.FullCx) < f.W * 0.05 && Math.Abs(n.Cy - clicked.Cy) < f.H * 0.06);
-            if (!fresh) return false;
-            if (!Vision.TargetFramePresent(f)) WarnOnce("latch", "Não reconheci a faixa do nome no quadro do alvo (neve/neblina) — aceitei o alvo pela barra de vida dele", 300);
+            if (!fresh || !EnemyTarget(f)) return false;
+            if (!Vision.TargetFramePresent(f)) WarnOnce("latch", "Não reconheci a faixa do nome no quadro do alvo (neve/neblina) — aceitei o alvo pela borda de selecionado na plaquinha dele", 300);
             targetLatch = true;
             return true;
         }
+        // 4.75 (Regra 108): sem a faixa vermelha do nome, o alvo só vale como inimigo com a borda de selecionado numa plaquinha da tela. As 4 vezes em que ele foi
+        // aceito só pela barra de vida (de 14 a 22/12) eram outra coisa: mob de outro jogador (2), o próprio pet (a morte de 15/12 00:18) e, em 22/12 13:57:32,
+        // um alvo que o WoW recusou ("Alvo inválido") — o clique num mob longe caiu em quem estava na frente dele, e o bot girou 15 s procurando a barra.
+        static bool EnemyTarget(Frame f) { return Vision.TargetFramePresent(f) || Vision.FindNameplates(f).Any(n => n.IsTarget); }
+        // o clique selecionou outra coisa (jogador, NPC): solta, para o TAB e o próximo clique começarem do zero
+        void DropWrongTarget() { var f = Cap(); if (Vision.TargetHp(f) > 0 && !HostileAlive(f)) { Log("O clique selecionou algo que não é inimigo — solto", LogKind.Info); ClearTarget(); } }
 
         // You or the pet are being hit and nothing is targeted: TAB until we find the attacker.
         // The attacker of the pet is already hurt (hp < 100%); when you are hit, any hostile in front is accepted.
@@ -2790,6 +2805,7 @@ namespace NvsHunting
                     var fc = Cap();
                     if (HostileAlive(fc) || AcceptClickedTarget(fc, thB, hurt)) { Log("Mob brigando com o pet — selecionado", LogKind.Action); AttackCurrent(); return; }
                 }
+                DropWrongTarget();
             }
             bool any = false;
             for (int i = 0; i < 5; i++)
@@ -2797,7 +2813,7 @@ namespace NvsHunting
                 Key("TAB"); Wait(250);
                 var f = Cap();
                 CatchMissedKill(f); if (Kills > kills0) return;
-                if (Vision.TargetHp(f) > 0 && !Vision.TargetFriendly(f)) targetLatch = true;   // 3.81: o TAB só seleciona inimigo
+                if (Vision.TargetHp(f) > 0 && !Vision.TargetFriendly(f) && EnemyTarget(f)) targetLatch = true;   // 3.81: o TAB só seleciona inimigo (4.75: sem nenhum por perto, ele deixa o que estava)
                 if (!HostileAlive(f)) continue;
                 // 3.41: o TAB pega o de trás com frequência — alvo longe (fora do alcance aprendido) não serve, tenta o próximo
                 var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
@@ -3085,7 +3101,8 @@ namespace NvsHunting
         void EnsureLoopOn()
         {
             // 3.44: antes de ligar o 1, confere a regra do Drenar Vida — se ela manda drenar, não liga (o canal entra na próxima volta da luta)
-            { var fc = Cap(); double th = Vision.TargetHp(fc); if (th > 0 && ChannelReady(fc, th)) return; }
+            // 4.75 (Regra 105): nem quando a vida pede a pedra ou o Uivo de emergência — a varinha trava os dois por ~1 s a cada tiro
+            { var fc = Cap(); double th = Vision.TargetHp(fc), mc = Vision.PlayerHp(fc); if (th > 0 && (ChannelReady(fc, th) || StoneDue(fc, mc) || LastResortDue(fc, mc))) return; }
             for (int attempt = 1; attempt <= 2; attempt++)
             {
                 if (LoopOn == true) return;
@@ -3348,6 +3365,13 @@ namespace NvsHunting
                         end = Max(pressAt.AddMilliseconds(waitMs), gcdEnd); hardEnd = pressAt.AddMilliseconds((castMs > 0 ? castMs : 1500) + 3500);
                         continue;
                     }
+                    // 4.75 (Regra 108): "Alvo inválido" com a faixa vermelha é de outra tecla (21/12 08:45:45, a magia pegou); sem ela, o alvo não é inimigo
+                    if (ek == "outro" && lastErrorLogged.ToLowerInvariant().Contains("lido") && !Vision.TargetFramePresent(f))
+                    {
+                        Log("O WoW diz que o alvo é inválido e ele não tem a faixa de inimigo — largo ele", LogKind.Warn);
+                        targetLatch = false; ClearTarget();
+                        return false;
+                    }
                     if (ek == "outro")
                     {
                         // 4.22 (regra 2, vídeo de 17/12: ~27 vezes "O feitiço ainda não está pronto" → largava a conferência,
@@ -3405,8 +3429,9 @@ namespace NvsHunting
         {
             lastFaceAt = DateTime.Now;
             int stepMs = (int)Math.Round(45 / cfg.TurnDegPerSec * 1000);
-            // procura em leque: E 45°, Q 90° (fica em -45°), E 135°, Q 180°... até achar a barra do alvo
-            int[] offsets = { 0, 1, -1, 2, -2, 3, -3, 4 };
+            // procura: E 45°, Q 90° (fica em -45°) e segue para a esquerda de 45 em 45°, até achar a barra do alvo. 4.75 (Regra 107): era um leque (E 45, Q 90,
+            // E 135, Q 180…): 1.260° para ver uma volta, 7,4 s girando no meio da luta quando ela não aparecia (27 vezes desde 15/12; 18/12 13:40:28: vida 10% → 2%)
+            int[] offsets = { 0, 1, -1, -2, -3, -4, -5, -6 };
             int cur = 0;
             foreach (int o in offsets)
             {
@@ -3434,8 +3459,10 @@ namespace NvsHunting
                 if (o == 0) { Step = "Virando para achar o mob"; Log("Mob fora da tela — girando (Q/E) até ficar de frente", LogKind.Action); }
             }
             Log("Dei uma volta inteira e não vi a barra do alvo", LogKind.Warn);
+            searchedAt = DateTime.Now;
             return false;
         }
+        DateTime searchedAt = DateTime.MinValue;   // 4.75: fim da última volta inteira sem achar o alvo
 
         // última vez que virei (ou procurei) o mob; por 2,5 s o aviso vermelho que já estava na tela não vale (errMuteUntil). 4.66: depois de virar por causa
         // de uma recusa, PressFacing diz até quando exatamente.
@@ -3453,7 +3480,7 @@ namespace NvsHunting
             var tp = Vision.FindNameplates(f).FirstOrDefault(n => n.IsTarget);
             if (tp == null)
             {
-                if ((DateTime.Now - lastFaceAt).TotalSeconds < 3) return;   // acabou de procurar: não gira de novo
+                if ((DateTime.Now - Max(lastFaceAt, searchedAt)).TotalSeconds < 3) return;   // acabou de procurar: não gira de novo
                 Point? pl = null; FaceTarget(ref pl); return;
             }
             int dx = tp.FullCx - f.W / 2;
@@ -3940,7 +3967,16 @@ namespace NvsHunting
                     int dx = tp.FullCx - f.W / 2;
                     if (Math.Abs(dx) > f.W * 0.07 && turns < 6) { Turn(f, dx, tp.Cy); turns++; continue; }
                 }
-                else if (turns < 6) { turns = 6; FaceTarget(ref plate); continue; }
+                else if (turns < 6)
+                {
+                    turns = 6;
+                    if (FaceTarget(ref plate) || aggro || !HostileAlive(Cap())) continue;
+                    // 4.75 (Regra 108): puxada minha e a plaquinha dele não está em lado nenhum. Antes atacava (ou andava) às cegas e dava outra volta
+                    Log("O mob que escolhi não está em lado nenhum — largo ele", LogKind.Info);
+                    if (plate.HasValue) badSpots.Add(new KeyValuePair<Point, DateTime>(plate.Value, DateTime.Now.AddSeconds(15)));
+                    ClearTarget();
+                    return false;
+                }
                 break;
             }
             if (InRangeNow(f, tp) != false) return true;
@@ -4086,8 +4122,8 @@ namespace NvsHunting
                     }
                     // 1.96: "O alvo precisa estar à sua frente" vem antes de tudo (print de 07/12: a mensagem ficou na tela várias vezes)
                     string ek = ErrorKind(f);
+                    if (LastResort(f)) { lastChange = DateTime.Now; continue; }      // 3.16: vida crítica sem pedra/cura. 4.75: antes de virar — o Uivo não precisa de frente, e o giro leva de 1 a 6 s
                     if (ek == "frente") { FixFacing(ref plate, cfg.KeyLoop); lastChange = DateTime.Now; continue; }
-                    if (LastResort(f)) { lastChange = DateTime.Now; continue; }      // 3.16: vida crítica sem pedra/cura
                     if (ControlAdd(f, hp)) { lastChange = DateTime.Now; continue; }  // 3.16: 2º mob → Sedução / Medo
                     if (WarlockFight(f, hp)) { lastChange = DateTime.Now; continue; }
                     // o 3 e o 2 têm que estar SEMPRE no mob: confere tecla por tecla e reaplica a que saiu
@@ -4738,9 +4774,9 @@ namespace NvsHunting
             if (dangerNow && !dangerLogged)
             {
                 dangerLogged = true;
-                Log(string.Format("Perigo: eu caio em ~{0} s e o mob em ~{1} s{2} — uso pedra/cura mais cedo",
+                Log(string.Format("Perigo: eu caio em ~{0} s e o mob em ~{1} s{2}{3}",
                     double.IsInfinity(ttd) ? "?" : ((int)ttd).ToString(), double.IsInfinity(ttk) ? "?" : ((int)ttk).ToString(),
-                    attackers >= 1 ? " (" + (attackers + 1) + " mobs em cima)" : ""), LogKind.Warn);
+                    attackers >= 1 ? " (" + (attackers + 1) + " mobs em cima)" : "", cfg.DangerHp > 0 ? " — uso pedra/cura mais cedo" : ""), LogKind.Warn);   // 4.75: com "Em perigo, usa mais cedo" em "não", não promete
             }
             if (was && !dangerNow) dangerLogged = false;
         }
@@ -5005,7 +5041,10 @@ namespace NvsHunting
             // dele pelo mapa, e o bot ainda andou 9 s atrás do principal ("Fora de alcance — andando até o mob"). Agora: pet
             // "Seguir" (SHIFT+F2) logo depois do Uivo; o "Atacar" (SHIFT+F1) só quando o principal voltar para perto de mim
             // (ou em 11 s, quando o medo acaba); e o bot não anda atrás de mob fugindo do Uivo.
-            if (add != null || HostileAlive(Cap())) ReturnToMain(mobHp, add);   // 4.29: no Uivo de emergência, mob já morto = não sai dando TAB
+            // 4.29: no Uivo de emergência, mob já morto = não sai dando TAB. 4.75 (Regra 106): em nenhum. E o Uivo assusta em volta, não troca o alvo: a conta de "não
+            // pode ser a plaquinha do 2º" (feita para o Medo, que seleciona ele) fazia largar o principal quando ele corria para onde o outro estava —
+            // G, clique e 5 TABs, e o TAB pega mob que não estava na luta (1 de 27 Uivos reais, 17/12 04:10:06)
+            if (HostileAlive(Cap())) ReturnToMain(mobHp, null);
             howlAt = DateTime.Now;
             PetFollowAfterHowl();
             ctlNext = DateTime.Now.AddSeconds(10);
@@ -5069,18 +5108,39 @@ namespace NvsHunting
 
         // Vida crítica (< 25%), risco alto e sem pedra/cura pronta: Medo no próprio alvo (ganha tempo, os debuffs continuam)
         // e alarme no PC para você assumir. Uma vez por luta.
+        bool LastResortDue(Frame f, double me)
+        {
+            if (me < 0 || me >= 0.25 || !RiskLive || Risk < 2) return false;
+            if (lastResortDone && !(resortRetry && HowlPossible(f))) return false;
+            // ainda tem cura: ela vem antes. 4.75: a "Emergência" que é o próprio Drenar Vida não conta (3.26) — com ela o Uivo de emergência nunca saía
+            bool cure = !string.IsNullOrEmpty(cfg.KeyEmerg) && !string.Equals(cfg.KeyEmerg, cfg.KeyDrainLife, StringComparison.OrdinalIgnoreCase);
+            return !StoneReady && (!cure || DateTime.Now < emergNext);
+        }
+        // 4.75 (Regra 105): a última saída só era olhada entre um canal e outro, e o Drenar Vida segura a luta por até 5 s. Numa caçada simulada a vida foi de
+        // 26% a 0 dentro de um canal só, com o Uivo pronto. No meio do canal só vale quando eu caio ANTES do mob: se ele cai antes, o canal cura e mata.
+        bool HowlCutsChannel(Frame f, double me)
+        {
+            if (Silenced || !LastResortDue(f, me) || !HowlPossible(f)) return false;
+            float ttd = TtdSec, ttk = TtkSec;
+            return !float.IsNaN(ttd) && (float.IsNaN(ttk) || ttd < ttk);
+        }
+        bool HowlPossible(Frame f)   // marcado, fora da recarga e com mana (abaixo de 5% o FearMana não aperta)
+        {
+            double mn = Vision.PlayerMana(f);
+            return !string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now >= howlReady && (mn < 0 || mn >= 0.05);
+        }
         bool LastResort(Frame f)
         {
-            if (lastResortDone && !(resortRetry && DateTime.Now >= howlReady)) return false;
             double me = Vision.PlayerHp(f);
-            if (me < 0 || me >= 0.25 || !RiskLive || Risk < 2) return false;
-            if (StoneReady || (!string.IsNullOrEmpty(cfg.KeyEmerg) && DateTime.Now >= emergNext)) return false;   // ainda tem cura: ela vem antes
+            if (!LastResortDue(f, me)) return false;
             if (resortRetry) { ResortHowl(f, me); return true; }
             lastResortDone = true;
-            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo no mob para ganhar tempo e alarme" : DateTime.Now >= howlReady ? "Uivo do Terror para ganhar tempo e alarme" : "Uivo em recarga, só o alarme"), me * 100), LogKind.Error);
+            bool howl = HowlPossible(f);   // 3.97: com o Uivo do Terror marcado (e fora de recarga) é ele, não o Medo
+            Log(string.Format("Vida crítica ({0:0}%) e sem pedra/cura — " + (string.IsNullOrEmpty(cfg.KeyHowl) ? "Medo no mob para ganhar tempo e alarme" : howl ? "Uivo do Terror para ganhar tempo e alarme"
+                : DateTime.Now < howlReady ? "Uivo em recarga, só o alarme" : "sem mana para o Uivo, só o alarme"), me * 100), LogKind.Error);
             RaiseAlarm("Vida crítica no WoW — assuma o personagem se puder!");
-            // 3.97: com o Uivo do Terror marcado (e fora de recarga) é ele, não o Medo
-            bool howl = !string.IsNullOrEmpty(cfg.KeyHowl) && DateTime.Now >= howlReady;
+            // 4.75 (Regra 105): sem Uivo agora (recarga ou mana) → sai assim que der, se a vida continuar crítica (antes era só o alarme e nunca mais nesta luta)
+            resortRetry = !howl && !string.IsNullOrEmpty(cfg.KeyHowl);
             // 4.00 (morte de 15/12 20:28:34: "Uivo do Terror para ganhar tempo" com o Uivo em recarga — não apertou NADA):
             // Uivo em recarga → Medo (6) no mob
             // 4.05: com tecla de Uivo, o Medo não é usado (pedido de 15/12 21:21)
@@ -5114,6 +5174,8 @@ namespace NvsHunting
             if (UseStoneIfLow(me)) return true;
             return WarlockFight2(f, targetHp, me, pet);
         }
+
+        bool StoneDue(Frame f, double me) { return me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext && !StoneCooling(f); }
 
         // pedra/poção é item: vale mesmo silenciado (atordoado não)
         bool UseStoneIfLow(double me)
@@ -5434,7 +5496,8 @@ namespace NvsHunting
                 if (HardCc || Silenced) return false;
                 // pedra primeiro. 4.62 (Regra 62): menos com ela em recarga — a luta não aperta, e o canal era largado e recomeçado a cada ~1,8 s até a
                 // recarga acabar: metade da cura e o dobro da mana, justo com a vida abaixo do limite da pedra
-                if (me >= 0 && me < cfg.StoneHp / 100.0 && !string.IsNullOrEmpty(cfg.KeyStone) && stoneHave && DateTime.Now >= stoneNext && !StoneCooling(g)) return false;
+                if (StoneDue(g, me)) return false;
+                if (HowlCutsChannel(g, me)) return false;   // 4.75 (Regra 105): a luta usa o Uivo de emergência na volta seguinte
                 if (!barOn && Vision.ErrorText(g) && (DateTime.Now - pressedAt).TotalMilliseconds > 300)   // 4.66: canalizando, aviso nenhum é deste canal; e era 650 ms depois do aperto
                 {
                     string ek = ErrorKind(g);
