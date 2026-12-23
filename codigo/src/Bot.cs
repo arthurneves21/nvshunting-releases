@@ -52,6 +52,7 @@ namespace NvsHunting
         public long Copper;            // ouro saqueado nesta caçada, em cobre
         public int Items, Deaths;      // itens saqueados; mortes
         public int LootMissed;         // kills em que nem a conferência achou loot entrando no chat
+        public int Drops;              // 4.79 (Regra 4): quedas do servidor de que o bot voltou sozinho
         bool lootConfirmed;
         readonly object bagGate = new object();
         public bool BagFull;           // o WoW disse que a bolsa está cheia → para de lotear
@@ -191,6 +192,7 @@ namespace NvsHunting
             var old = worker;
             if (old != null && old.IsAlive && old != Thread.CurrentThread) old.Join(3000);
             FreshState();
+            DeathCam.Begin();
             NewLogFile();
             Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; BagFull = false; huntStart = DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; lock (killTimes) killTimes.Clear(); LastXpAt = DateTime.MinValue; DebuffsOn = new string[0]; chatBase = null; levelStart = -1; levelLast = -1; levelUps = 0; LevelFill = -1; resting = false; fightCosts.Clear(); LastProgress = DateTime.Now; rangeBase = double.NaN; labelBase.Clear(); labelSeenRed = false; nextLabelBase = DateTime.MinValue; rangeKeySlot = -1;
@@ -207,14 +209,19 @@ namespace NvsHunting
         // lugares/distâncias "ruins", pet/vida "atacado", ponto da rota, leitura de almas… Agora cada Iniciar começa como o
         // app recém-aberto (só ficam o que ele aprendeu no disco, as janelas de log e os avisos para a tela).
         static readonly HashSet<string> keepOnStart = new HashSet<string> { "cfg", "state", "worker", "OnLog", "OnAlert", "OnAlarm", "Avoid", "learn", "clock", "xpThread", "peeking", "nextPeek", "recent", "radarThread" };
-        void FreshState()
+        // 4.79 (Regra 4): na volta de uma queda do servidor a memória da luta e do caminho recomeça igual ao Iniciar, mas a caçada é a mesma: ficam os números dela
+        static readonly HashSet<string> keepOnReturn = new HashSet<string> {
+            "Kills", "Xp", "Copper", "Items", "Deaths", "LootMissed", "Drops", "killTimes", "huntStart", "nextHistorySave", "clockBase", "LastXpGain", "LastXpAt", "recentGains", "fightCosts",
+            "levelStart", "levelLast", "levelUps", "LevelFill", "LevelEtaHours", "lifeTaps", "StonesUsed", "StonesMade", "FunnelsUsed", "SoulsDrained", "killsSinceSoul", "howlAt", "howlReady",
+            "BagFull", "bagFullAt", "bagTold", "bagGate", "warnCounts", "warnedOnce", "menuClosed", "menuStays", "Step", "dropTimes", "campWas", "campFacing" };
+        void FreshState(HashSet<string> also = null)
         {
             try
             {
                 var fresh = new Bot(cfg) { learn = learn };
                 foreach (var fi in typeof(Bot).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 {
-                    if (keepOnStart.Contains(fi.Name) || typeof(Delegate).IsAssignableFrom(fi.FieldType)) continue;
+                    if (keepOnStart.Contains(fi.Name) || also != null && also.Contains(fi.Name) || typeof(Delegate).IsAssignableFrom(fi.FieldType)) continue;
                     fi.SetValue(this, fi.GetValue(fresh));
                 }
             }
@@ -234,7 +241,7 @@ namespace NvsHunting
                 System.IO.File.WriteAllLines(ResumePath, new[] {
                     "salvo=" + DateTime.Now.ToString("o", ci), "inicio=" + huntStart.ToString("o", ci), "segundos=" + (long)Elapsed.TotalSeconds,
                     "mobs=" + Kills, "exp=" + Xp, "cobre=" + Copper, "itens=" + Items, "mortes=" + Deaths, "semloot=" + LootMissed,
-                    "pedras=" + StonesUsed, "criadas=" + StonesMade, "funis=" + FunnelsUsed, "almas=" + SoulsDrained, "conversoes=" + lifeTaps });
+                    "pedras=" + StonesUsed, "criadas=" + StonesMade, "funis=" + FunnelsUsed, "almas=" + SoulsDrained, "conversoes=" + lifeTaps, "quedas=" + Drops });
             }
             catch { }
         }
@@ -253,7 +260,7 @@ namespace NvsHunting
                 Func<string, long> L = k => { long v; string sv; return d.TryGetValue(k, out sv) && long.TryParse(sv, out v) ? v : 0; };
                 huntStart = start; clockBase = TimeSpan.FromSeconds(secs);
                 Kills = (int)L("mobs"); Xp = L("exp"); Copper = L("cobre"); Items = (int)L("itens"); Deaths = (int)L("mortes"); LootMissed = (int)L("semloot");
-                StonesUsed = (int)L("pedras"); StonesMade = (int)L("criadas"); FunnelsUsed = (int)L("funis"); SoulsDrained = (int)L("almas"); lifeTaps = (int)L("conversoes");
+                StonesUsed = (int)L("pedras"); StonesMade = (int)L("criadas"); FunnelsUsed = (int)L("funis"); SoulsDrained = (int)L("almas"); lifeTaps = (int)L("conversoes"); Drops = (int)L("quedas");
                 Log(string.Format("Continuando a caçada de antes (parada há {0:0} min): {1} mobs, {2} EXP, {3:hh\\:mm\\:ss} de caçada", (DateTime.Now - saved).TotalMinutes, Kills, Xp, clockBase), LogKind.Good);
             }
             catch { }
@@ -269,7 +276,7 @@ namespace NvsHunting
             huntStart = state == RunState.Stopped ? default(DateTime) : DateTime.Now; nextHistorySave = DateTime.Now.AddMinutes(2);
             Kills = 0; Xp = 0; Copper = 0; Items = 0; Deaths = 0; LootMissed = 0; levelUps = 0;
             levelStart = -1; LevelEtaHours = double.NaN;   // 4.29: o "sobe em" recomeça junto (dividia o progresso velho pelo tempo novo)
-            StonesUsed = 0; StonesMade = 0; FunnelsUsed = 0; SoulsDrained = 0; lifeTaps = 0;
+            StonesUsed = 0; StonesMade = 0; FunnelsUsed = 0; SoulsDrained = 0; lifeTaps = 0; Drops = 0;
             lock (killTimes) killTimes.Clear();
             Log("Caçada zerada — tempo, mobs, EXP e loot recomeçam do zero (a anterior ficou no Histórico)", LogKind.Good);
         }
@@ -532,7 +539,7 @@ namespace NvsHunting
                     if (heldBefore == null) heldBefore = Input.Held();
                     if (stoppedAt == DateTime.MinValue) stoppedAt = DateTime.Now;
                     Input.ReleaseAll();
-                    string was = Step; Step = "Pausado";
+                    string was = Step; Step = "Pausado"; DeathCam.Blind("Bot pausado");
                     while (state == RunState.Paused) Thread.Sleep(50);
                     Step = was;
                 }
@@ -542,7 +549,7 @@ namespace NvsHunting
                 if (heldBefore == null) heldBefore = Input.Held();
                 if (stoppedAt == DateTime.MinValue) stoppedAt = DateTime.Now;
                 Input.ReleaseAll();
-                string before = Step; Step = "Aguardando o WoW em primeiro plano";
+                string before = Step; Step = "Aguardando o WoW em primeiro plano"; DeathCam.Blind("WoW fora da frente");
                 var s = Snap; s.WowFocused = false;
                 var since = DateTime.Now; bool told = false;
                 var lastWowSeen = DateTime.Now; var nextProcCheck = DateTime.MinValue;
@@ -595,10 +602,13 @@ namespace NvsHunting
                 if (f != null)
                 {
                     f.Sent = sent; f.At = Stopwatch.GetTimestamp();
-                    Sense(f); FeedRadar(f); lastFrame = f;
+                    Sense(f); FeedRadar(f); lastFrame = f; escSent = false;
                     if (cfg.ObsPrints && DateTime.Now >= obsNext) ObsPrint("tela");
                     if (cfg.DeathCam) DeathCam.Feed(f, Snap, Step, RiskLive ? Risk : -1);   // 3.11: câmera de morte (últimos ~35 s)
                     if (!mainCap && deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 2.5) throw new DeadSignal();
+                    // 4.79 (Regra 4): a tela do jogo sumiu. Quem está no meio da luta, do loot ou do descanso espera aqui até ela voltar (ou o DeadSignal de cima): em cima da
+                    // tela de login ele contava "Mob morto!", "Descansado" e "Pet morreu/sumiu" e apertava a tecla do pet (17/12 10:48:59, 20/12 20:03:58)
+                    if (!mainCap && deadSince != DateTime.MaxValue && ScreenGone(f)) { i = 0; Thread.Sleep(80); continue; }
                     // 3.42: Menu do jogo (ESC) aberto → fecha antes de qualquer clique/tecla (09/12 23:41: abriu AddOns e Macros)
                     if (Thread.CurrentThread == worker && DateTime.Now >= menuCheckAt)
                     {
@@ -626,6 +636,9 @@ namespace NvsHunting
 
         Frame lastFrame;
         public Frame LastFrame { get { return lastFrame; } }   // 4.40 teste: o Status lê o ouro da última imagem do WoW, sem capturar de novo
+        // 4.79 (Regra 4): nem as minhas barras nem a interface do WoW nesta imagem — o servidor caiu, carregamento, mapa aberto… (morto, a interface continua na tela)
+        static bool ScreenGone(Frame f) { return f != null && Vision.PlayerHp(f) < 0 && Vision.PlayerMana(f) < 0 && !Vision.InterfaceOn(f); }
+        bool escSent;   // apertei ESC e ainda não olhei a tela de novo
         [ThreadStatic] static bool mainCap;
 
         // 3.42 (09/12 23:41–23:44): o ESC sem alvo abria o "Menu do jogo" e o clique seguinte na plaquinha do mob caía em
@@ -633,7 +646,7 @@ namespace NvsHunting
         DateTime menuCheckAt = DateTime.MinValue; bool menuGuarding; int menuClosed, menuStays;
         bool CloseGameMenu(Frame f)
         {
-            if (menuGuarding || f == null || !Vision.GameMenuOpen(f)) return false;
+            if (menuGuarding || f == null || !Vision.GameMenuOpen(f) || ScreenGone(f)) return false;   // 4.79: a tela de carregar vermelha e o aviso da queda aparecendo passam pelo menu, e o ESC mexeria neles
             // 4.69 (Regra 84): no chão avermelhado (Durotar, Orgrimmar, Mil Agulhas) a terra passa pelos botões do menu, e o bot apertaria ESC a caçada inteira (cada
             // ESC larga o alvo, e sem alvo abre o menu de verdade). O próprio ESC responde: era o chão se o menu de verdade só aparece depois dele, ou se
             // a tela continua igual duas vezes. Daí em diante só o vermelho puro dos botões vale
@@ -919,7 +932,7 @@ namespace NvsHunting
                 }
             }
             else { hpGoneSince = DateTime.MaxValue; deadSince = DateTime.MaxValue; }
-            TrackLevel(f);
+            if (deadSince == DateTime.MaxValue) TrackLevel(f);   // 4.79 (Regra 4): na tela de login a barra de EXP era lida como 0% ("Subiu de nível!" em 17/12 10:48:58)
             var s = new Sensors
             {
                 Buff = Snap.Buff, PetHp = pet, Combat = InCombat || PetAttacked, TargetHp = Vision.TargetHp(f), Mana = mana, Hp = hp,
@@ -934,6 +947,10 @@ namespace NvsHunting
         void Key(string k, int holdMs = 45)
         {
             Gate();
+            // 4.79 (Regra 4): a tela de login não recebe tecla nenhuma. Nela o ESC fecha o aviso da queda e o TAB vale "Desconectar", que apaga a volta sem senha: TAB
+            // logo depois de um ESC, só olhando a tela entre os dois
+            if (deadSince != DateTime.MaxValue && ScreenGone(lastFrame) || escSent && k == "TAB") Cap();
+            escSent = k == "ESC";
             // 3.28: qualquer tecla de ação (magia, interagir…) levanta o personagem; mirar (TAB/ESC/último alvo) não
             if (!string.Equals(k, cfg.KeySit, StringComparison.OrdinalIgnoreCase) && k != "TAB" && k != "ESC" && !string.Equals(k, cfg.LastTargetKey, StringComparison.OrdinalIgnoreCase)) { standBefore = standAt; standAt = DateTime.Now; }
             var parts = k.Split('+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
@@ -1020,7 +1037,12 @@ namespace NvsHunting
             Gate();
             // 3.42: nunca clica com o Menu do jogo aberto (o clique na plaquinha caía em "AddOns"/"Macros")
             // 4.62 (Regra 63): a imagem em que o mob acabou de ser achado serve para essa conferência — o clique sai ~40 ms antes, com o mob ainda ali
-            if (Thread.CurrentThread == worker) { try { var m = lastFrame; CloseGameMenu(JustTaken(m) ? m : Wow.Capture(wowHwnd)); } catch { } }
+            if (Thread.CurrentThread == worker)
+            {
+                Frame m = lastFrame; try { if (!JustTaken(m)) m = Wow.Capture(wowHwnd); } catch { m = null; }
+                if (ScreenGone(m)) Cap();   // 4.79 (Regra 4): nem clique do jogo em cima da tela de login
+                try { CloseGameMenu(m); } catch { }
+            }
             if (right) standAt = DateTime.Now;   // 3.28: botão direito (magia/pet/loot) levanta
             Input.MoveTo(p.X, p.Y);
             Thread.Sleep(70);
@@ -1046,18 +1068,21 @@ namespace NvsHunting
                   {
                     mainCap = true; Frame f;
                     try { f = Cap(); } finally { mainCap = false; }
+                    // 4.79 (Regra 4): a tela do jogo sumiu agora há pouco: não olha pet, buff, EXP nem mob em cima do que apareceu no lugar
+                    if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds <= 3 && ScreenGone(f)) { Step = "A tela do jogo sumiu"; Wait(200); continue; }
                     if (DateTime.Now >= nextHistorySave) { nextHistorySave = DateTime.Now.AddMinutes(2); History.Save(CurrentHunt()); learn.Save(); }
                     if ((DateTime.Now - lastPeriodicShot).TotalSeconds >= 60) { lastPeriodicShot = DateTime.Now; Shot("a_cada_minuto"); }
-                    CatchMissedKill(f);
-                    ReadIconGrid(f);
+                    if (deadSince == DateTime.MaxValue || !ScreenGone(f)) { CatchMissedKill(f); ReadIconGrid(f); }
                     if (deadSince != DateTime.MaxValue && (DateTime.Now - deadSince).TotalSeconds > 3)
                     {
                         // sem barra de vida E sem as barras de ação = não é morte, é a tela de login/carregando (desconectou)
                         if (!Vision.InterfaceOn(f))
                         {
-                            Log("O WoW parece desconectado (a interface sumiu da tela). Bot parado.", LogKind.Error);
-                            RaiseAlarm("O WoW desconectou (a interface sumiu da tela). O bot parou.");
-                            RaiseStopped("O WoW desconectou (a interface sumiu da tela).");
+                            string why = cfg.AutoReconnect ? Reconnect() : "a interface sumiu da tela";
+                            if (why == null) continue;   // 4.79 (Regra 4): voltou ao jogo
+                            Log("O WoW parece desconectado (" + why + "). Bot parado.", LogKind.Error);
+                            RaiseAlarm("O WoW desconectou (" + why + "). O bot parou.");
+                            RaiseStopped("O WoW desconectou (" + why + ").");
                         }
                         else
                         {
@@ -1077,7 +1102,7 @@ namespace NvsHunting
                                     if (r.StartsWith("!")) { Log(r.Substring(1), LogKind.Warn); return; }
                                     int bar = r.IndexOf('|');
                                     string path = bar < 0 ? r : r.Substring(0, bar);
-                                    Log("Vídeo da morte salvo: " + path + " — abra pelo botão \"Última morte\" na aba Caçada", LogKind.Good);
+                                    Log("Vídeo da morte salvo: " + path + " — abra pelo botão \"Última morte\" na aba Caçada" + (DeathCam.Missed != null ? ". Antes da morte, " + DeathCam.Missed : ""), LogKind.Good);
                                     var dv = OnDeathVideo; if (dv != null) try { dv(path); } catch { }
                                     if (bar >= 0) Log("O gravador de MP4 do Windows não funcionou (" + r.Substring(bar + 1) + ") — salvei em AVI (abre no VLC)", LogKind.Warn);
                                 });
@@ -1085,6 +1110,13 @@ namespace NvsHunting
                         }
                         Shot("personagem_morto");
                         state = RunState.Stopped; clock.Stop(); return;
+                    }
+                    if (reInit)   // 4.79 (Regra 4): voltei de uma queda: prepara tudo como no Iniciar
+                    {
+                        Init();
+                        // sem rota, o ponto de caça é o de antes, não onde ele caiu (só vale o de agora se o servidor o devolveu longe dali)
+                        if (routePts.Count == 0 && campWas.HasValue && home.HasValue && home.Value.Dist(campWas.Value) <= 2) { home = campWas; homeFacing = campFacing; }
+                        reInit = false; continue;
                     }
                     if (HostileAlive(f))
                     {
@@ -1184,6 +1216,116 @@ namespace NvsHunting
                 try { string rep = HuntReport(); if (rep != null) Log(rep, LogKind.Info); } catch { }
                 SaveHuntSummary();   // 3.63
             }
+        }
+
+        // ---------------- 4.79 (Regra 4): voltar ao jogo sozinho depois de uma queda do servidor ----------------
+        // "Sim, pode fazer" (22/12). 17 quedas de 11 a 22/12: a caçada acabava ali. Na de 17/12 10:49 (vídeo) ele voltou em 18 s com "Ok", "Reconectar" e "Entrar no mundo",
+        // com o pet, os buffs, a vida e a mana de antes. O bot dá os mesmos cliques e mais nada: nenhuma tecla (nessa tela o TAB vale "Desconectar", que apaga a volta sem
+        // senha), nunca digita senha, não abre o WoW. Tela que ele não conhece, senha ou conta aberta em outro lugar = para com o alarme, como sempre foi.
+        readonly List<DateTime> dropTimes = new List<DateTime>();
+        bool reInit; MapPos? campWas; double campFacing = double.NaN;
+        static double returnPace = 1;   // só os testes mudam: quantas vezes mais depressa passam as esperas da volta
+
+        // null = voltou, a caçada segue; senão, por que não deu. O tempo fora do jogo não conta na caçada
+        string Reconnect()
+        {
+            Input.ReleaseAll(); clock.Stop();
+            try { return ComeBack(); }
+            finally { if (state == RunState.Running) clock.Start(); }
+        }
+
+        string ComeBack()
+        {
+            var fell = deadSince; var was = lastPos; bool beacon = Beacon.Active; DeathCam.Blind("A tela do jogo sumiu");
+            Log("A tela do jogo sumiu — se o servidor caiu, volto sozinho (só clico nos botões do WoW, nunca digito senha)", LogKind.Warn);
+            dropTimes.RemoveAll(d => (DateTime.Now - d).TotalMinutes > 60);
+            var plan = new ReturnPlan(dropTimes.Count(d => (DateTime.Now - d).TotalMinutes < 10) >= 2 ? 60 : 0);   // 3ª queda em 10 min: dá um tempo ao servidor
+            string dir = System.IO.Path.Combine(Config.Dir, "quedas", fell.ToString("yyyy-MM-dd_HHmmss")), notice = null; var shot = (LoginStep)(-1);
+            int shots = 0, back = 0; double t = 0, shotAt = 0; bool counted = false, told = false; var tick = DateTime.Now;
+            while (true)
+            {
+                Step = plan.Say;
+                Wait(400);
+                if (clock.IsRunning) clock.Stop();   // "continuar" depois de uma pausa liga o relógio da caçada
+                LastProgress = DateTime.Now;
+                t += Math.Min(1, (DateTime.Now - tick).TotalSeconds) * returnPace; tick = DateTime.Now;   // pausado ou com outra janela na frente, o tempo não conta
+                var f = Wow.Capture(wowHwnd); if (f == null) continue;
+                lastFrame = f;
+                if (Vision.InterfaceOn(f) || Vision.PlayerHp(f) >= 0 && Vision.PlayerMana(f) >= 0) { if (++back >= 2) break; continue; }
+                back = 0;
+                var v = Vision.LoginScreen(f);
+                var act = plan.Next(t, v, () => GameText.ReadNotice(f, v.Button));
+                if ((v.Step != shot || t - shotAt > 60) && shots < 25) { shot = v.Step; shotAt = t; SaveDrop(f, dir, ++shots, act == ReturnPlan.Act.GiveUp ? "desisti" : v.Step.ToString()); }
+                if (plan.Drop && !counted)
+                {
+                    counted = true; dropTimes.Add(DateTime.Now);
+                    if (dropTimes.Count > 6) return "o servidor caiu " + dropTimes.Count + " vezes em 1 h";
+                    Log("O servidor caiu às " + fell.ToString("HH:mm:ss") + " — tentando voltar", LogKind.Warn);
+                }
+                if (plan.Notice != notice) { notice = plan.Notice; if (notice != null) Log("Aviso do WoW: " + (notice.Length > 0 ? "\"" + notice + "\"" : "(não consegui ler o texto)"), LogKind.Warn); }
+                if (plan.News != null) { Log(plan.News, LogKind.Info); plan.News = null; }
+                if (act == ReturnPlan.Act.GiveUp) return plan.Why;
+                if (act == ReturnPlan.Act.Click && PressLogin(f, v, plan.Button)) plan.Clicked(t);
+                if (plan.Drop && !told && t > 180) { told = true; RaiseAlert("Queda: o servidor caiu às " + fell.ToString("HH:mm") + " e ainda não consegui voltar. Continuo tentando."); }
+            }
+            // as barras e os quadradinhos do addon aparecem até uns segundos depois da interface; daqui em diante a morte volta a ser contada do zero
+            Step = "Voltei ao jogo";
+            for (int i = 0; i < 20; i++)
+            {
+                Wait(400);
+                var f = Wow.Capture(wowHwnd); MapPos p; double fa;
+                if (f != null && Vision.PlayerHp(f) >= 0 && Vision.PlayerMana(f) >= 0 && (!beacon || Beacon.Read(f, out p, out fa))) break;
+            }
+            hpGoneSince = deadSince = DateTime.MaxValue;
+            if (!plan.Drop)
+            {
+                // voltou sem passar pela tela de queda (mapa aberto, /reload, carregamento): no mesmo lugar a caçada segue; em outro, para como sempre foi
+                MapPos? now = null; for (int i = 0; i < 5 && was.HasValue && !now.HasValue; i++) now = ReadPos(4);
+                if (now.HasValue && now.Value.Dist(was.Value) > 1) return "a interface sumiu da tela e o personagem voltou em outro lugar";
+                Log("A tela do jogo voltou — sigo a caçada", LogKind.Good);
+                try { System.IO.Directory.Delete(dir, true); } catch { }   // não foi queda: as fotos não servem
+                return null;
+            }
+            Wait(1000);
+            var gone = DateTime.Now - fell; string took = gone.TotalSeconds < 120 ? string.Format("{0:0} s", gone.TotalSeconds) : string.Format("{0:0} min", gone.TotalMinutes);
+            Drops++;
+            Log("Voltei ao jogo sozinho em " + took + " — a caçada continua com os mesmos números (o tempo fora não conta)", LogKind.Good);
+            RaiseAlert("Queda: o servidor caiu às " + fell.ToString("HH:mm") + " e eu voltei sozinho em " + took + ". A caçada continua.");
+            campWas = routePts.Count == 0 ? home : null; campFacing = homeFacing;
+            FreshState(keepOnReturn);
+            reInit = true; Vision.LastPlateTick = Environment.TickCount;
+            return null;
+        }
+
+        // Clica num botão da tela de login e tira o mouse dali. false = não clicou: a tela mudou enquanto o mouse ia, ou tem outra janela em cima do botão
+        bool PressLogin(Frame f, LoginView v, string name)
+        {
+            var p = Scr(f, v.Center.X, v.Center.Y);
+            Input.MoveTo(p.X, p.Y); Thread.Sleep(120);
+            var g = Wow.Capture(wowHwnd); if (g == null) return false;
+            var now = Vision.LoginScreen(g);
+            if (now.Step != v.Step || Math.Abs(now.Center.X - v.Center.X) > g.L(8) || Math.Abs(now.Center.Y - v.Center.Y) > g.L(8)) return false;
+            if (!Wow.Owns(wowHwnd, p)) { WarnOnce("botaologin", "Tem outra janela na frente do botão \"" + name + "\" do WoW — tire ela dali para eu conseguir voltar"); return false; }
+            if (state != RunState.Running || Wow.ForegroundWow() != wowHwnd) return false;
+            Input.LeftClick(); Thread.Sleep(60);
+            ParkMouse(g);
+            Log("Cliquei em \"" + name + "\"", LogKind.Action);
+            return true;
+        }
+
+        // As telas de cada queda em tamanho real, só neste PC (as 10 últimas quedas): para conferir a volta e para ensinar ao leitor uma tela que ele não conheça
+        static void SaveDrop(Frame f, string dir, int n, string name)
+        {
+            try
+            {
+                if (!System.IO.Directory.Exists(dir))
+                {
+                    System.IO.Directory.CreateDirectory(dir);
+                    foreach (var old in System.IO.Directory.GetDirectories(System.IO.Path.GetDirectoryName(dir)).OrderByDescending(x => x).Skip(10)) try { System.IO.Directory.Delete(old, true); } catch { }
+                }
+                using (var bmp = f.Crop(0, 0, f.W, f.H)) bmp.Save(System.IO.Path.Combine(dir, string.Format("{0:00}_{1:HHmmss}_{2}.jpg", n, DateTime.Now, name)), System.Drawing.Imaging.ImageFormat.Jpeg);
+            }
+            catch { }
         }
 
         void Init()
@@ -4302,6 +4444,7 @@ namespace NvsHunting
             if (StonesMade > 0) parts.Add(StonesMade + " pedra(s) criada(s)");
             if (FunnelsUsed > 0) parts.Add(FunnelsUsed + " Funil de Vida");
             if (SoulsDrained > 0) parts.Add(SoulsDrained + " fragmento(s) de alma");
+            if (Drops > 0) parts.Add(Drops + " queda(s) do servidor");
             return parts.Count == 0 ? null : string.Join(" · ", parts.ToArray());
         }
         string HuntReport()
@@ -4319,6 +4462,7 @@ namespace NvsHunting
             if (FunnelsUsed > 0) parts.Add(FunnelsUsed + " Funil de Vida");
             if (SoulsDrained > 0) parts.Add(SoulsDrained + " fragmento(s) de alma");
             if (Deaths > 0) parts.Add(Deaths + " morte(s)");
+            if (Drops > 0) parts.Add(Drops + " queda(s) do servidor");
             return "Resumo: " + string.Join(" · ", parts.ToArray());
         }
 

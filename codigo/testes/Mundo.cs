@@ -150,7 +150,7 @@ namespace NvsHunting
     sealed class Cenario
     {
         public string Nome = "normal"; public double Resistir = 0.04, Dobro = 0.12, SemLoot = 0.17, EuVitima = 0.45, Forte = 0, Estranho = 0, Tonto = 0, Costas = 0, Volta = 330; public int Mobs = 46; public bool Urso;
-        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto, SemFarol, Seco; public int Rochas = 0; public bool Morro, SemRota, SemClique, SemExp; public double Chega = 0, AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
+        public bool SemPedra, SemAlma, BolsaCheia, Foge, Torto, SemFarol, Seco; public int Rochas = 0; public bool Morro, SemRota, SemClique, SemExp, Queda; public double Chega = 0, AtacaCada = 0, Vida0 = 0.95, Mana0 = 0.9, ArmaduraMin = 24; public double PausaCada = 0, Lento = 0, PetFraco = 1; public string Chao = "";
         public static Cenario De(string n)
         {
             var c = new Cenario { Nome = n };
@@ -185,6 +185,7 @@ namespace NvsHunting
             else if (n == "semrota") { c.SemRota = true; c.Mobs = 13; c.Volta = 150; }   // sem rota: caça em volta de onde deu Iniciar e volta sempre para lá
             else if (n == "semclique") c.SemClique = true;   // "Mover por clique" desligado no WoW e no app: o F só pega o corpo que está do lado
             else if (n == "semexp") c.SemExp = true;         // mob que não dá EXP (cinza, ou personagem no nível máximo): só a barra do alvo diz que ele morreu
+            else if (n == "queda") c.Queda = true;           // o servidor cai a cada 1,5 a 7 min (às vezes fica minutos fora do ar, trava ou recusa) e a tela do jogo some sozinha uns segundos (Regra 4)
             else if (n == "urso") { c.Urso = true; c.Mobs = 30; }   // mobs de 3.474 a 4.364 de vida, como na Selva Maleva (22/12): luta de uns 30 s e mais tempo com o mob por um fio
             else if (n == "seco") { c.Seco = true; c.Mana0 = 0.05; c.AtacaCada = 45; c.EuVitima = 1; }   // quase sem mana e apanhando: só a varinha e a Pedra de Vida (as mortes de 15/12 20:07 e 18/12 13:40)
             else if (n != "normal") throw new Exception("não conheço o cenário " + n);
@@ -198,6 +199,48 @@ namespace NvsHunting
         public Action<string> Diz = s => { }; public bool DizTeclas = true;
         double t, ataqueEm, chegaEm = -1; public int Atacaram;   // segundos simulados
         int atrasos;   // golpes que atrasaram a magia atual (no máximo 2)
+        // ---------- a queda do servidor (4.79, Regra 4) ----------
+        // As telas são os quadros do vídeo dele de 17/12 (queda_*.png, só no PC dele), e o tempo de cada uma também. O servidor fora do ar, a conexão que trava e a recusa são inventados.
+        public enum Onde { Mundo, Aviso, Reconectar, Conectando, Lista, Personagens, Carregando, Sumiu, Senha }
+        public Onde Fora; double foraDesde, foraAte = -1, quedaEm = -1, servidorAte = -1, caiuEm; public int Quedas, Voltas, Sumicos; public double TempoFora; readonly Dictionary<Onde, Frame> telas = new Dictionary<Onde, Frame>();
+        readonly List<double[]> trilha = new List<double[]>();   // por onde passei: o servidor às vezes me devolve uns segundos atrás
+        void Vai(Onde o, double dura = -1) { Fora = o; foraDesde = t; foraAte = dura < 0 ? -1 : t + dura; if (DizTeclas) Diz("tela: " + o); }
+        void Cai()
+        {
+            if (Fora == Onde.Mundo)
+            {
+                caiuEm = t; quedaEm = -1; conj = null; canal = null; varinha = false; fila = null; indo = null; indoLootEm = -1; chegando.Clear(); Menu = false;
+                if (sorte.NextDouble() < 0.25) { Sumicos++; Vai(Onde.Sumiu, Sorteio(0.5, 14)); return; }
+                Quedas++; servidorAte = sorte.NextDouble() < 0.3 ? t + Sorteio(60, 900) : t; Vai(Onde.Aviso); return;
+            }
+            if (foraAte < 0 || t < foraAte) return;
+            if (Fora == Onde.Conectando) { if (t < servidorAte || sorte.NextDouble() < 0.1) { Conte("o servidor recusou"); Vai(Onde.Aviso); } else if (sorte.NextDouble() < 0.06) { Conte("a lista travou"); Vai(Onde.Lista); } else Vai(Onde.Lista, 1.8); }
+            else if (Fora == Onde.Lista) Vai(Onde.Personagens);
+            else if (Fora == Onde.Carregando && sorte.NextDouble() < 0.1) { Conte("caiu ao entrar no mundo"); Vai(Onde.Aviso); }
+            else
+            {
+                bool queda = Fora != Onde.Sumiu; Vai(Onde.Mundo); quedaEm = t + Sorteio(90, 420);
+                if (!queda) return;
+                Voltas++; TempoFora += t - caiuEm; ParadoDesde = UltimoFeito = t; Alvo = UltimoAlvo = null; PetAlvo = null; brigaAte = -1; Sentado = false; Vida = Math.Min(1, Vida + 0.0039 * (t - caiuEm)); Mana = Math.Min(1, Mana + 0.0046 * (t - caiuEm));
+                foreach (var m in Mobs) { m.Loot = false; m.Efeitos.Clear(); m.MedoAte = -1; if (m.Vivo && m.Vitima != 0) { m.Vitima = 0; m.Vida = 1; m.X = m.CasaX; m.Y = m.CasaY; } }
+                if (trilha.Count > 0) { var p = trilha[Math.Max(0, trilha.Count - 1 - sorte.Next(12))]; X = p[0]; Y = p[1]; PetX = X - 3; PetY = Y; trilha.Clear(); }
+            }
+        }
+        void CliqueFora()
+        {
+            Func<int, int, int, int, bool> em = (cx, cy, w, h) => Math.Abs(MouseX - cx) <= w / 2 && Math.Abs(MouseY - cy) <= h / 2;
+            if (Fora == Onde.Aviso && em(960, 574, 224, 26)) Vai(Onde.Reconectar);
+            else if (Fora == Onde.Reconectar && em(960, 540, 240, 56)) { bool trava = sorte.NextDouble() < 0.1; if (trava) Conte("a conexão travou"); Vai(Onde.Conectando, trava ? -1 : Sorteio(2, 9)); }
+            else if (Fora == Onde.Conectando && em(960, 561, 224, 26)) { Conte("cancelou a conexão"); Vai(Onde.Reconectar); }
+            else if (Fora == Onde.Lista && em(104, 1048, 170, 28)) { Conte("voltou da lista"); Vai(Onde.Reconectar); }
+            else if (Fora == Onde.Personagens && em(960, 1001, 220, 42)) Vai(Onde.Carregando, Sorteio(6, 16));
+            else { Conte("!! clique errado na tela " + Fora + " em " + MouseX + "," + MouseY); if (Fora == Onde.Reconectar && em(960, 640, 196, 28)) Vai(Onde.Senha); }
+        }
+        void TeclaFora(string k)
+        {
+            Conte((t - caiuEm < 0.7 ? "tecla no instante da queda: " : "!! tecla na tela " + Fora + ": ") + k);
+            if (k == "TAB" && Fora == Onde.Reconectar) Vai(Onde.Senha); else if (k == "ESC" && Fora == Onde.Aviso) Vai(Onde.Reconectar); else if (k == "ESC" && Fora == Onde.Personagens) Vai(Onde.Reconectar);
+        }
         // eu
         public double X, Y, Dir, Vida, Mana; public bool Sentado, Morto; public int Almas = 9, Pedra = 1, MortosPorMim, LootPego, LootHavia; public double Andei, Girei, Exp = 0.40, ExpGanho;
         public Mob Alvo, UltimoAlvo; double pedraAte = -1, armaduraAte, segundoBuff = 900, gcdAte = -1, gcdTot = 1.5, golpeEm = -99, brigaAte = -1, regenEm, presoAte = -1, tontoAte = -1; string tontoTexto; bool travaTiro;
@@ -228,6 +271,12 @@ namespace NvsHunting
             }
             Rochas.RemoveAll(p => rota.Any(z => Dist(z.X * PorX, z.Y * PorY, p[0], p[1]) < p[2] + 5) || Dist(X, Y, p[0], p[1]) < p[2] + 5);
             for (int i = 0; i < cen.Mobs; i++) Nasce(new Mob(), true);
+            if (cen.Queda)
+            {
+                quedaEm = Sorteio(60, 200);
+                foreach (Onde o in Enum.GetValues(typeof(Onde))) if (o != Onde.Mundo && o != Onde.Senha) using (var bm = new Bitmap(Path.Combine(quadros, "queda_" + (o == Onde.Sumiu ? Onde.Carregando : o).ToString().ToLower() + ".png"))) telas[o] = Frame.FromBitmap(bm, 0, 0);
+                telas[Onde.Senha] = telas[Onde.Carregando];
+            }
             Linha("Espretareia Escorpídeo morre, você ganha 201 de experiência.", 0); Linha("Você recebe o saque: [Carne Misteriosa]", 1); Linha("Você recebe o saque: [Vesícula de Peçonha Vazia]", 1);
         }
         double Sorteio(double a, double b) { return a + sorte.NextDouble() * (b - a); }
@@ -272,6 +321,11 @@ namespace NvsHunting
         void Um(double dt)
         {
             if (Morto) return;
+            if (Cen.Queda)
+            {
+                if (Fora != Onde.Mundo || quedaEm >= 0 && t >= quedaEm) Cai(); if (Fora != Onde.Mundo) return;
+                if (trilha.Count == 0 || t - trilha[trilha.Count - 1][2] >= 2) trilha.Add(new[] { X, Y, t });
+            }
             if (Cen.AtacaCada > 0 && t >= ataqueEm)
             {
                 var v = ataqueEm == 0 || EmBriga ? null : Mobs.Where(z => z.Vivo && z.Vitima == 0 && !z.Alheio && z.EstrangeiroEm <= 0).OrderBy(AMim).FirstOrDefault(); ataqueEm = t + Cen.AtacaCada * Sorteio(0.5, 1.5);
@@ -479,6 +533,7 @@ namespace NvsHunting
         {
             if (solta) { seguras.Remove(s); return; }
             bool nova = seguras.Add(s); string n; if (!nomes.TryGetValue(s, out n)) { Conte("tecla desconhecida " + s); return; }
+            if (Fora != Onde.Mundo) { TeclaFora(n); return; }
             if (!nova || n == "SHIFT" || n == "CTRL" || n == "ALT") return;
             string k = (Segura("CTRL") ? "CTRL+" : "") + (Segura("ALT") ? "ALT+" : "") + (Segura("SHIFT") ? "SHIFT+" : "") + n;
             if (DizTeclas) Diz("tecla " + k + (Sentado ? " (sentado)" : "") + (Andando ? " (andando)" : ""));
@@ -603,6 +658,7 @@ namespace NvsHunting
         public void Botao(uint f)
         {
             if (f != 4 && f != 16) return;   // só ao soltar
+            if (Fora != Onde.Mundo) { if (f == 4) CliqueFora(); else Conte("!! botão direito na tela " + Fora); return; }
             if (Menu) { Conte("clique com o menu aberto"); return; }
             bool dir = f == 16; Mob achei = null; double melhor = 1e9;
             foreach (var m in Mobs)
@@ -643,6 +699,7 @@ namespace NvsHunting
         // ---------- a tela ----------
         public Frame Pinta()
         {
+            if (Fora != Onde.Mundo) return new Frame(W, H, telas[Fora].Px, 0, 0);
             var px = new int[W * H]; pin.Px = px;
             pin.Areia(Girei * 21.8, Andei * 18);
             var vis = new List<Tuple<double, Mob, int, int>>(); foreach (var m in Mobs) { int sx, sy; if (m.Vivo && NaTela(m, out sx, out sy)) vis.Add(Tuple.Create(AMim(m), m, sx, sy)); }
@@ -930,6 +987,8 @@ namespace NvsHunting
             b.Stop(); b.WaitEnd(5000);
             var r = new StringBuilder();
             r.AppendFormat("{0} semente {1}: {2:0} min, matou {3} (bot contou {4}), {5:0}/h, EXP {6} (bot {7}), loot {8} de {9}, {10}", a[2], semente, fim / 60, m.MortosPorMim, b.Kills, m.MortosPorMim / fim * 3600, (int)m.ExpGanho, b.Xp, m.LootPego, m.LootHavia, m.Morto ? "MORREU" : "vivo").AppendLine();
+            if (!m.Morto && fim < seg - 1) r.AppendFormat("   !! o bot parou sozinho aos {0:0} s, na tela {1}", fim, m.Fora).AppendLine();
+            if (m.Cen.Queda) r.AppendFormat("   caiu {0}×, voltou {1}× (o bot contou {2}), {3:0} s fora em média; a tela sumiu sozinha {4}×", m.Quedas, m.Voltas, Campo(b, "Drops"), m.TempoFora / Math.Max(1, m.Voltas), m.Sumicos).AppendLine();
             foreach (var kv in vig.Passos.OrderByDescending(z => z.Value).Take(14)) r.AppendFormat("   {0,5:0.0}%  {1}", kv.Value * 25 / fim, kv.Key).AppendLine();
             foreach (var kv in m.Conta.OrderByDescending(z => z.Value)) r.AppendFormat("   {0,5}  {1}", kv.Value, kv.Key).AppendLine();
             lock (estranho) foreach (var x in estranho.Concat(vig.Achados.Select(z => z.Value + "× " + z.Key))) r.AppendLine("   !! " + x);
@@ -952,7 +1011,7 @@ namespace NvsHunting
             static string P(double v) { return v.ToString("0.00", CultureInfo.InvariantCulture); }
             public void Confere(Action<string> diz)
             {
-                if (m.Morto || m.Menu) return; Telas++; var f = m.Pinta(); var q = m.Verdade();
+                if (m.Morto || m.Menu || m.Fora != Mundo.Onde.Mundo) return; Telas++; var f = m.Pinta(); var q = m.Verdade();
                 double v = Vision.PlayerHp(f); if (m.Vida > 0.04) Se(Math.Abs(v - m.Vida) <= 0.03, "minha vida", "leu " + P(v) + ", era " + P(m.Vida), f, diz);
                 v = Vision.PlayerMana(f); if (m.Mana > 0.04) Se(Math.Abs(v - m.Mana) <= 0.03, "minha mana", "leu " + P(v) + ", era " + P(m.Mana), f, diz);
                 v = Vision.PetHp(f); Se(m.Pet ? m.PetVida < 0.06 || Math.Abs(v - m.PetVida) <= 0.05 : v < 0, "vida do pet", "leu " + P(v) + ", era " + (m.Pet ? P(m.PetVida) : "sem pet"), f, diz);
@@ -985,7 +1044,7 @@ namespace NvsHunting
             public void Olha(Action<string> diz)
             {
                 string p = System.Text.RegularExpressions.Regex.Replace(b.Step ?? "", @"[\d,]+", "#"); int i = p.IndexOf(':'); if (i > 0) p = p.Substring(0, i); double n; Passos.TryGetValue(p, out n); Passos[p] = n + 1;
-                if (m.Morto || b.State != RunState.Running) return;
+                if (m.Morto || b.State != RunState.Running || m.Fora != Mundo.Onde.Mundo) return;
                 bool desc = p.StartsWith("Descansando"), vivo = m.Alvo != null && m.Alvo.Vivo;
                 Se(desc && !m.Sentado && !m.EmBriga, "descansando em pé", 6, diz);
                 Se(!desc && !m.EmBriga && !m.Andando && !m.Conjurando && m.T - m.ParadoDesde > 12, "parado sem fazer nada (" + p + ")", 8, diz);

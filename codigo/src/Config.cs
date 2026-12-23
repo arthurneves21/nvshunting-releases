@@ -147,6 +147,7 @@ namespace NvsHunting
         public bool ClickMoveLoot = true;    // "Mover por clique" ligado no WoW: o F anda sozinho até o corpo (testado pelo usuário em 05/12)
         public int MobLevels = 1;            // caçando: 1 = só verde e amarelo, 2 = até laranja, 3 = todos (cor do nível na plaquinha)
         public bool AlarmSound = true;       // alarme no PC quando morre ou o WoW desconecta
+        public bool AutoReconnect = true;    // 4.79 (Regra 4): o servidor caiu → volta ao jogo sozinho (só clica nos botões do WoW; nunca digita nem guarda senha)
         // 4.31 (19/12): avisos e comandos pelo Telegram (no lugar do e-mail). Só a conversa TgChat recebe e manda.
         public bool TgOn = false, TgRemote = true;
         public string TgToken = "";         // chave do bot, cifrada com DPAPI (só abre neste usuário do Windows)
@@ -288,6 +289,7 @@ namespace NvsHunting
                 sb.AppendLine("ClickMoveLoot=" + ClickMoveLoot);
                 sb.AppendLine("MobLevels=" + MobLevels);
                 sb.AppendLine("AlarmSound=" + AlarmSound);
+                sb.AppendLine("AutoReconnect=" + AutoReconnect);
                 sb.AppendLine("TgOn=" + TgOn);
                 sb.AppendLine("TgRemote=" + TgRemote);
                 sb.AppendLine("TgToken=" + TgToken);
@@ -456,6 +458,7 @@ namespace NvsHunting
                 int ml; if (kv.TryGetValue("MobLevels", out v) && int.TryParse(v, out ml) && ml >= 1 && ml <= 3) c.MobLevels = ml;
                 int rh; if (kv.TryGetValue("RestHpPct", out v) && int.TryParse(v, out rh) && rh >= 30 && rh <= 100) c.RestHpPct = rh;
                 if (kv.TryGetValue("AlarmSound", out v) && bool.TryParse(v, out b)) c.AlarmSound = b;
+                if (kv.TryGetValue("AutoReconnect", out v) && bool.TryParse(v, out b)) c.AutoReconnect = b;
                 if (kv.TryGetValue("TgOn", out v) && bool.TryParse(v, out b)) c.TgOn = b;
                 if (kv.TryGetValue("TgRemote", out v) && bool.TryParse(v, out b)) c.TgRemote = b;
                 if (kv.TryGetValue("TgToken", out v)) c.TgToken = v.Trim();

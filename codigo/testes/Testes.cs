@@ -21,6 +21,9 @@ namespace NvsHunting
         public static readonly List<ushort> Teclas = new List<ushort>();
         public static Frame Tela() { return Fonte == null ? null : Fonte(); }
         public static int Cliques;   // botão esquerdo
+        public static int MouseX, MouseY; public static Action<int, int> AoClicar;   // onde o mouse está e quem quer saber de cada clique (quando o botão sobe)
+        public static void Mouse(int x, int y) { MouseX = x; MouseY = y; }
+        public static volatile bool Dono = true;   // o ponto do clique é da janela do WoW? (falso = tem outra janela por cima)
         public static string Mesa = Environment.GetEnvironmentVariable("NVS_TESTE_DADOS");   // a "área de trabalho" dos testes: o F6 não grava na dele
         public static readonly List<uint> Atalhos = new List<uint>();   // as opções de cada atalho (F6 a F12) que a janela pediu ao Windows: os testes não pegam as teclas dele
         public static bool Atalho(IntPtr janela, int id, uint opcoes, uint tecla) { Atalhos.Add(opcoes); return true; }
@@ -30,6 +33,7 @@ namespace NvsHunting
             if (i.type == 1 && (i.U.ki.dwFlags & 2) == 0) lock (Teclas) Teclas.Add(i.U.ki.wScan);
             var ao = Ao; if (ao != null && i.type == 1) ao(i.U.ki.wScan, (i.U.ki.dwFlags & 2) == 0);
             if (i.type == 0 && (i.U.mi.dwFlags & 2) != 0) Interlocked.Increment(ref Cliques);
+            var cl = AoClicar; if (cl != null && i.type == 0 && (i.U.mi.dwFlags & 4) != 0) cl(MouseX, MouseY);
         }
         public static bool Apertou(string k) { lock (Teclas) return Teclas.Contains((ushort)(Input.Scan(k) & 0xFF)); }
     }
@@ -77,7 +81,14 @@ namespace NvsHunting
                     case "loot": Atordoado(); break;
                     case "loot2": Largado(); break;
                     case "aviso": Aviso(); break;
+                    case "camera": Camera(); break;
                     case "chao": Chao(); break;
+#if QUEDA
+                    case "queda": Queda(); break;
+                    case "queda2": Travas(); Queda2(0); break;
+                    case "queda3": Queda2(1); break;
+                    case "queda4": Queda2(2); break;
+#endif
                     case "icones": Icones(); break;
                     case "teclas": Teclas(); break;
                     case "addon": Addon(); break;
@@ -374,7 +385,8 @@ namespace NvsHunting
                 // 4.62 (Regra 63): o clique confere o Menu do jogo na imagem que acabou de ser tirada (menu aberto = fecha antes de clicar); depois de uma tecla tira outra
                 if (b.GetType().GetMethod("JustTaken", BF) != null)
                 {
-                    int copias = 0; Palco.Fonte = () => { copias++; return new Frame(1920, 1080, new int[1920 * 1080], 0, 0); }; Por(b, "worker", Thread.CurrentThread); var clica = b.GetType().GetMethod("ClickAt", BF);
+                    int copias = 0; var comInterface = ComFarol(new Frame(1920, 1080, new int[1920 * 1080], 0, 0), 50, 50);   // sem nada do WoW na tela o clique olha de novo (4.79)
+                    Palco.Fonte = () => { copias++; return new Frame(1920, 1080, comInterface.Px, 0, 0); }; Por(b, "worker", Thread.CurrentThread); var clica = b.GetType().GetMethod("ClickAt", BF);
                     bool economizou = false, tirouOutra = true;
                     for (int i = 0; i < 8; i++)
                     {
@@ -382,7 +394,7 @@ namespace NvsHunting
                         tira.Invoke(b, null); Input.Up("F12"); c0 = copias; clica.Invoke(b, new object[] { new Point(900, 400), false, false }); if (copias == c0) tirouOutra = false;
                     }
                     Ok(economizou, "clique: tirou outra cópia da tela com uma recém-tirada na mão"); Ok(tirouOutra, "clique: conferiu o Menu do jogo numa imagem de antes da tecla");
-                    Por(b, "worker", null);
+                    Por(b, "worker", null); Beacon.LastOk = DateTime.MinValue;   // as cenas seguintes são sem o addon
                 }
                 Por(b, "mainCap", false); b = BotParado(out log); lock (Palco.Teclas) Palco.Teclas.Clear();
             }
@@ -927,6 +939,13 @@ namespace NvsHunting
                 barra(f.Y(Ref.PlayerBarY), Color.FromArgb(30, 150, 20), vida); barra(f.Y(Ref.PlayerManaY), Color.FromArgb(20, 60, 200), mana);
                 return Frame.FromBitmap(bm, 0, 0);
             }
+        }
+        static Frame ComFarol(Frame f, double mx, double my)   // os quadradinhos do addon no canto: é por eles que o bot sabe que a interface do WoW está na tela
+        {
+            var px = (int[])f.Px.Clone(); Func<int, int, int> cor = (hi, lo) => unchecked((int)0xFF000000) | hi << 16 | lo << 8 | (hi * 7 + lo * 13 + 101) % 256; Func<double, int> n16 = v => { int n = (int)Math.Floor(v * 65535 + 0.5); return cor(n / 256, n % 256); };
+            int[] c = { unchecked((int)0xFFFF00FF), n16(mx / 100), n16(my / 100), n16(0.3), cor(0, 0), unchecked((int)0xFF00FFFF), cor(0, 23), cor(200, 10), cor(0, 0), cor(20, 30), cor(0, 0), cor(2, 9), cor(96, 40), cor(165, 9), cor(90, 246) };
+            for (int i = 0; i < 15; i++) for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) px[y * f.W + i * 6 + x] = c[i];
+            return new Frame(f.W, f.H, px, 0, 0);
         }
         static void Descanso()
         {
@@ -1583,6 +1602,316 @@ namespace NvsHunting
             }
         }
 
+        // ---------- câmera de morte: em 22/12 21:05 o Windows escureceu a tela para pedir permissão a outro programa, duas vezes por 2 min, e a morte ficou sem vídeo ----------
+        static ICollection Imagens() { return (ICollection)typeof(DeathCam).GetField("ring", BF).GetValue(null); }
+        static void Passou(double segundos)   // faz de conta que o tempo passou: tudo o que a câmera já guardou fica mais velho
+        {
+            foreach (var s in Imagens()) { var at = s.GetType().GetField("At"); at.SetValue(s, ((DateTime)at.GetValue(s)).AddSeconds(-segundos)); }
+            var ult = typeof(DeathCam).GetField("lastAt", BF); if (ult.FieldType == typeof(double)) ult.SetValue(null, (double)ult.GetValue(null) - segundos); else ult.SetValue(null, ((DateTime)ult.GetValue(null)).AddSeconds(-segundos));
+        }
+        static double Duracao(string mp4)   // o cabeçalho do vídeo diz quantos segundos ele tem
+        {
+            var b = File.ReadAllBytes(mp4); Func<int, long> n = p => (long)b[p] << 24 | (long)b[p + 1] << 16 | (long)b[p + 2] << 8 | b[p + 3];
+            for (int i = 0; i < b.Length - 32; i++) if (b[i] == 'm' && b[i + 1] == 'v' && b[i + 2] == 'h' && b[i + 3] == 'd') return b[i + 4] == 0 ? n(i + 20) / (double)n(i + 16) : (n(i + 28) * 4294967296.0 + n(i + 32)) / n(i + 24);
+            return -1;
+        }
+        static void Camera()
+        {
+            // a morte de 22/12, com o bot de verdade: 5 s vivo, 2 min com a tela do Windows na frente, volta já morto por 1 s, mais 2 min, volta
+            Frame vivo = ComFarol(Eu(0.93, 0.69), 48.6, 51.0), morto;
+            using (var bm = vivo.Crop(0, 0, vivo.W, vivo.H)) using (var g = Graphics.FromImage(bm)) using (var br = new SolidBrush(Color.FromArgb(26, 20, 18)))
+            {
+                int x0 = vivo.X(Ref.PlayerBarLeft, Anchor.Center) - 6, x1 = vivo.X(Ref.PlayerBarRight, Anchor.Center) + 6; foreach (int yy in new[] { Ref.PlayerBarY, Ref.PlayerManaY }) g.FillRectangle(br, x0, vivo.Y(yy) - 9, x1 - x0, 19);
+                morto = Frame.FromBitmap(bm, 0, 0);
+            }
+            Ok(Vision.PlayerHp(vivo) > 0.9 && Vision.PlayerHp(morto) < 0 && Vision.PlayerMana(morto) < 0 && Vision.InterfaceOn(morto), "câmera: os quadros do teste não servem (vida " + Txt(Vision.PlayerHp(morto)) + ", mana " + Txt(Vision.PlayerMana(morto)) + ", interface " + Vision.InterfaceOn(morto) + ")");
+            List<string> log; var b = BotParado(out log); Por(b, "state", RunState.Stopped); ((Config)Campo(b, "cfg")).DeathCam = true; string video = null; b.OnDeathVideo += p => video = p;
+            Frame agora = vivo; Palco.Fonte = () => new Frame(agora.W, agora.H, agora.Px, 0, 0); Palco.NaFrente = true; b.Start(); Thread.Sleep(5500); int antes = Imagens().Count;
+            Ok(b.State == RunState.Running && antes >= 6, "câmera: " + antes + " imagens em 5 s, bot " + b.State);
+            Palco.NaFrente = false; Thread.Sleep(500); Passou(120); agora = morto; Palco.NaFrente = true; Thread.Sleep(1300);
+            Palco.NaFrente = false; Thread.Sleep(500); Passou(120); Palco.NaFrente = true;
+            for (int i = 0; i < 100 && b.State != RunState.Stopped; i++) Thread.Sleep(100); int ficou = Imagens().Count;
+            for (int i = 0; i < 200 && video == null; i++) Thread.Sleep(100);
+            string fim; lock (log) fim = log.LastOrDefault(x => x.StartsWith("Vídeo da morte salvo") || x.StartsWith("Câmera de morte")) ?? "nada no Ao vivo";
+            Ok(video != null && File.Exists(video), "câmera: a morte ficou sem vídeo (" + fim + ")"); double dur = video != null ? Duracao(video) : 0, filme = 0; var campoFilme = Imagens().Cast<object>().First().GetType().GetField("Film"); if (campoFilme != null) filme = (double)campoFilme.GetValue(Imagens().Cast<object>().Last()) - (double)campoFilme.GetValue(Imagens().Cast<object>().First());
+            Ok(ficou >= antes + 4, "câmera: tinha " + antes + " imagens antes de sair da frente e na hora da morte só " + ficou);
+            Ok(Math.Abs(dur - filme - 4) < 1, "câmera: o vídeo tem " + dur.ToString("0.0", Inv) + " s para " + filme.ToString("0.0", Inv) + " s de imagem e dois avisos de 2 s");
+            Ok(fim.Contains("Antes da morte, 4 min") && fim.Contains("(WoW fora da frente)"), "câmera: o Ao vivo não diz o que faltou: " + fim);
+            if (video != null) File.Copy(video, Path.Combine(saida, "morte.mp4"), true);
+            b.Stop(); b.WaitEnd(3000); Palco.Fonte = null;
+            // guarda sempre os últimos 35 s, nem mais nem menos; sair da frente por um instante não vira aviso
+            var ocupada = typeof(DeathCam).GetField("busy", BF); Action<double> tira = s => { Passou(s); DeathCam.Feed(vivo, null, "teste", -1); for (int i = 0; i < 200 && (int)ocupada.GetValue(null) != 0; i++) Thread.Sleep(2); };
+            for (int i = 0; i < 200; i++) tira(0.25); int n = Imagens().Count; Ok(n >= 125 && n <= 142, "câmera: depois de 50 s guardou " + n + " imagens (certo: até 141)");
+            tira(1.5); var gap = Imagens().Cast<object>().Last(); var campo = gap.GetType().GetField("Gap"); Ok(campo != null && (double)campo.GetValue(gap) == 0, "câmera: 1,5 s sem imagem virou aviso no vídeo");
+            tira(3600); Ok(Imagens().Count >= n - 8, "câmera: 1 h de pausa apagou as imagens de antes (ficaram " + Imagens().Count + " de " + n + ")");
+#if QUEDA
+            Passou(10); DeathCam.Begin(); Ok(Imagens().Count >= n - 8, "câmera: parar e iniciar em 10 s apagou o filme"); Passou(50); DeathCam.Begin(); Ok(Imagens().Count == 0, "câmera: uma caçada nova começou com as imagens da outra");
+#endif
+            string r = null; tira(0.25); tira(0.25); DeathCam.Save(new KeyValuePair<string, LogKind>[0], null, x => r = x); for (int i = 0; i < 100 && r == null; i++) Thread.Sleep(50);
+#if QUEDA
+            Ok(r != null && r.StartsWith("!Câmera de morte: poucos quadros"), "câmera: com 2 imagens respondeu " + r);
+#endif
+        }
+
+#if QUEDA
+        // ---------- 4.79 (Regra 4): a volta ao jogo depois de uma queda do servidor ----------
+        // As telas são do vídeo dele de 17/12 (queda_*.png, só no PC dele). As que nunca apareceram num vídeo (dois botões, aviso de várias linhas, conta e senha) são montadas com
+        // pedaços das de verdade, nos lugares que o código da interface do WoW diz.
+        static readonly Rectangle BotaoOk = new Rectangle(840, 552, 240, 44), BotaoCancelar = new Rectangle(840, 539, 240, 44);
+        static Frame Tela(string nome) { Frame f; if (!abertos.TryGetValue(nome, out f)) abertos[nome] = f = Abrir(Path.Combine(dados, "quadros", nome + ".png")); return f; }
+        static Frame Monta(Frame fundo, Action<int[], Action<Frame, Rectangle, int, int>, Action<Color, Rectangle>> faz)
+        {
+            var px = (int[])fundo.Px.Clone(); int w = fundo.W;
+            faz(px, (de, r, x, y) => { for (int j = 0; j < r.Height; j++) Array.Copy(de.Px, (r.Y + j) * de.W + r.X, px, (y + j) * w + x, r.Width); },
+                (cor, r) => { for (int j = r.Top; j < r.Bottom; j++) for (int i = r.Left; i < r.Right; i++) px[j * w + i] = Cor(cor.R, cor.G, cor.B); });
+            return new Frame(w, fundo.H, px, 0, 0);
+        }
+        static Frame ContaESenha()
+        {
+            var rec = Tela("queda_reconectar"); var ceu = Color.FromArgb(150, 180, 190);
+            return Monta(rec, (px, poe, pinta) => { pinta(ceu, new Rectangle(830, 505, 260, 75)); pinta(ceu, new Rectangle(850, 615, 220, 45)); poe(rec, new Rectangle(836, 508, 250, 64), 836, 653); });
+        }
+        static Frame AvisoDe(int linhas, bool cancelar = false)   // a janelinha cresce para os dois lados: cada linha a mais desce o botão 13,5 px
+        {
+            Frame ok = Tela("queda_aviso"), con = Tela("queda_conectando"); int dy = (int)Math.Round(13.5 * (linhas - 2));
+            return Monta(cancelar ? con : ok, (px, poe, pinta) => { pinta(Color.FromArgb(20, 24, 24), new Rectangle(640, 480, 640, 130 + dy)); poe(cancelar ? con : ok, cancelar ? BotaoCancelar : BotaoOk, 840, 552 + dy); });
+        }
+        static Frame DoisBotoes(bool cancelar = false)
+        {
+            Frame ok = Tela("queda_aviso"), con = Tela("queda_conectando");
+            return Monta(ok, (px, poe, pinta) => { pinta(Color.FromArgb(20, 24, 24), new Rectangle(640, 552, 640, 50)); poe(con, BotaoCancelar, 716, 552); poe(cancelar ? con : ok, cancelar ? BotaoCancelar : BotaoOk, 966, 552); });
+        }
+        static bool Sumiu(Frame f) { return (bool)typeof(Bot).GetMethod("ScreenGone", BF).Invoke(null, new object[] { f }); }
+
+        static void Queda()
+        {
+            // 1) cada tela e o botão certo dela
+            Action<string, Frame, LoginStep, int, int> eh = (nome, f, certo, x, y) =>
+            {
+                var v = Vision.LoginScreen(f); Ok(v.Step == certo && (x == 0 || Math.Abs(v.Center.X - x) <= 4 && Math.Abs(v.Center.Y - y) <= 4), "queda, tela " + nome + ": leu " + v.Step + " com o botão em " + v.Center.X + "," + v.Center.Y + " (certo: " + certo + (x == 0 ? "" : " em " + x + "," + y) + ")");
+                Ok(Sumiu(f), "queda, tela " + nome + ": o bot acha que ainda está no jogo");
+            };
+            eh("aviso", Tela("queda_aviso"), LoginStep.Notice, 960, 574); eh("Reconectar", Tela("queda_reconectar"), LoginStep.Reconnect, 960, 540); eh("conectando", Tela("queda_conectando"), LoginStep.Connecting, 960, 561);
+            eh("lista carregando", Tela("queda_lista"), LoginStep.List, 104, 1048); eh("personagens", Tela("queda_personagens"), LoginStep.Characters, 960, 1001); eh("carregando", Tela("queda_carregando"), LoginStep.None, 0, 0);
+            eh("aviso com Mais info e Ok", DoisBotoes(), LoginStep.Notice, 1085, 574); eh("fila com dois botões", DoisBotoes(true), LoginStep.Queue, 0, 0); eh("conta e senha", ContaESenha(), LoginStep.Password, 0, 0);
+            foreach (int n in new[] { 3, 4, 5, 6 }) { eh("aviso de " + n + " linhas", AvisoDe(n), LoginStep.Notice, 960, 574 + (int)Math.Round(13.5 * (n - 2))); eh("fila de " + n + " linhas", AvisoDe(n, true), LoginStep.Queue, 0, 0); }
+            eh("só o Desconectar", Monta(Tela("queda_reconectar"), (px, poe, pinta) => pinta(Color.FromArgb(150, 180, 190), new Rectangle(830, 505, 260, 75))), LoginStep.None, 0, 0);
+            foreach (var t in new[] { new Size(2560, 1440), new Size(1600, 900), new Size(1366, 768) })
+                foreach (var c in new[] { new { n = "queda_aviso", s = LoginStep.Notice }, new { n = "queda_reconectar", s = LoginStep.Reconnect }, new { n = "queda_conectando", s = LoginStep.Connecting }, new { n = "queda_lista", s = LoginStep.List }, new { n = "queda_personagens", s = LoginStep.Characters } })
+                    using (var bm = Tela(c.n).Crop(0, 0, 1920, 1080)) using (var z = new Bitmap(t.Width, t.Height)) { using (var g = Graphics.FromImage(z)) { g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(bm, 0, 0, t.Width, t.Height); } Ok(Vision.LoginScreen(Frame.FromBitmap(z, 0, 0)).Step == c.s, "queda, " + c.n + " em " + t.Width + "x" + t.Height + ": leu " + Vision.LoginScreen(Frame.FromBitmap(z, 0, 0)).Step); }
+            // 2) nenhuma foto do jogo passa por uma dessas telas, nem por "a tela do jogo sumiu"
+            foreach (var p in Directory.GetFiles(Path.Combine(dados, "quadros"), "*.png").Where(z => !Path.GetFileName(z).StartsWith("queda_")))
+            {
+                var f = Abrir(p); if (f.W != 1920 || f.H != 1080) continue; string n = Path.GetFileName(p);
+                Ok(Vision.LoginScreen(f).Step == LoginStep.None, "queda: a foto do jogo " + n + " passou pela tela " + Vision.LoginScreen(f).Step); Ok(!Sumiu(f), "queda: na foto do jogo " + n + " o bot acha que a tela sumiu");
+            }
+            // 3) o texto do aviso, e em quais não adianta (ou não se deve) tentar de novo — os textos oficiais do WoW em pt-BR
+            var va = Vision.LoginScreen(Tela("queda_aviso")); string lido = GameText.ReadNotice(Tela("queda_aviso"), va.Button);
+            Ok(lido.Contains("desconectado do servidor") && lido.Contains("WOW51900319") && ReturnPlan.WhyNot(lido) == null, "queda: leu no aviso \"" + lido + "\"");
+            foreach (var s in new[] { "Você foi desconectado do servidor. (WOW51900319)", "Não foi possível conectar. Tente novamente mais tarde. Se o problema persistir, entre em contato com o suporte técnico.", "Os serviços da Blizzard estão em manutenção. Tente novamente mais tarde.",
+                "O servidor de login está ocupado. Tente novamente mais tarde.", "O servidor do mundo está indisponível", "Falha no login", "Nenhum reino disponível no momento.", "Você fez tentativas de conexão demais. Tente novamente em alguns minutos.", "" })
+                Ok(ReturnPlan.WhyNot(s) == null, "queda: desistiria com o aviso \"" + s + "\" (" + ReturnPlan.WhyNot(s) + ")");
+            foreach (var s in new[] { "Sua conta se conectou em outro lugar. Se isso for inesperado, mude sua senha e verifique suas configurações de segurança.|outro lugar", "Não foi possível reconectar. Conecte-se novamente.|senha", "Não conseguimos conectar você com as informações utilizadas. Tente novamente.|senha",
+                "Esta conta do World of Warcraft foi temporariamente suspensa.|problema na conta", "Você já usou todo o tempo pré-pago desta conta.|problema na conta", "Sua assinatura do World of Warcraft expirou.|problema na conta", "Você foi desconectado porque as informações da sua conta foram modificadas.|problema na conta",
+                "Esta conta foi banida por violação ao Contrato de Termos de Uso|problema na conta", "Versão do cliente errada|atualizado", "V0ce foi desc0nectad0: sua c0nta se c0nect0u em 0utr0 1ugar|outro lugar" })
+            { var c = s.Split('|'); var w = ReturnPlan.WhyNot(c[0]); Ok(w != null && w.Contains(c[1]), "queda: com o aviso \"" + c[0] + "\" devia desistir (" + c[1] + "), e respondeu \"" + (w ?? "tenta de novo") + "\""); }
+            Planos();
+        }
+
+        // o plano com o tempo simulado (uma olhada a cada 0,4 s, como o bot faz): cada tela dura o que o teste diz, ou até o clique
+        sealed class WowFora
+        {
+            public string Tela = "aviso", Texto = "Você foi desconectado do servidor. (WOW51900319)"; public double T, Desde; public readonly List<string> Cliques = new List<string>(); public readonly ReturnPlan Plano; public Action<WowFora, string> Clicou; public Action<WowFora> Passa;
+            public WowFora(double espera = 0) { Plano = new ReturnPlan(espera); }
+            public void Vai(string t) { Tela = t; Desde = T; }
+            static readonly Dictionary<string, LoginStep> passos = new Dictionary<string, LoginStep> { { "aviso", LoginStep.Notice }, { "reconectar", LoginStep.Reconnect }, { "conectando", LoginStep.Connecting }, { "fila", LoginStep.Queue }, { "lista", LoginStep.List }, { "personagens", LoginStep.Characters }, { "senha", LoginStep.Password } };
+            public string Roda(double ate)   // "voltou", "" (o tempo acabou) ou por que desistiu
+            {
+                for (; T < ate; T += 0.4)
+                {
+                    if (Passa != null) Passa(this); if (Tela == "mundo") return "voltou";
+                    LoginStep p; var v = new LoginView(); if (passos.TryGetValue(Tela, out p)) { v.Step = p; v.Button = new Rectangle(850, 500 + 10 * (int)p, 220, 26); }
+                    var a = Plano.Next(T, v, () => Texto); if (a == ReturnPlan.Act.GiveUp) return Plano.Why;
+                    if (a == ReturnPlan.Act.Click) { string b = Plano.Button; Cliques.Add(T.ToString("0", Inv) + " " + b); Plano.Clicked(T); Clicou(this, b); }
+                }
+                return "";
+            }
+        }
+        static void Planos()
+        {
+            // o WoW normal: Ok → Reconectar → conectando (6,6 s) → lista (1,8 s) → Entrar no mundo → carregando (8,3 s) → mundo
+            Action<WowFora, string> normal = (w, b) => w.Vai(b == "Ok" || b == "Cancelar" || b == "Voltar" ? "reconectar" : b == "Reconectar" ? "conectando" : "carregando");
+            Func<double, Action<WowFora>> anda = foraDoAr => w =>
+            {
+                double d = w.T - w.Desde;
+                if (w.Tela == "conectando" && d > 6.6) w.Vai(w.T < foraDoAr ? "aviso" : "lista"); else if (w.Tela == "lista" && d > 1.8) w.Vai("personagens"); else if (w.Tela == "carregando" && d > 8.3) w.Vai("mundo");
+            };
+            var a = new WowFora { Clicou = normal, Passa = anda(0) }; string r = a.Roda(200);
+            Ok(r == "voltou" && a.T < 26 && a.Cliques.Count == 3 && a.Cliques[0].EndsWith("Ok") && a.Cliques[1].EndsWith("Reconectar") && a.Cliques[2].EndsWith("Entrar no mundo"), "volta normal: " + r + " em " + a.T.ToString("0") + " s com os cliques " + string.Join(", ", a.Cliques.ToArray()));
+            a = new WowFora { Clicou = normal, Passa = anda(20 * 60) }; r = a.Roda(3 * 3600); int rec = a.Cliques.Count(x => x.EndsWith("Reconectar"));
+            Ok(r == "voltou" && a.T > 20 * 60 && a.T < 26 * 60 && rec >= 7 && rec <= 11, "servidor 20 min fora do ar: " + (r == "" ? "não voltou" : r) + " aos " + (a.T / 60).ToString("0") + " min com " + rec + " tentativas");
+            a = new WowFora { Clicou = normal, Passa = anda(1e9) }; r = a.Roda(5 * 3600); rec = a.Cliques.Count(x => x.EndsWith("Reconectar"));
+            Ok(r.StartsWith("tentei por 3 h") && a.T < 3 * 3600 + 60 && rec < 45, "servidor fora do ar o dia todo: \"" + r + "\" aos " + (a.T / 60).ToString("0") + " min com " + rec + " tentativas");
+            bool travou = false; a = new WowFora { Clicou = normal }; a.Passa = w => { if (w.Tela == "conectando" && !travou) { if (w.Cliques.Last().EndsWith("Cancelar")) travou = true; return; } if (w.Tela == "reconectar" && w.Cliques.Last().EndsWith("Cancelar")) travou = true; anda(0)(w); }; r = a.Roda(600);
+            Ok(r == "voltou" && a.Cliques.Count(x => x.EndsWith("Cancelar")) == 1 && a.T > 75 && a.T < 150, "conexão travada: " + r + " em " + a.T.ToString("0") + " s com os cliques " + string.Join(", ", a.Cliques.ToArray()));
+            a = new WowFora { Clicou = (w, b) => { if (b != "Voltar") normal(w, b); }, Passa = w => { if (w.Tela == "conectando" && w.T - w.Desde > 6) w.Vai("lista"); } }; r = a.Roda(600);
+            Ok(r == "a lista de personagens não abre" && a.T < 150 && a.Cliques.Count(x => x.EndsWith("Voltar")) == 1, "lista que não abre: \"" + r + "\" aos " + a.T.ToString("0") + " s");
+            a = new WowFora { Clicou = (w, b) => { } }; r = a.Roda(600); Ok(r == "o aviso do WoW não fecha" && a.Cliques.Count == 5 && a.T < 40, "aviso que não fecha: \"" + r + "\" com " + a.Cliques.Count + " cliques aos " + a.T.ToString("0") + " s");
+            a = new WowFora { Clicou = (w, b) => w.Vai(b == "Ok" ? "estranha" : "x") }; r = a.Roda(600); Ok(r == "apareceu uma tela que eu não conheço" && a.T > 70 && a.T < 90 && a.Cliques.Count == 1, "tela desconhecida depois do Ok: \"" + r + "\" aos " + a.T.ToString("0") + " s com " + a.Cliques.Count + " clique(s)");
+            a = new WowFora { Clicou = (w, b) => w.Vai(b == "Ok" ? "senha" : "x") }; r = a.Roda(600); Ok(r.Contains("pedindo a senha") && a.T < 10 && a.Cliques.Count == 1, "tela de conta e senha: \"" + r + "\" aos " + a.T.ToString("0") + " s com " + a.Cliques.Count + " clique(s)");
+            a = new WowFora { Tela = "sumiu" }; r = a.Roda(600); Ok(r == "a interface sumiu da tela" && a.T > 18 && a.T < 23 && a.Cliques.Count == 0, "tela sumiu sem aviso: \"" + r + "\" aos " + a.T.ToString("0") + " s");
+            a = new WowFora { Tela = "personagens" }; r = a.Roda(600); Ok(r == "a interface sumiu da tela" && a.T < 3 && a.Cliques.Count == 0, "ele saiu para a lista de personagens: \"" + r + "\" com " + a.Cliques.Count + " clique(s)");
+            a = new WowFora { Texto = "Sua conta se conectou em outro lugar." }; r = a.Roda(600); Ok(r.Contains("outro lugar") && a.Cliques.Count == 0, "conta aberta em outro lugar: \"" + r + "\" com " + a.Cliques.Count + " clique(s)");
+            a = new WowFora(60) { Clicou = normal, Passa = anda(0) }; r = a.Roda(600); Ok(r == "voltou" && a.T > 75 && a.T < 95, "3ª queda em 10 min: " + r + " em " + a.T.ToString("0") + " s (tinha de esperar 60 s antes de reconectar)");
+            a = new WowFora { Clicou = (w, b) => { if (b == "Reconectar") w.Vai("fila"); else normal(w, b); } }; a.Passa = w => { if (w.Tela == "fila" && w.T - w.Desde > 1800) w.Vai("lista"); else anda(0)(w); }; r = a.Roda(3 * 3600);
+            Ok(r == "voltou" && a.T > 1800 && a.T < 1900 && a.Cliques.Count == 3, "fila de 30 min: " + r + " aos " + (a.T / 60).ToString("0") + " min com " + a.Cliques.Count + " cliques");
+            int entradas = 0; a = new WowFora { Clicou = (w, b) => { if (b == "Entrar no mundo" && ++entradas < 3) return; normal(w, b); }, Passa = anda(0) }; r = a.Roda(600);   // o clique em "Entrar no mundo" não fez nada duas vezes
+            Ok(r == "voltou" && entradas == 3 && a.T < 120, "\"Entrar no mundo\" que não responde: " + r + " aos " + a.T.ToString("0") + " s com " + entradas + " cliques nele");
+            // a troca de uma tela para outra: uma olhada só não vale
+            var pl = new ReturnPlan(0); var pisca = new LoginView { Step = LoginStep.Reconnect, Button = new Rectangle(840, 518, 240, 40) }; bool clicou = false;
+            for (int i = 0; i < 20; i++) if (pl.Next(i * 0.4, i % 2 == 0 ? pisca : new LoginView(), () => "") == ReturnPlan.Act.Click) clicou = true; Ok(!clicou, "queda: clicou num botão que só apareceu numa olhada");
+        }
+
+        // o bot de verdade diante das telas: um WoW que só responde a cliques
+        sealed class WowCaido
+        {
+            public string Tela = "jogo"; public readonly System.Diagnostics.Stopwatch Rel = System.Diagnostics.Stopwatch.StartNew(); public double Desde; public readonly List<string> Cliques = new List<string>(); public readonly Dictionary<string, Frame> Telas = new Dictionary<string, Frame>(); public Func<string, string> Depois; public double Conecta = 1.5, Lista = 0.8, Carrega = 2;
+            public double T { get { return Rel.Elapsed.TotalSeconds; } }
+            public void Vai(string t) { Tela = t; Desde = T; }
+            public Frame Pinta()
+            {
+                lock (Cliques)
+                {
+                    double d = T - Desde; if (Tela == "conectando" && d > Conecta) Vai("lista"); else if (Tela == "lista" && d > Lista) Vai("personagens"); else if (Tela == "carregando" && d > Carrega) Vai("jogo");
+                    var f = Telas[Tela]; return new Frame(f.W, f.H, f.Px, 0, 0);
+                }
+            }
+            public void Clique(int x, int y)
+            {
+                lock (Cliques)
+                {
+                    Func<int, int, int, int, bool> em = (cx, cy, w, h) => Math.Abs(x - cx) <= w / 2 && Math.Abs(y - cy) <= h / 2;
+                    string b = Tela == "aviso" && em(960, 574, 224, 26) ? "Ok" : Tela == "reconectar" && em(960, 540, 240, 56) ? "Reconectar" : Tela == "reconectar" && em(960, 640, 196, 28) ? "Desconectar" : Tela == "conectando" && em(960, 561, 224, 26) ? "Cancelar" : Tela == "personagens" && em(960, 1001, 220, 42) ? "Entrar no mundo" : Tela + " " + x + "," + y;
+                    Cliques.Add(b); string vai = Depois == null ? null : Depois(b); if (vai == null) vai = b == "Ok" || b == "Cancelar" ? "reconectar" : b == "Reconectar" ? "conectando" : b == "Entrar no mundo" ? "carregando" : null; if (vai != null) Vai(vai);
+                }
+            }
+        }
+        // com a tela de login na frente: nem tecla, nem clique do jogo, nem ESC de "fechar menu"; quem está no meio de algo espera ela passar, ou sai pelo "morto?"
+        static void Travas()
+        {
+            List<string> log; var b = BotParado(out log); Frame jogo = ComFarol(Eu(0.95, 0.90), 48.6, 51.0), agora = jogo; Palco.Fonte = () => new Frame(agora.W, agora.H, agora.Px, 0, 0); Palco.NaFrente = true;
+            Por(b, "worker", Thread.CurrentThread); var principal = typeof(Bot).GetField("mainCap", BF);
+            Func<string, object[], string> faz = (m, a) => { try { typeof(Bot).GetMethod(m, BF).Invoke(b, a); return "fez"; } catch (TargetInvocationException e) { return e.InnerException.GetType().Name; } };
+            Action volta = () => { agora = jogo; Por(b, "deadSince", DateTime.MaxValue); Por(b, "escSent", false); faz("Cap", null); lock (Palco.Teclas) Palco.Teclas.Clear(); Palco.Cliques = 0; Thread.Sleep(40); };   // 40 ms: o clique confia na imagem tirada há menos de 25
+            Func<int> mexeu = () => { lock (Palco.Teclas) return Palco.Teclas.Count + Palco.Cliques; };
+            // uma tela de carregar com faixas vermelhas onde o Menu do jogo fica: com o jogo na tela o ESC sairia; ali, não
+            Frame faixas = Monta(Tela("queda_carregando"), (px, poe, pinta) => { for (int y = Ref.GameMenuY0; y + 20 < Ref.GameMenuY1; y += 32) pinta(Color.FromArgb(120, 12, 10), new Rectangle(Ref.GameMenuX0 - 10, y, Ref.GameMenuX1 - Ref.GameMenuX0 + 20, 20)); });
+            Ok(Vision.GameMenuOpen(faixas) && Sumiu(faixas), "queda: a tela de faixas vermelhas do teste não serve");
+            foreach (var t in new[] { faixas, Tela("queda_troca"), Tela("queda_carregando2"), ContaESenha(), DoisBotoes(), AvisoDe(1), AvisoDe(3) })
+            {
+                volta(); agora = t; Por(b, "menuCheckAt", DateTime.MinValue); principal.SetValue(null, true); faz("Cap", null); principal.SetValue(null, false); Ok(mexeu() == 0, "queda, tela de passagem (parece menu: " + Vision.GameMenuOpen(t) + "): apertou " + mexeu() + " tecla(s)");
+            }
+            foreach (var n in new[] { "aviso", "reconectar", "conectando", "lista", "personagens", "carregando" })
+            {
+                volta(); agora = Tela("queda_" + n); Por(b, "menuCheckAt", DateTime.MinValue); principal.SetValue(null, true); string r = faz("Cap", null); principal.SetValue(null, false);
+                Ok(r == "fez" && mexeu() == 0, "queda, tela " + n + ": o laço principal só olha, e " + r + " com " + mexeu() + " tecla(s)");
+                foreach (var ato in new[] { "Cap", "Key", "ClickAt" })
+                {
+                    volta(); agora = Tela("queda_" + n); Por(b, "deadSince", DateTime.Now.AddSeconds(-2.2)); if (ato == "Key") Por(b, "lastFrame", agora); var t0 = DateTime.Now;
+                    r = faz(ato, ato == "Cap" ? null : ato == "Key" ? new object[] { "ALT+3", 45 } : new object[] { new Point(960, 540), false, false });
+                    Ok(r == "DeadSignal" && (DateTime.Now - t0).TotalSeconds < 3 && mexeu() == 0, "queda, tela " + n + ", " + ato + ": " + r + " com " + mexeu() + " tecla(s) ou clique(s)");
+                }
+            }
+            // o servidor cai entre o ESC e o TAB (nessa tela o TAB é "Desconectar"): o TAB não sai
+            volta(); Por(b, "escSent", true); agora = Tela("queda_reconectar"); string rt = faz("Key", new object[] { "TAB", 45 }); Ok(rt == "DeadSignal" && mexeu() == 0, "queda entre o ESC e o TAB: " + rt + " com " + mexeu() + " tecla(s)");
+            // a tela some por 0,7 s e volta: a tecla espera e sai uma vez só, no jogo
+            volta(); agora = Tela("queda_carregando"); Por(b, "lastFrame", agora); Por(b, "deadSince", DateTime.Now); bool noJogo = false; Palco.Ao = (k, desce) => { if (desce) noJogo = agora == jogo; };
+            var fio = new Thread(() => { Thread.Sleep(700); agora = jogo; }); fio.Start(); rt = faz("Key", new object[] { "4", 45 }); fio.Join(); Palco.Ao = null;
+            Ok(rt == "fez" && mexeu() == 1 && noJogo, "a tela sumiu por 0,7 s: " + rt + ", " + mexeu() + " tecla(s), já no jogo: " + noJogo);
+            Palco.Fonte = null;
+        }
+
+        static void Queda2(int parte)   // em três partes, para rodarem ao mesmo tempo
+        {
+            // o jogo: a areia sem alvo, com o farol do addon desenhado no canto (é ele que diz que a interface está na tela)
+            Func<double, double, Frame> jogo = (mx, my) => ComFarol(Eu(0.95, 0.90), mx, my);
+            Frame aqui1 = jogo(48.6, 51.0), longe = jogo(60.2, 40.0); MapPos lugar; double dir; bool farol = Beacon.Read(aqui1, out lugar, out dir); Ok(farol && Vision.InterfaceOn(aqui1) && !Sumiu(aqui1) && Math.Abs(lugar.X - 48.6) < 0.01, "queda: o quadro do jogo do teste não serve");
+            // o laço de verdade (Iniciar), com a opção desligada: para com o alarme em poucos segundos, sem clicar nem apertar nada na tela de login; com ela ligada, volta e segue
+            foreach (bool ligada in new[] { false, true })
+            {
+                if (parte != 0) break;
+                List<string> log; var b = BotParado(out log); Por(b, "state", RunState.Stopped); ((Config)Campo(b, "cfg")).AutoReconnect = ligada; string como = "queda com a opção " + (ligada ? "ligada" : "desligada"); var alarmes = new List<string>(); b.OnAlarm += m => { lock (alarmes) alarmes.Add(m); };
+                var w = new WowCaido(); foreach (var n in new[] { "aviso", "reconectar", "conectando", "lista", "personagens", "carregando" }) w.Telas[n] = Tela("queda_" + n); w.Telas["jogo"] = aqui1; typeof(Bot).GetField("returnPace", BF).SetValue(null, 4.0);
+                Palco.Fonte = w.Pinta; Palco.AoClicar = w.Clique; b.Start(); Thread.Sleep(6000); Ok(b.State == RunState.Running, como + ": o bot não ficou caçando antes dela (" + string.Join(" / ", log.ToArray()) + ")");
+                w.Cliques.Clear(); w.Vai("aviso"); Thread.Sleep(700); lock (Palco.Teclas) Palco.Teclas.Clear(); var t0 = DateTime.Now;
+                while ((DateTime.Now - t0).TotalSeconds < 20 && b.State == RunState.Running && b.Drops == 0) { if (w.Tela == "jogo") break; Thread.Sleep(20); } int teclas; lock (Palco.Teclas) teclas = Palco.Teclas.Count; double levou = (DateTime.Now - t0).TotalSeconds;
+                Ok(teclas == 0, como + ": apertou " + teclas + " tecla(s) na tela de login");
+                if (!ligada) lock (alarmes) Ok(b.State == RunState.Stopped && levou < 5 && w.Cliques.Count == 0 && alarmes.Count == 1 && alarmes[0] == "O WoW desconectou (a interface sumiu da tela). O bot parou.", como + ": " + b.State + " em " + levou.ToString("0.0") + " s, cliques " + w.Cliques.Count + ", alarme " + string.Join(" | ", alarmes.ToArray()));
+                else
+                {
+                    Thread.Sleep(6000); lock (log) Ok(b.State == RunState.Running && b.Drops == 1 && alarmes.Count == 0 && log.Any(x => x.StartsWith("Voltei ao jogo sozinho")) && log.Count(x => x.StartsWith("WoW encontrado")) == 2, como + ": " + b.State + ", quedas " + b.Drops + ", passo \"" + b.Step + "\", " + string.Join(" / ", log.Skip(Math.Max(0, log.Count - 12)).ToArray()));
+                    Ok(!log.Any(x => x.StartsWith("Pet morreu") || x.StartsWith("Subiu de nível") || x.StartsWith("Mob morto")), como + ": contou coisa que não houve: " + string.Join(" / ", log.Where(x => x.StartsWith("Pet morreu") || x.StartsWith("Subiu de nível") || x.StartsWith("Mob morto")).ToArray()));
+                }
+                b.Stop(); b.WaitEnd(3000); Palco.Fonte = null; Palco.AoClicar = null;
+            }
+            var nomes = new[] { "queda e volta", "conta e senha", "tela que ele não conhece", "mapa aberto por 6 s", "voltou em outro lugar", "F10 no meio", "pausa no meio", "outra janela em cima do botão", "aviso com dois botões", "conta aberta em outro lugar" };
+            foreach (var cena in nomes.Where((x, i) => i % 2 + 1 == parte))
+            {
+                List<string> log; var b = BotParado(out log); var cf = (Config)Campo(b, "cfg"); Por(b, "deadSince", DateTime.MaxValue);
+                var alarmes = new List<string>(); var parou = new List<string>(); var avisos = new List<string>(); b.OnAlarm += m => { lock (alarmes) alarmes.Add(m); }; b.OnStopped += m => { lock (parou) parou.Add(m); }; b.OnAlert += m => { lock (avisos) avisos.Add(m); };
+                var w = new WowCaido(); foreach (var n in new[] { "aviso", "reconectar", "conectando", "lista", "personagens", "carregando" }) w.Telas[n] = Tela("queda_" + n); w.Telas["jogo"] = aqui1; w.Telas["senha"] = ContaESenha();
+                w.Telas["estranha"] = Monta(Tela("queda_carregando"), (px, poe, pinta) => pinta(Color.FromArgb(40, 60, 90), new Rectangle(0, 0, 1920, 1080)));
+                if (cena == "conta e senha") w.Depois = q => q == "Ok" ? "senha" : null; if (cena == "tela que ele não conhece") w.Depois = q => q == "Ok" ? "estranha" : null;
+                if (cena == "aviso com dois botões") { w.Telas["aviso"] = DoisBotoes(); w.Depois = q => { if (!q.StartsWith("aviso ")) return null; var c = q.Substring(6).Split(','); int x = int.Parse(c[0]), y = int.Parse(c[1]); return x > 975 && x < 1200 && y > 560 && y < 590 ? "reconectar" : null; }; }
+                if (cena == "voltou em outro lugar") w.Telas["mapa"] = Tela("queda_carregando"); if (cena == "mapa aberto por 6 s") w.Telas["mapa"] = Tela("queda_carregando");
+                if (cena == "conta aberta em outro lugar") w.Telas["aviso"] = Monta(AvisoDe(2), (px, poe, pinta) => { }); bool outro = cena == "conta aberta em outro lugar";
+                if (outro) using (var bm = w.Telas["aviso"].Crop(0, 0, 1920, 1080)) { using (var g = Graphics.FromImage(bm)) using (var fo = new Font("Arial", 15, FontStyle.Regular, GraphicsUnit.Pixel)) using (var br = new SolidBrush(Color.FromArgb(255, 210, 0))) { g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit; g.DrawString("Sua conta se conectou em outro lugar.", fo, br, 820, 510); } w.Telas["aviso"] = Frame.FromBitmap(bm, 0, 0); }
+                Palco.Fonte = w.Pinta; Palco.AoClicar = w.Clique; Palco.Dono = true; lock (Palco.Teclas) Palco.Teclas.Clear(); Palco.NaFrente = true;
+                typeof(Bot).GetField("returnPace", BF).SetValue(null, cena == "tela que ele não conhece" ? 12.0 : 4.0);
+                b.Kills = 37; b.Xp = 9100; Por(b, "lastPos", (MapPos?)lugar); typeof(Bot).GetMethod("Cap", BF).Invoke(b, null); bool rodava = true;
+                // a caçada de verdade, começando já no laço (sem o Iniciar, que prepara o jogo)
+                bool mapa = cena == "mapa aberto por 6 s" || cena == "voltou em outro lugar"; w.Vai(mapa ? "mapa" : "aviso"); string r = "?"; int teclas = 0;
+                var fio = new Thread(() =>
+                {
+                    try
+                    {
+                        Por(b, "worker", Thread.CurrentThread); Por(b, "deadSince", DateTime.Now.AddSeconds(-3.1)); r = (string)typeof(Bot).GetMethod("Reconnect", BF).Invoke(b, null) ?? "voltou";
+                    }
+                    catch (TargetInvocationException e) { r = e.InnerException.GetType().Name; } finally { rodava = false; }
+                }) { IsBackground = true };
+                fio.Start();
+                var t0 = DateTime.Now; bool mexeu = false; double limite = 25; TimeSpan antes = TimeSpan.Zero;
+                while (rodava && (DateTime.Now - t0).TotalSeconds < limite)
+                {
+                    double t = (DateTime.Now - t0).TotalSeconds;
+                    if (!mexeu && mapa && t > 3) { mexeu = true; if (cena == "voltou em outro lugar") w.Telas["jogo"] = longe; w.Vai("jogo"); }
+                    if (!mexeu && cena == "F10 no meio" && t > 2.5) { mexeu = true; b.Stop(); }
+                    if (!mexeu && cena == "pausa no meio" && t > 1.6) { mexeu = true; b.Pause(); Thread.Sleep(400); int n = w.Cliques.Count; Thread.Sleep(2500); Ok(w.Cliques.Count == n, "queda, pausado: o bot clicou " + (w.Cliques.Count - n) + " vez(es)"); b.Resume(); limite += 4; }
+                    if (cena == "outra janela em cima do botão") Palco.Dono = t > 5;
+                    if (cena == "outra janela em cima do botão" && t > 4.5 && t < 5) Ok(w.Cliques.Count == 0, "queda: clicou com outra janela em cima do botão");
+                    Thread.Sleep(20);
+                }
+                lock (Palco.Teclas) teclas = Palco.Teclas.Count; string cl = string.Join(", ", w.Cliques.ToArray());
+                Ok(!rodava, "queda, " + cena + ": não terminou em " + limite + " s (passo \"" + b.Step + "\", cliques " + cl + ")"); Ok(teclas == 0, "queda, " + cena + ": apertou " + teclas + " tecla(s)"); Ok(!cl.Contains("Desconectar"), "queda, " + cena + ": clicou em Desconectar");
+                bool volta = cena == "queda e volta" || cena == "pausa no meio" || cena == "outra janela em cima do botão" || cena == "aviso com dois botões";
+                if (volta)
+                {
+                    Ok(r == "voltou" && b.Drops == 1 && b.Kills == 37 && b.Xp == 9100 && (bool)Campo(b, "reInit"), "queda, " + cena + ": " + r + ", quedas " + b.Drops + ", mobs " + b.Kills + ", EXP " + b.Xp);
+                    Ok(w.Cliques.Count == 3 && w.Cliques[1] == "Reconectar" && w.Cliques[2] == "Entrar no mundo", "queda, " + cena + ": cliques " + cl); lock (avisos) Ok(avisos.Count(x => x.StartsWith("Queda:")) == 1, "queda, " + cena + ": avisos " + string.Join(" | ", avisos.ToArray()));
+                    Ok(b.Elapsed.TotalSeconds < 3, "queda, " + cena + ": o tempo fora do jogo contou na caçada (" + b.Elapsed.TotalSeconds.ToString("0") + " s)");
+                    if (cena == "outra janela em cima do botão") lock (log) Ok(log.Any(x => x.StartsWith("Tem outra janela na frente")), "queda: não avisou da janela em cima do botão");
+                }
+                else if (cena == "conta e senha") Ok(r.Contains("pedindo a senha") && cl == "Ok", "queda, conta e senha: \"" + r + "\", cliques " + cl);
+                else if (cena == "tela que ele não conhece") Ok(r == "apareceu uma tela que eu não conheço" && cl == "Ok", "queda, tela desconhecida: \"" + r + "\", cliques " + cl);
+                else if (outro) Ok(r.Contains("outro lugar") && cl == "", "queda, conta em outro lugar: \"" + r + "\", cliques " + cl + ", log " + string.Join(" / ", log.Where(x => x.StartsWith("Aviso do WoW")).ToArray()));
+                else if (cena == "F10 no meio") Ok(r == "StopSignal" && b.State == RunState.Stopped, "queda, F10 no meio: " + r);
+                else if (cena == "mapa aberto por 6 s") Ok(r == "voltou" && b.Drops == 0 && cl == "" && !(bool)Campo(b, "reInit") && avisos.Count == 0, "mapa aberto por 6 s: " + r + ", quedas " + b.Drops + ", cliques " + cl);
+                else if (cena == "voltou em outro lugar") Ok(r.Contains("outro lugar") && cl == "", "a tela sumiu e ele apareceu em outro lugar: \"" + r + "\"");
+                try { b.Stop(); } catch { } Palco.Fonte = null; Palco.AoClicar = null; Palco.Dono = true; Palco.NaFrente = true; Thread.Sleep(100);
+            }
+        }
+#endif
+
         // ---------- 4.73 (Regra 103): o corpo que o bot largou no meio do loot ----------
         // um WoW que só tem o que importa para o loot: as minhas barras, o quadro do alvo (nada, um corpo ou um mob vivo) e o chat, onde a linha do saque entra 1,1 s depois do F
         sealed class WowCorpo
@@ -1815,7 +2144,8 @@ namespace NvsHunting
             ushort esc = (ushort)(Input.Scan("ESC") & 0xFF); var mMenu = typeof(Bot).GetMethod("CloseGameMenu", BF);
             foreach (bool vermelho in new[] { true, false })
             {
-                var chao = vermelho ? ChaoDe(rocha, rocha2) : ChaoDe(grama, grama2); var menu = ComMenu(chao); List<string> log; var b = BotParado(out log); bool aberto = false; int n = 0, fim = 0; string q = vermelho ? "chão vermelho" : "grama";
+                // (com o Menu do jogo aberto a interface do WoW continua na tela)
+                var chao = ComFarol(vermelho ? ChaoDe(rocha, rocha2) : ChaoDe(grama, grama2), 50, 50); var menu = ComMenu(chao); List<string> log; var b = BotParado(out log); bool aberto = false; int n = 0, fim = 0; string q = vermelho ? "chão vermelho" : "grama";
                 Ok(Vision.GameMenuOpen(menu), q + ": o Menu do jogo aberto não foi reconhecido");
                 Palco.Fonte = () => aberto ? menu : chao; Palco.Ao = (s, desce) => { if (desce && s == esc) { n++; aberto = !aberto; } };   // sem alvo, o ESC abre e fecha o menu
                 for (int i = 0; i < 9; i++) { if (i == 6) fim = n; mMenu.Invoke(b, new object[] { Palco.Tela() }); }
@@ -2166,22 +2496,22 @@ namespace NvsHunting
                 b.Save(Path.Combine(saida, "janela.png")); Ok(true, "");
             }
 
-            // 4.50 (Regra 28): o cartão "App" dos Ajustes com o "Atualizar sozinho" e o botão de voltar — o que é novo não encavala com
-            // nada, fica dentro do cartão e o texto cabe; desenha o cartão em cartao_app.png para conferir a olho
+            // o que é novo num cartão dos Ajustes não encavala com nada, fica dentro do cartão e o texto cabe; desenha o cartão num .png para conferir a olho.
+            // 4.50 (Regra 28): "Atualizar sozinho" e o botão de voltar; 4.79: "Voltar sozinho se o servidor cair"
             Func<System.Windows.Forms.Control, IEnumerable<System.Windows.Forms.Control>> todos = null;
             todos = x => x.Controls.Cast<System.Windows.Forms.Control>().SelectMany(y => new[] { y }.Concat(todos(y)));
-            var volta = todos(m).FirstOrDefault(x => x.Text == "Voltar para a versão que deu certo");
-            if (volta != null)
+            Action<string, string, string[]> cartao = (nome, arquivo, novos) =>
             {
-                var card = volta.Parent; var kids = card.Controls.Cast<System.Windows.Forms.Control>().ToList();
-                Func<System.Windows.Forms.Control, bool> novo = k => k.Text == "Atualizar sozinho ao abrir" || k.Text == "Voltar para a versão que deu certo" || k.Text.StartsWith("Volta para a versão boa");
-                Ok(kids.Count(novo) == 3, "cartão App: achei " + kids.Count(novo) + " das 3 coisas novas");
+                var um = todos(m).FirstOrDefault(x => x.Text == novos[0]); if (um == null) return;   // a versão publicada ainda não tem
+                var card = um.Parent; var kids = card.Controls.Cast<System.Windows.Forms.Control>().ToList();
+                Func<System.Windows.Forms.Control, bool> novo = k => novos.Any(t => k.Text.StartsWith(t));
+                Ok(kids.Count(novo) == novos.Length, "cartão " + nome + ": achei " + kids.Count(novo) + " das " + novos.Length + " coisas novas");
                 for (int i = 0; i < kids.Count; i++) for (int j = i + 1; j < kids.Count; j++)
-                    if (novo(kids[i]) || novo(kids[j])) Ok(!kids[i].Bounds.IntersectsWith(kids[j].Bounds), "cartão App: \"" + kids[i].Text + "\" " + kids[i].Bounds + " encavala com \"" + kids[j].Text + "\" " + kids[j].Bounds);
+                    if (novo(kids[i]) || novo(kids[j])) Ok(!kids[i].Bounds.IntersectsWith(kids[j].Bounds), "cartão " + nome + ": \"" + kids[i].Text + "\" " + kids[i].Bounds + " encavala com \"" + kids[j].Text + "\" " + kids[j].Bounds);
                 foreach (var k in kids.Where(novo))
                 {
-                    Ok(k.Bottom <= card.Height && k.Right <= card.Width, "cartão App: \"" + k.Text + "\" passa da borda do cartão (" + k.Bounds + ", cartão " + card.Size + ")");
-                    if (!(k is DarkCheck)) Ok(System.Windows.Forms.TextRenderer.MeasureText(k.Text, k.Font).Width <= k.Width - 8, "cartão App: o texto \"" + k.Text + "\" não cabe em " + k.Width + " px");
+                    Ok(k.Bottom <= card.Height && k.Right <= card.Width, "cartão " + nome + ": \"" + k.Text + "\" passa da borda do cartão (" + k.Bounds + ", cartão " + card.Size + ")");
+                    if (!(k is DarkCheck)) Ok(System.Windows.Forms.TextRenderer.MeasureText(k.Text, k.Font).Width <= k.Width - 8, "cartão " + nome + ": o texto \"" + k.Text + "\" não cabe em " + k.Width + " px");
                 }
                 var op = typeof(System.Windows.Forms.Control).GetMethod("OnPaint", BF);
                 using (var bm = new Bitmap(card.Width * 2, card.Height * 2)) using (var g = Graphics.FromImage(bm))
@@ -2193,9 +2523,11 @@ namespace NvsHunting
                         try { op.Invoke(k, new object[] { new System.Windows.Forms.PaintEventArgs(g, new Rectangle(0, 0, k.Width, k.Height)) }); } catch { }
                         g.Restore(st);
                     }
-                    bm.Save(Path.Combine(saida, "cartao_app.png"));
+                    bm.Save(Path.Combine(saida, arquivo));
                 }
-            }
+            };
+            cartao("App", "cartao_app.png", new[] { "Voltar para a versão que deu certo", "Atualizar sozinho ao abrir", "Volta para a versão boa" });
+            cartao("Avisos", "cartao_avisos.png", new[] { "Voltar sozinho se o servidor cair", "Clica em Reconectar", "Alarme se morrer ou desconectar" });
         }
     }
 }

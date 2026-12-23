@@ -150,6 +150,12 @@ namespace NvsHunting
             return h;
         }
 
+        // 4.79 (Regra 4): um clique neste ponto da tela cai na janela h? (falso = tem outra janela na frente, ex.: o próprio app com "sempre na frente")
+        public static bool Owns(IntPtr h, Point p)
+        {
+            return Native.GetAncestor(Native.WindowFromPoint(new Native.POINT { X = p.X, Y = p.Y }), 2) == h;   // GA_ROOT
+        }
+
         public static string ForegroundProcessName()
         {
             IntPtr h = Native.GetForegroundWindow();

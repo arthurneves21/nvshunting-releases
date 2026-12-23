@@ -890,6 +890,7 @@ namespace NvsHunting
             {
                 if (m.StartsWith("Subiu de nível")) telegram.Notify(new TgReply { Text = "🎉 <b>Subiu de nível!</b>\n\n" + HuntStatusText(), Photo = WowShot(), Html = true });
                 else if (m.StartsWith("Pet:")) telegram.Notify(new TgReply { Text = "🐾 <b>" + TgReply.Esc(m.Substring(4).Trim()) + "</b>", Photo = WowShot(), Html = true });   // 4.51 (Regra 30)
+                else if (m.StartsWith("Queda:")) telegram.Notify(new TgReply { Text = "🔌 <b>" + TgReply.Esc(m.Substring(6).Trim()) + "</b>", Photo = WowShot(), Html = true });   // 4.79 (Regra 4)
                 else if (m.StartsWith("Bolsa cheia")) telegram.Notify(new TgReply { Text = "🎒 <b>Bolsa cheia!</b>\nParei de pegar loot — a caçada segue só pela EXP. Este aviso vem uma vez por caçada.", Photo = WowShot(), Html = true });
             };
             bot.OnDeathVideo += p => telegram.Notify(new TgReply { Text = "🎬 Os últimos segundos antes da morte", Video = p });
@@ -1138,17 +1139,21 @@ namespace NvsHunting
             FitCard(c4);
 
             var c5 = OpenCard(outer, "Avisos");
-            Toggle("Alarme se morrer ou desconectar", cfg.AlarmSound, 28, v => cfg.AlarmSound = v);
+            // 4.79 (Regra 4): com o servidor caído, volta sozinho
+            Toggle("Voltar sozinho se o servidor cair", cfg.AutoReconnect, 28, v => cfg.AutoReconnect = v);
+            Lbl("Clica em Reconectar e Entrar no mundo. Não digita senha.", 12, 54, CW - 24, Theme.Dim, 7.5f);
+            y = 48;   // o resto dos Avisos desce
+            Toggle("Alarme se morrer ou desconectar", cfg.AlarmSound, y + 28, v => cfg.AlarmSound = v);
             // 3.11: câmera de morte
-            Toggle("Câmera de morte (vídeo dos últimos 30 s)", cfg.DeathCam, 54, v => cfg.DeathCam = v);
-            var vLast = new FlatButton { Text = "Ver última morte", Accent = Theme.Purple, Bounds = new Rectangle(12, 84, 140, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            Toggle("Câmera de morte (vídeo dos últimos 30 s)", cfg.DeathCam, y + 54, v => cfg.DeathCam = v);
+            var vLast = new FlatButton { Text = "Ver última morte", Accent = Theme.Purple, Bounds = new Rectangle(12, y + 84, 140, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
             vLast.Click += (s2, e2) => OpenDeathVideo();
-            var vDir = new FlatButton { Text = "Abrir pasta", Accent = Theme.Muted, Bounds = new Rectangle(158, 84, 96, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            var vDir = new FlatButton { Text = "Abrir pasta", Accent = Theme.Muted, Bounds = new Rectangle(158, y + 84, 96, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
             vDir.Click += (s2, e2) => { try { System.IO.Directory.CreateDirectory(DeathCam.Folder); System.Diagnostics.Process.Start("explorer.exe", "\"" + DeathCam.Folder + "\""); } catch (Exception ex) { AddLog("Não abri a pasta: " + ex.Message, LogKind.Warn); } };
             host.Controls.Add(vLast); host.Controls.Add(vDir);
-            Lbl("Fica em Vídeos\\Nvs Hunting (as 5 últimas mortes).", 12, 112, CW - 24, Theme.Dim, 7.5f);
+            Lbl("Fica em Vídeos\\Nvs Hunting (as 5 últimas mortes).", 12, y + 112, CW - 24, Theme.Dim, 7.5f);
             // 3.87 (pedido de 15/12 00:24): apagar os lugares perigosos (onde morreu) quando quiser
-            var vDanger = new FlatButton { Text = "Apagar lugares perigosos (" + bot.DangerCount + ")", Accent = Theme.Red, Bounds = new Rectangle(12, 138, 210, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            var vDanger = new FlatButton { Text = "Apagar lugares perigosos (" + bot.DangerCount + ")", Accent = Theme.Red, Bounds = new Rectangle(12, y + 138, 210, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
             vDanger.Click += (s2, e2) =>
             {
                 int n = bot.DangerCount;
@@ -1157,12 +1162,12 @@ namespace NvsHunting
                 AddLog(n > 0 ? "Apaguei " + n + " lugar(es) perigoso(s) — o bot volta a caçar perto deles" : "Não tinha lugar perigoso guardado", LogKind.Good);
             };
             host.Controls.Add(vDanger);
-            Lbl("Onde o personagem morreu: o bot evita puxar mob ali.", 12, 166, CW - 24, Theme.Dim, 7.5f);
+            Lbl("Onde o personagem morreu: o bot evita puxar mob ali.", 12, y + 166, CW - 24, Theme.Dim, 7.5f);
             // 4.31 (19/12): avisos e comandos pelo Telegram. A chave vai numa janela normal do Windows (a janela do app é
             // "vidro"/não ativa por causa do WoW — digitar nela não funcionou no PC dele, 17/12)
-            var tOn = Toggle("Avisos no Telegram", cfg.TgOn, 194, v => cfg.TgOn = v);
-            var tStat = Lbl(TelegramStatus(), 12, 252, CW - 24, Theme.Sub, 7.75f);
-            var tCfg = new FlatButton { Text = "Configurar Telegram…", Accent = Theme.Purple, Bounds = new Rectangle(12, 222, 200, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
+            var tOn = Toggle("Avisos no Telegram", cfg.TgOn, y + 194, v => cfg.TgOn = v);
+            var tStat = Lbl(TelegramStatus(), 12, y + 252, CW - 24, Theme.Sub, 7.75f);
+            var tCfg = new FlatButton { Text = "Configurar Telegram…", Accent = Theme.Purple, Bounds = new Rectangle(12, y + 222, 200, 24), Font = Theme.F(7.75f, FontStyle.Bold) };
             tCfg.Click += (s2, e2) =>
             {
                 using (var d = new TelegramDialog(cfg, telegram)) d.ShowDialog(this);
@@ -1170,9 +1175,9 @@ namespace NvsHunting
                 if (tOn.Checked != cfg.TgOn) tOn.Checked = cfg.TgOn;
             };
             host.Controls.Add(tCfg);
-            Toggle("Aceitar comandos do celular", cfg.TgRemote, 276, v => { cfg.TgRemote = v; telegram.Wake(); });
-            Lbl("Mande status, print, pausar, continuar ou parar.", 12, 304, CW - 24, Theme.Dim, 7.5f);
-            Lbl("Só a sua conversa é aceita.", 12, 322, CW - 24, Theme.Dim, 7.5f);
+            Toggle("Aceitar comandos do celular", cfg.TgRemote, y + 276, v => { cfg.TgRemote = v; telegram.Wake(); });
+            Lbl("Mande status, print, pausar, continuar ou parar.", 12, y + 304, CW - 24, Theme.Dim, 7.5f);
+            Lbl("Só a sua conversa é aceita.", 12, y + 322, CW - 24, Theme.Dim, 7.5f);
             FitCard(c5);
 
             var c6 = OpenCard(outer, "Leitura da tela");
@@ -4008,9 +4013,9 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.78";
+        public const string Version = "4.79";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
-        public const bool Teste = false;
+        public const bool Teste = true;
         [STAThread]
         static void Main(string[] args)
         {

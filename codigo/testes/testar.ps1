@@ -18,7 +18,7 @@ $Mudou = @($Mudou | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim(
 function Edit-Once([string]$arquivo, [string]$de, [string]$para, [int]$vezes = 1) {
     $t = [IO.File]::ReadAllText($arquivo).Replace("`r`n", "`n")
     $n = ([regex]::Matches($t, [regex]::Escape($de))).Count
-    if ($n -ne $vezes) { throw "testar.ps1 precisa ser atualizado: '$de' aparece $n vez(es) em $arquivo (esperava $vezes)" }
+    if ($vezes -gt 0 -and $n -ne $vezes) { throw "testar.ps1 precisa ser atualizado: '$de' aparece $n vez(es) em $arquivo (esperava $vezes)" }
     [IO.File]::WriteAllText($arquivo, $t.Replace($de, $para))
 }
 
@@ -28,10 +28,12 @@ function Build-Copy([string]$nome, [string]$origem) {
     Copy-Item (Join-Path $origem 'src') $s -Recurse
     Edit-Once "$s\Config.cs" 'Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NvsHunting")' 'Environment.GetEnvironmentVariable("NVS_TESTE_DADOS")'
     Edit-Once "$s\Native.cs" 'Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof(Native.INPUT)));' 'Palco.Tecla(i);' 2
-    Edit-Once "$s\Native.cs" '            Native.SetCursorPos(x, y);' ''
+    Edit-Once "$s\Native.cs" '            Native.SetCursorPos(x, y);' '            Palco.Mouse(x, y);'
+    Edit-Once "$s\Native.cs" "public static bool Owns(IntPtr h, Point p)`n        {" "public static bool Owns(IntPtr h, Point p)`n        {`n            if (Palco.Teclas != null) return Palco.Dono;" 0   # 0 = tanto faz quantas vezes: as versões antigas não têm
     Edit-Once "$s\Native.cs" "public static IntPtr ForegroundWow()`n        {" "public static IntPtr ForegroundWow()`n        {`n            if (Palco.Teclas != null) return Palco.NaFrente ? (IntPtr)1 : IntPtr.Zero;"
     Edit-Once "$s\Native.cs" "public static Frame Capture(IntPtr h)`n        {" "public static Frame Capture(IntPtr h)`n        {`n            if (Palco.Teclas != null) return Palco.Tela();"
     Edit-Once "$s\Beacon.cs" "static string[] WowDirs()`n        {" "static string[] WowDirs()`n        {`n            if (Palco.Teclas != null) return new string[0];"
+    Edit-Once "$s\DeathCam.cs" 'Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)' 'Environment.GetEnvironmentVariable("NVS_TESTE_DADOS")'   # os vídeos de morte do teste não vão para a pasta dele
     Edit-Once "$s\MainForm.cs" 'Background("Atualização", CheckUpdate);   // procura' '// procura'
     Edit-Once "$s\MainForm.cs" 'Native.RegisterHotKey(' 'Palco.Atalho('
     Edit-Once "$s\Bot.cs" 'Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)' 'Palco.Mesa' 2
@@ -41,7 +43,7 @@ function Build-Copy([string]$nome, [string]$origem) {
     Copy-Item (Join-Path $origem 'addon\NvsBeacon\NvsBeacon.lua') $saida
     Copy-Item (Join-Path $PSScriptRoot 'addon\wow_simulado.lua') $saida
     $res = 'buff.png', 'frame_win.png', 'frame_bar.png', 'potion_back.png', 'potion_front.png' | ForEach-Object { "/resource:$origem\assets\$_,$_" }
-    $c = Start-Prog $csc (@('/nologo', '/target:exe', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:0', '/main:NvsHunting.Testes', "/out:$d\Testes.exe") + $res + @('/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', "$s\*.cs", (Join-Path $PSScriptRoot 'Testes.cs')))
+    $c = Start-Prog $csc (@('/nologo', '/target:exe', '/platform:x64', '/optimize+', '/codepage:65001', '/warn:0', '/main:NvsHunting.Testes', "/out:$d\Testes.exe") + $(if (Test-Path "$s\ReturnPlan.cs") { '/define:QUEDA' }) + $res + @('/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Core.dll', "$s\*.cs", (Join-Path $PSScriptRoot 'Testes.cs')))
     [pscustomobject]@{ Nome = $nome; Pasta = $d; Csc = $c }
 }
 function Wait-Copy($c) {
@@ -82,7 +84,7 @@ $cp = Build-Copy 'publicada' (Join-Path $pubDir 'codigo')
 $novo = Wait-Copy $cn; $pub = Wait-Copy $cp
 
 $rodando = [ordered]@{}
-foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'luta', 'luta2', 'uivo', 'combate', 'alvo', 'virar', 'virar2', 'varinha', 'loot', 'loot2', 'aviso', 'chao', 'icones', 'descanso', 'chat', 'telegram', 'teclas', 'addon', 'regua', 'janela') { $rodando[$m] = Start-Mode $novo $m }
+foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'luta', 'luta2', 'uivo', 'combate', 'alvo', 'virar', 'virar2', 'varinha', 'loot', 'loot2', 'aviso', 'chao', 'queda', 'queda2', 'queda3', 'queda4', 'camera', 'icones', 'descanso', 'chat', 'telegram', 'teclas', 'addon', 'regua', 'janela') { $rodando[$m] = Start-Mode $novo $m }
 $rodandoPub = foreach ($m in 'olhos', 'teclas') { Start-Mode $pub $m }
 foreach ($m in $rodando.Keys) {
     $r = Wait-Prog $rodando[$m]

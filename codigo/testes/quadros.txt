@@ -34,3 +34,11 @@ segundo;nome
 8309.0;buff_coberto
 8315.0;buff_livre
 7921.0;buff_23s
+8624.2;queda_aviso
+10610.7;queda_reconectar
+10616.3;queda_conectando
+10618.4;queda_lista
+10619.6;queda_personagens
+10623;queda_carregando
+10609.0;queda_troca
+10627.0;queda_carregando2

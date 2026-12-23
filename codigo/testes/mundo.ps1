@@ -1,7 +1,7 @@
 # WoW de mentira: o bot de verdade caça num mundo simulado (testes\Mundo.cs), com o tempo andando muito mais rápido que o normal.
 #   pwsh -NoProfile -File codigo\testes\mundo.ps1 [-Seg 1800] [-Sementes '1,2,3'] [-Cenarios 'normal,perigo'] [-Fonte <pasta codigo>] [-Juntos 4] [-Foto <início do nome>] [-Ajuste "Chave=valor"] [-Saida <pasta>] [-Aprendizado <arquivo>]
 # (as listas vão entre aspas: sem elas o pwsh separa os números e eles caem nos outros parâmetros)
-# Cenários: normal, dois, perigo, resiste, semalma, tonto, costas, outros, bolsa, vazio, armadura, fraco, pausa, lento, foge, petfraco, torto, ataca, chega, rochas, morro, semfarol, semrota, semclique, urso, seco, semexp, ou "todos".
+# Cenários: normal, dois, perigo, resiste, semalma, tonto, costas, outros, bolsa, vazio, armadura, fraco, pausa, lento, foge, petfraco, torto, ataca, chega, rochas, morro, semfarol, semrota, semclique, urso, seco, semexp, queda, ou "todos".
 # -Aprendizado: um aprendizado.ini parado no tempo. Para comparar duas versões enquanto ele caça: sem isso a 2ª versão começa sabendo mais que a 1ª e a mesma semente dá outra caçada.
 # Dois ou mais juntos com +: "dois+rochas". Qualquer um pode ser em outro chão: "normal@noite" (noite, grama, vermelho, neve, marrom, laranja, cinza, roxo, hibernia).
 # Como no testar.ps1, trabalha numa CÓPIA do código com teclado, mouse, tela, relógio e pasta de dados trocados: não toca no WoW nem no config.ini.
@@ -16,7 +16,7 @@ if (-not $Fonte) { $Fonte = Join-Path $raiz 'codigo' }
 if (-not $Saida) { $Saida = Join-Path $tmp 'saida' }
 if ($Foto -and -not [IO.Path]::IsPathRooted($Foto)) { $Foto = Join-Path $Saida $Foto }   # tem um pedaço de print dele: nunca na pasta do repositório
 $Sementes = @($Sementes | ForEach-Object { $_ -split ',' }); $Cenarios = @($Cenarios | ForEach-Object { $_ -split ',' })
-if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'ataca', 'chega', 'rochas', 'morro', 'semfarol', 'semrota', 'semclique', 'urso', 'seco', 'semexp', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
+if ($Cenarios -contains 'todos') { $Cenarios = 'normal', 'dois', 'perigo', 'resiste', 'semalma', 'tonto', 'costas', 'outros', 'bolsa', 'vazio', 'armadura', 'fraco', 'pausa', 'lento', 'foge', 'petfraco', 'torto', 'ataca', 'chega', 'rochas', 'morro', 'semfarol', 'semrota', 'semclique', 'urso', 'seco', 'semexp', 'queda', 'normal@noite', 'normal@grama', 'normal@vermelho', 'normal@neve' }
 
 function Edit-Copy([string]$arquivo, [string]$de, [string]$para, [int]$vezes = 1) {
     $t = [IO.File]::ReadAllText($arquivo).Replace("`r`n", "`n")
@@ -34,6 +34,7 @@ Edit-Copy "$s\Native.cs" 'Native.SendInput(1, new[] { i }, Marshal.SizeOf(typeof
 Edit-Copy "$s\Native.cs" '            Native.SetCursorPos(x, y);' '            Palco.Mouse(x, y);'
 Edit-Copy "$s\Native.cs" "public static IntPtr ForegroundWow()`n        {" "public static IntPtr ForegroundWow()`n        {`n            if (Palco.Teclas != null) return Palco.NaFrente ? (IntPtr)1 : IntPtr.Zero;"
 Edit-Copy "$s\Native.cs" "public static Frame Capture(IntPtr h)`n        {" "public static Frame Capture(IntPtr h)`n        {`n            if (Palco.Teclas != null) return Palco.Tela();"
+Edit-Copy "$s\Native.cs" "public static bool Owns(IntPtr h, Point p)`n        {" "public static bool Owns(IntPtr h, Point p)`n        {`n            if (Palco.Teclas != null) return true;" 0   # 0 = as versões antigas não têm
 Edit-Copy "$s\Beacon.cs" "static string[] WowDirs()`n        {" "static string[] WowDirs()`n        {`n            if (Palco.Teclas != null) return new string[0];"
 Edit-Copy "$s\MainForm.cs" 'Background("Atualização", CheckUpdate);   // procura' '// procura'
 Edit-Copy "$s\Ocr.cs" "public static List<string> Lines(Bitmap bmp)`n        {" "public static List<string> Lines(Bitmap bmp)`n        {`n            Palco.Leu();"

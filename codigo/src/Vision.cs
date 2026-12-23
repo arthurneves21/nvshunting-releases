@@ -124,6 +124,16 @@ namespace NvsHunting
         // 3.42: "Menu do jogo" (ESC) — coluna de botões vermelhos largos no meio da tela (print 09/12 23:41:24: Opções … Voltar ao jogo,
         // x 865–1055, y 360–732). Mede faixas vermelhas que cobrem quase toda a largura do botão (plaquinha de mob é mais estreita).
         public const int GameMenuX0 = 872, GameMenuX1 = 1052, GameMenuY0 = 300, GameMenuY1 = 780;
+        // 4.79 (Regra 4): as telas entre cair do servidor e voltar ao mundo, medidas nos quadros do vídeo de 17/12 (caiu 10:48:59, voltou 11:22) e em 2 prints dele.
+        // Botões do meio: centrados em x 960. LoginL, LoginR e LoginS = pedaços que ficam dentro de todos eles, dos dois lados do texto (R e S: o mouse pode tapar um).
+        // LoginFar = o fim do botão da direita quando o aviso tem dois ("Mais info"/"Ajuda" e "Ok" — lugar tirado do código da interface do WoW, nunca visto num print).
+        public const int LoginL0 = 868, LoginL1 = 892, LoginR0 = 1023, LoginR1 = 1038, LoginS0 = 1041, LoginS1 = 1053, LoginFar0 = 1140, LoginFar1 = 1164, LoginY0 = 440, LoginY1 = 760;
+        public const int ReconnectY = 538, ReconnectW = 240;         // "Reconectar": vermelho em y 518–558
+        public const int LogoutY = 640, LogoutW = 196;               // "Desconectar": NUNCA clicar (apaga a autorização de reconectar)
+        public const int NoticeOneLineY = 561;                       // botão do aviso de uma linha; cada linha a mais desce 13,5 px (o aviso é centrado em y 540)
+        public const int NoticeX0 = 640, NoticeX1 = 1280, NoticeEdge = 34;   // o texto do aviso; do meio do botão até a borda de baixo da janelinha
+        public const int EnterX0 = 850, EnterX1 = 1070, EnterY0 = 980, EnterY1 = 1022;   // "Entrar no mundo": vermelho = pode entrar, cinza = lista carregando
+        public const int BackX0 = 20, BackX1 = 190, BackY0 = 1034, BackY1 = 1062;        // "Voltar" (canto de baixo à esquerda)
         // Fileira de debuffs embaixo do quadro do alvo (células de 23 px), mesma posição relativa da 1ª gravação.
         public const int TargetDebuffX0 = TargetBarLeft - 3, TargetDebuffY0 = TargetBarY + 24, TargetDebuffY1 = TargetBarY + 45;
         public const int PetBarLeft = 1086, PetBarRight = 1153, PetBarY = 919;
@@ -1433,6 +1443,88 @@ namespace NvsHunting
             Ref.MainRowX = Ref.MeasMainX; Ref.MainRowY = Ref.MeasMainY; Ref.SlotPitch = Ref.MeasPitch; Ref.IconSize = Ref.MeasIcon;
             Ref.TopRowX = Ref.MeasMainX; Ref.TopRowY = Ref.MeasTopY; Ref.TopCount = 12;
             return false;
+        }
+
+        // ---------------- volta ao jogo depois de uma queda (4.79, Regra 4) ----------------
+        static bool ButtonRed(int c) { int r = Frame.R(c); return r >= 60 && r > 4 * Frame.G(c) && r > 4 * Frame.B(c); }
+        static double ButtonShare(Frame f, int x0, int x1, int y0, int y1)
+        {
+            int n = 0, hit = 0;
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x += 2) { n++; if (ButtonRed(f.Get(x, y))) hit++; }
+            return n > 0 ? hit / (double)n : 0;
+        }
+        // Só serve com a interface do jogo fora da tela (quem chama confere): olha os botões vermelhos do WoW pelo lugar, pelo tamanho e pela largura do texto.
+        public static LoginView LoginScreen(Frame f)
+        {
+            var v = new LoginView();
+            int l0 = f.X(Ref.LoginL0, Anchor.Center), l1 = f.X(Ref.LoginL1, Anchor.Center), r0 = f.X(Ref.LoginR0, Anchor.Center), r1 = f.X(Ref.LoginR1, Anchor.Center);
+            int s0 = f.X(Ref.LoginS0, Anchor.Center), s1 = f.X(Ref.LoginS1, Anchor.Center), far0 = f.X(Ref.LoginFar0, Anchor.Center), far1 = f.X(Ref.LoginFar1, Anchor.Center);
+            int yEnd = f.Y(Ref.LoginY1), top = -1, miss = 0;
+            Func<int, int, int, bool> red = (a, b, y) => ButtonShare(f, a, b, y, y) >= 0.7;
+            for (int y = f.Y(Ref.LoginY0); y <= yEnd + 4; y++)
+            {
+                bool on = y <= yEnd && (red(l0, l1, y) ? red(r0, r1, y) || red(s0, s1, y) : red(r0, r1, y) && red(far0, far1, y));
+                if (on) { if (top < 0) top = y; miss = 0; continue; }
+                if (top < 0 || ++miss <= 2 && y <= yEnd) continue;
+                var one = CenterButton(f, top, y - miss, l0, r0);
+                top = -1; miss = 0;
+                if (one != null) return one;
+            }
+            // nenhum botão no meio: a tela dos personagens ("Voltar" no canto e "Entrar no mundo" embaixo)
+            if (ButtonShare(f, f.X(Ref.BackX0, Anchor.Left), f.X(Ref.BackX1, Anchor.Left), f.Y(Ref.BackY0), f.Y(Ref.BackY1)) < 0.55) return v;
+            var enter = Rectangle.FromLTRB(f.X(Ref.EnterX0, Anchor.Center), f.Y(Ref.EnterY0), f.X(Ref.EnterX1, Anchor.Center), f.Y(Ref.EnterY1));
+            if (ButtonShare(f, enter.Left, enter.Right, enter.Top, enter.Bottom) >= 0.6) { v.Step = LoginStep.Characters; v.Button = enter; return v; }
+            int grey = 0, n = 0;
+            for (int y = enter.Top; y <= enter.Bottom; y += 2) for (int x = enter.Left; x <= enter.Right; x += 2)
+            {
+                int c = f.Get(x, y), hi = Math.Max(Frame.R(c), Math.Max(Frame.G(c), Frame.B(c))), lo = Math.Min(Frame.R(c), Math.Min(Frame.G(c), Frame.B(c)));
+                n++; if (hi >= 20 && hi <= 75 && hi - lo <= 12) grey++;
+            }
+            if (n > 0 && grey / (double)n >= 0.55)
+            {
+                v.Step = LoginStep.List;
+                v.Button = Rectangle.FromLTRB(f.X(Ref.BackX0, Anchor.Left), f.Y(Ref.BackY0), f.X(Ref.BackX1, Anchor.Left), f.Y(Ref.BackY1));
+            }
+            return v;
+        }
+        // Um botão vermelho no meio da tela, nas linhas y0..y1. null = não é um botão conhecido
+        static LoginView CenterButton(Frame f, int y0, int y1, int from, int to)
+        {
+            double h = (y1 - y0 + 1) / f.S, cy = (y0 + y1) / 2.0 / f.S;
+            if (h < 18 || h > 60) return null;
+            Func<int, double> col = x => ButtonShare(f, x, x, y0, y1);
+            int edge = Math.Max(3, f.L(4)), far = f.L(170), lo = from, hi = to, gap = -1;
+            // dois botões lado a lado: sem vermelho nenhum no meio. O da direita é o "Ok"; o da esquerda abre uma página da internet — nunca clicar
+            for (int x = f.X(930, Anchor.Center), a = -1; x <= f.X(1000, Anchor.Center); x++)
+                if (col(x) >= 0.05) a = -1;
+                else { if (a < 0) a = x; if (x - a + 1 >= f.L(8)) gap = x; }
+            bool two = gap >= 0;
+            for (int x = from, off = 0; x > from - far && off < edge; x--) { if (col(x) >= 0.15) { lo = x; off = 0; } else off++; }
+            for (int x = to, off = 0; x < to + far && off < edge; x++) { if (col(x) >= 0.15) { hi = x; off = 0; } else off++; }
+            if (two) lo = gap + 1;
+            double w = (hi - lo + 1) / f.S;
+            if (w < 150 || w > 330 || !two && Math.Abs((lo + hi) / 2.0 - f.W / 2.0) > f.L(14)) return null;
+            var b = Rectangle.FromLTRB(lo, y0, hi, y1);
+            if (h >= 34)
+            {
+                // "Reconectar" e, bem mais embaixo, o "Login" da tela de conta e senha (lugar tirado do código da interface do WoW, nunca visto num print)
+                if (two || Math.Abs(w - Ref.ReconnectW) > 24) return null;
+                if (Math.Abs(cy - Ref.ReconnectY) <= 10) return new LoginView { Step = LoginStep.Reconnect, Button = b };
+                return cy > 660 && cy < 712 ? new LoginView { Step = LoginStep.Password, Button = b } : null;
+            }
+            if (!two && Math.Abs(cy - Ref.LogoutY) <= 5 && Math.Abs(w - Ref.LogoutW) <= 14) return null;
+            // o texto diz qual é: "Ok" tem 28 px, "Cancelar" 90 px
+            int t0 = -1, t1 = -1;
+            for (int x = b.Left + f.L(6); x <= b.Right - f.L(6); x++)
+            {
+                int lit = 0;
+                for (int y = y0; y <= y1; y++) { int c = f.Get(x, y); if (Frame.R(c) >= 150 && Frame.G(c) >= 120) lit++; }
+                if (lit >= 2) { if (t0 < 0) t0 = x; t1 = x; }
+            }
+            double text = t0 < 0 ? 0 : (t1 - t0 + 1) / f.S;
+            if (text >= 14 && text <= 46) return new LoginView { Step = LoginStep.Notice, Button = b };
+            if (text < 60) return null;
+            return new LoginView { Step = !two && cy < Ref.NoticeOneLineY + 7 ? LoginStep.Connecting : LoginStep.Queue, Button = b };
         }
 
         // 4.71 (Regra 92): a interface do WoW está na tela? Farol do addon ou uma fileira de 12 bordas de botão. Só as barras não servem: em 11 de 366 fotos

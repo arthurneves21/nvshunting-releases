@@ -246,6 +246,16 @@ namespace NvsHunting
             return ParseLoc(sb.ToString(), out secs);
         }
 
+        // 4.79 (Regra 4): o texto do aviso da tela de login. A janelinha fica no meio da altura da tela, com o botão embaixo: o alto dela está à mesma distância do meio que o fim
+        public static string ReadNotice(Frame f, Rectangle button)
+        {
+            if (f == null || !WinOcr.Available || button.Width < 20) return "";
+            int cy = button.Top + button.Height / 2, top = f.H - cy - f.L(Ref.NoticeEdge) + f.L(6), x0 = f.X(Ref.NoticeX0, Anchor.Center), x1 = f.X(Ref.NoticeX1, Anchor.Center);
+            var r = Rectangle.FromLTRB(x0, top, x1, button.Top - f.L(4)); r.Intersect(new Rectangle(0, 0, f.W, f.H));
+            if (r.Width < 40 || r.Height < 8) return "";
+            using (var bmp = WinOcr.Prepare(f, r, c => (Math.Max(Frame.R(c), Frame.G(c)) - 120) / 80.0, 3)) return string.Join(" ", WinOcr.Lines(bmp).ToArray()).Trim();
+        }
+
         public static string ParseLoc(string text, out double secs)
         {
             secs = -1;

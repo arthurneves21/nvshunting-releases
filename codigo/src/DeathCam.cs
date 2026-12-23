@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -14,18 +15,24 @@ namespace NvsHunting
     // 3.11: câmera de morte (pedido de 08/12). Guarda na memória os últimos ~35 s da tela do WoW (4 quadros/s, 960x540, JPEG)
     // usando as capturas que o bot já faz. Quando o personagem morre, grava um vídeo em Vídeos\Nvs Hunting com o Ao vivo,
     // a vida/mana/pet/mob e o risco de cada momento por cima. Guarda as 5 últimas mortes.
+    // 4.79 (pedido de 23/12: "a câmera de última morte parece não estar gravando"): são 35 s de IMAGEM, não de relógio. Em 22/12 21:05 o Windows escureceu a tela
+    // para pedir permissão a outro programa; o bot ficou 2 min sem ver o WoW, duas vezes, e a primeira imagem da volta jogava fora todas as de antes: a morte ficou
+    // sem vídeo. Agora elas ficam, e no lugar do pedaço que falta o vídeo diz por 2 s quanto tempo foi e por quê.
     static class DeathCam
     {
         public const int VW = 960, VH = 540, Fps = 4, KeepSec = 35, KeepFiles = 5;
-        sealed class Shot { public DateTime At; public byte[] Jpg; public double Hp, Mana, Pet, Mob; public int Risk; public string Step; }
+        const double GapSec = 2; const int GapFrames = 2 * Fps;   // nas 5 mortes de dezembro nunca passou de 0,25 s entre duas imagens
+        sealed class Shot { public DateTime At; public byte[] Jpg; public double Film, Gap, Hp, Mana, Pet, Mob; public int Risk; public string Step, Why; }   // Film: segundos de imagem até aqui; Gap: quanto tempo faltou antes desta
         static readonly LinkedList<Shot> ring = new LinkedList<Shot>();
         static readonly object gate = new object();
-        static DateTime lastAt = DateTime.MinValue;
+        static double lastAt, film; static string why;   // em segundos do Stopwatch: quando o Windows acerta a hora, não parece que faltou imagem
         static int busy;
         static ImageCodecInfo jpgCodec;
         static EncoderParameters jpgParams;
 
         public static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Nvs Hunting"); } }
+
+        public static string Missed;   // no último vídeo gravado: quanto tempo ficou sem imagem e por quê (null = nada)
 
         public static string LastVideo
         {
@@ -41,18 +48,31 @@ namespace NvsHunting
             }
         }
 
+        static double Now { get { return Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency; } }
+
+        // o bot vai ficar sem ver o WoW (pausa, outra janela na frente…): se demorar, é este o motivo escrito no vídeo
+        public static void Blind(string reason) { if (why == null) why = reason; }
+
+        // a cada Iniciar: só ficam as imagens de antes se o bot parou agora há pouco
+        public static void Begin()
+        {
+            lock (gate) if (Now - lastAt > KeepSec) ring.Clear();
+            Blind("Bot parado");
+        }
+
         // chamado a cada captura do bot; guarda no máximo 4 por segundo. Reduz aqui (rápido) e comprime numa linha de fundo.
         public static void Feed(Frame f, Sensors sn, string step, int risk)
         {
             if (f == null || f.W < 640) return;
-            var now = DateTime.Now;
-            if ((now - lastAt).TotalMilliseconds < 1000 / Fps - 15) return;
+            double now = Now, gap = now - lastAt;
+            if (gap < 1.0 / Fps - 0.015) return;
             if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) return;   // a anterior ainda comprimindo: pula este quadro
-            lastAt = now;
+            lastAt = now; film += gap > GapSec ? 1.0 / Fps : gap;
+            string reason = why; why = null;
             int[] small;
             try { small = Shrink(f); }
             catch { busy = 0; return; }
-            var s = new Shot { At = now, Hp = sn != null ? sn.Hp : -1, Mana = sn != null ? sn.Mana : -1, Pet = sn != null ? sn.PetHp : -1, Mob = sn != null ? sn.TargetHp : -1, Risk = risk, Step = step ?? "" };
+            var s = new Shot { At = DateTime.Now, Film = film, Gap = gap > GapSec ? gap : 0, Why = reason, Hp = sn != null ? sn.Hp : -1, Mana = sn != null ? sn.Mana : -1, Pet = sn != null ? sn.PetHp : -1, Mob = sn != null ? sn.TargetHp : -1, Risk = risk, Step = step ?? "" };
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -61,7 +81,7 @@ namespace NvsHunting
                     lock (gate)
                     {
                         ring.AddLast(s);
-                        while (ring.Count > 0 && (s.At - ring.First.Value.At).TotalSeconds > KeepSec) ring.RemoveFirst();
+                        while (ring.Count > 0 && s.Film - ring.First.Value.Film > KeepSec) ring.RemoveFirst();
                     }
                 }
                 catch { }
@@ -139,9 +159,19 @@ namespace NvsHunting
                     lines.Add(new KeyValuePair<DateTime, KeyValuePair<string, LogKind>>(tm, new KeyValuePair<string, LogKind>(l.Key.Length > 10 ? l.Key.Substring(10) : l.Key, l.Value)));
                 }
             }
-            Func<int, int[]> frame = i =>
+            // o filme: as imagens e, no lugar de cada pedaço sem imagem, a última vista com o aviso por cima (número negativo = o aviso antes da imagem i)
+            var play = new List<int>(); var times = new List<DateTime>(); double at = 0;
+            for (int i = 0; i < shots.Count; i++)
             {
-                var s = shots[i];
+                if (i > 0) at += shots[i].Film - shots[i - 1].Film;
+                for (int k = 0; i > 0 && shots[i].Gap > 0 && k < GapFrames; k++) { play.Add(-i); times.Add(when.AddSeconds(at)); at += 1.0 / Fps; }
+                play.Add(i); times.Add(when.AddSeconds(at));
+            }
+            var gaps = shots.Skip(1).Where(x => x.Gap > 0).ToList();
+            Missed = gaps.Count == 0 ? null : Span(gaps.Sum(x => x.Gap)) + " sem imagem (" + string.Join(", ", gaps.Select(x => x.Why ?? "motivo desconhecido").Distinct().ToArray()) + ")";
+            Func<int, int[]> frame = n =>
+            {
+                bool blind = play[n] < 0; var next = shots[Math.Abs(play[n])]; var s = blind ? shots[-play[n] - 1] : next; var until = blind ? next.At : s.At.AddSeconds(0.5);
                 using (var ms = new MemoryStream(s.Jpg))
                 using (var src = new Bitmap(ms))
                 using (var bmp = new Bitmap(VW, VH, PixelFormat.Format32bppArgb))
@@ -149,7 +179,8 @@ namespace NvsHunting
                     using (var g = Graphics.FromImage(bmp))
                     {
                         g.DrawImage(src, 0, 0, VW, VH);
-                        Overlay(g, s, when, killer, lines.Where(x => x.Key <= s.At.AddSeconds(0.5)).Select(x => x.Value).ToList());
+                        Overlay(g, s, when, killer, lines.Where(x => x.Key <= until).Select(x => x.Value).ToList());
+                        if (blind) GapCard(g, next);
                     }
                     var px = new int[VW * VH];
                     var d = bmp.LockBits(new Rectangle(0, 0, VW, VH), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
@@ -159,13 +190,13 @@ namespace NvsHunting
                 }
             };
             string path;
-            try { path = baseName + ".mp4"; Mp4.Write(path, shots.Count, frame, shots.Select(s => s.At).ToList()); }
+            try { path = baseName + ".mp4"; Mp4.Write(path, play.Count, frame, times); }
             catch (Exception e)
             {
                 // sem o gravador de vídeo do Windows: AVI (MJPEG), que abre no VLC e na maioria dos players
                 try { File.Delete(baseName + ".mp4"); } catch { }
                 path = baseName + ".avi";
-                Avi.Write(path, shots.Count, i => Jpeg(frame(i)));
+                Avi.Write(path, play.Count, i => Jpeg(frame(i)));
                 Prune();
                 return path + "|" + e.Message;
             }
@@ -187,6 +218,23 @@ namespace NvsHunting
         static readonly Color CText = Color.FromArgb(236, 233, 245), CMuted = Color.FromArgb(141, 135, 163), CFel = Color.FromArgb(61, 220, 132),
             CAmber = Color.FromArgb(245, 185, 66), CRed = Color.FromArgb(239, 90, 90), CBlue = Color.FromArgb(91, 140, 255), CPurple = Color.FromArgb(167, 139, 250);
 
+        static string Span(double secs)
+        {
+            int s = (int)Math.Round(secs);
+            return s < 100 ? s + " s" : s < 3600 ? s / 60 + " min" + (s % 60 > 0 ? " " + s % 60 + " s" : "") : History.Dur(s);
+        }
+
+        static void GapCard(Graphics g, Shot next)
+        {
+            var box = new RectangleF(0, VH / 2 - 100, VW, 104);
+            using (var b = new SolidBrush(Color.FromArgb(215, 12, 10, 18))) g.FillRectangle(b, box);
+            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                using (var f = new Font("Segoe UI", 20f, FontStyle.Bold)) using (var b = new SolidBrush(CAmber)) g.DrawString(next.Why ?? "Sem imagem", f, b, new RectangleF(0, box.Y + 12, VW, 42), center);
+                using (var f = new Font("Segoe UI", 13f)) using (var b = new SolidBrush(CText)) g.DrawString(Span(next.Gap) + " sem imagem do jogo", f, b, new RectangleF(0, box.Y + 56, VW, 30), center);
+            }
+        }
+
         static void Overlay(Graphics g, Shot s, DateTime death, string killer, List<KeyValuePair<string, LogKind>> lines)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -196,7 +244,7 @@ namespace NvsHunting
                 g.DrawString("Nvs Hunting · câmera de morte · " + death.ToString("dd/MM HH:mm") + (string.IsNullOrEmpty(killer) ? "" : " · " + killer), f, b, 8, 4);
             using (var f = new Font("Segoe UI", 10f, FontStyle.Bold)) using (var b = new SolidBrush(CText))
             {
-                string t = secs >= -0.5 ? "morte" : string.Format("{0:0} s antes", -secs);
+                string t = secs >= -0.5 ? "morte" : Span(-secs) + " antes";
                 var sz = g.MeasureString(t, f); g.DrawString(t, f, b, VW - 8 - sz.Width, 4);
             }
             const int bandH = 112;
