@@ -1,0 +1,2 @@
+KeyOpener=4,3,2
+SpellBinds=WARLOCK|#5019=loop:1¦WARLOCK|#980=debuff:3¦WARLOCK|#172=debuff:4¦WARLOCK|#704=debuff:2¦WARLOCK|#5500=buff:¦WARLOCK|#706=buff:0¦WARLOCK|#712=pet:ALT+3¦WARLOCK|#1120=finisher:-¦WARLOCK|#6201=makestone:ALT+6¦WARLOCK|#689=channel:ALT+2¦WARLOCK|#5782=control:6¦WARLOCK|#1454=mana:5¦WARLOCK|#5484=control:=

@@ -36,6 +36,7 @@ function Build-Copy([string]$nome, [string]$origem) {
     Edit-Once "$s\DeathCam.cs" 'Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)' 'Environment.GetEnvironmentVariable("NVS_TESTE_DADOS")'   # os vídeos de morte do teste não vão para a pasta dele
     Edit-Once "$s\MainForm.cs" 'Background("Atualização", CheckUpdate);   // procura' '// procura'
     Edit-Once "$s\MainForm.cs" 'Native.RegisterHotKey(' 'Palco.Atalho('
+    Edit-Once "$s\MainForm.cs" 'g.CopyFromScreen(b.X, b.Y, 0, 0, b.Size);' 'g.Clear(Color.Teal);'   # a foto dos avisos: nunca a tela dele
     Edit-Once "$s\Bot.cs" 'Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)' 'Palco.Mesa' 2
     # cópia da configuração dele SEM as linhas do Telegram, e os nomes/ícones de magias já baixados
     Get-Content (Join-Path $dele 'config.ini') -Encoding utf8 | Where-Object { $_ -notmatch '^(Tg|WowDir)' } | Set-Content (Join-Path $dados 'config.ini') -Encoding utf8BOM
@@ -67,11 +68,14 @@ function Wait-Prog($x) {
 }
 function Start-Mode([string]$d, [string]$modo) {
     $dados = Join-Path $d "dados-$modo"; Copy-Item (Join-Path $d 'dados') $dados -Recurse
+    # As cenas foram montadas com as magias dele até 23/12 (magias.txt). Em 24/12 ele acrescentou o Sifão de Vida (F2): as fotos não têm esse ícone, e o teste reprovava a versão sem
+    # defeito nenhum. Só 'teclas' e 'janela' conferem a configuração dele como está hoje
+    if ($modo -notin 'teclas', 'janela') { $ini = Join-Path $dados 'config.ini'; @(Get-Content $ini -Encoding utf8 | Where-Object { $_ -notmatch '^(KeyOpener|SpellBinds)=' }) + @(Get-Content (Join-Path $PSScriptRoot 'magias.txt') -Encoding utf8) | Set-Content $ini -Encoding utf8BOM }
     Start-Prog "$d\Testes.exe" @($modo, $PSScriptRoot, $quadros, (Join-Path $d 'saida')) $dados
 }
 
 # as cópias de testes antigos (mais de 1 dia) saem daqui
-Get-ChildItem $env:TEMP -Directory -Filter 'nvs-testes-*' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem $env:TEMP -Directory -Filter 'nvs-testes-*' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | ForEach-Object { try { [IO.Directory]::Delete($_.FullName, $true) } catch { } }   # o Remove-Item levou 4 min em 24/12
 $ruim = @()
 if (-not $Fonte) { $Fonte = Join-Path $raiz 'codigo' }
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -84,7 +88,7 @@ $cp = Build-Copy 'publicada' (Join-Path $pubDir 'codigo')
 $novo = Wait-Copy $cn; $pub = Wait-Copy $cp
 
 $rodando = [ordered]@{}
-foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'luta', 'luta2', 'uivo', 'combate', 'alvo', 'virar', 'virar2', 'varinha', 'loot', 'loot2', 'aviso', 'chao', 'queda', 'queda2', 'queda3', 'queda4', 'camera', 'icones', 'descanso', 'chat', 'telegram', 'teclas', 'addon', 'regua', 'janela') { $rodando[$m] = Start-Mode $novo $m }
+foreach ($m in 'olhos', 'cenas', 'cenas2', 'cenas3', 'luta', 'luta2', 'uivo', 'combate', 'alvo', 'virar', 'virar2', 'varinha', 'loot', 'loot2', 'aviso', 'chao', 'queda', 'queda2', 'queda3', 'queda4', 'camera', 'icones', 'descanso', 'chat', 'telegram', 'frente', 'teclas', 'addon', 'regua', 'janela') { $rodando[$m] = Start-Mode $novo $m }
 $rodandoPub = foreach ($m in 'olhos', 'teclas') { Start-Mode $pub $m }
 foreach ($m in $rodando.Keys) {
     $r = Wait-Prog $rodando[$m]

@@ -891,6 +891,11 @@ namespace NvsHunting
                 if (m.StartsWith("Subiu de nível")) telegram.Notify(new TgReply { Text = "🎉 <b>Subiu de nível!</b>\n\n" + HuntStatusText(), Photo = WowShot(), Html = true });
                 else if (m.StartsWith("Pet:")) telegram.Notify(new TgReply { Text = "🐾 <b>" + TgReply.Esc(m.Substring(4).Trim()) + "</b>", Photo = WowShot(), Html = true });   // 4.51 (Regra 30)
                 else if (m.StartsWith("Queda:")) telegram.Notify(new TgReply { Text = "🔌 <b>" + TgReply.Esc(m.Substring(6).Trim()) + "</b>", Photo = WowShot(), Html = true });   // 4.79 (Regra 4)
+                else if (m.StartsWith("Frente:"))   // 4.80 (Regra 117): a 1ª linha em negrito. A foto só vai com o WoW na frente: as outras janelas dele não saem do PC
+                {
+                    var l = m.Substring(7).Trim().Split(new[] { '\n' }, 2);
+                    telegram.Notify(new TgReply { Text = "🪟 <b>" + TgReply.Esc(l[0]) + "</b>\n" + TgReply.Esc(l[1]), Photo = WowShot(), Html = true });
+                }
                 else if (m.StartsWith("Bolsa cheia")) telegram.Notify(new TgReply { Text = "🎒 <b>Bolsa cheia!</b>\nParei de pegar loot — a caçada segue só pela EXP. Este aviso vem uma vez por caçada.", Photo = WowShot(), Html = true });
             };
             bot.OnDeathVideo += p => telegram.Notify(new TgReply { Text = "🎬 Os últimos segundos antes da morte", Video = p });
@@ -4013,9 +4018,9 @@ namespace NvsHunting
 
     static class Program
     {
-        public const string Version = "4.79";
+        public const string Version = "4.80";
         // RELEITURA 1 (15/12): Teste = true só nas versões de TESTE (área de trabalho/Downloads, não se atualizam sozinhas)
-        public const bool Teste = true;
+        public const bool Teste = false;
         [STAThread]
         static void Main(string[] args)
         {

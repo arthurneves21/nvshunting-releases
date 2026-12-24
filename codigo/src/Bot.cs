@@ -526,6 +526,23 @@ namespace NvsHunting
             } while (DateTime.Now < end);
         }
 
+        // 4.80 (Regra 117, 24/12: "o aviso do telegram pode fazer"): o WoW saiu da frente no meio da caçada → aviso no celular. Em 22/12 21:05 o pedido de permissão do
+        // Windows cobriu o jogo por 2 min, duas vezes seguidas, e o personagem morreu sem ele saber. Sair de novo menos de 10 s depois de voltar ainda é a mesma ausência
+        static double awayAfter = 20, backAfter = 10;                      // segundos (só os testes mudam)
+        DateTime awayAt = DateTime.MinValue, backAt = DateTime.MinValue;   // desde quando está fora, se já avisei; desde quando voltou
+        static string InFront(string process)
+        {
+            switch (process)
+            {
+                case "Idle": return "o pedido de permissão do Windows, ou o PC está bloqueado";   // nenhuma janela
+                case "LockApp": return "a tela de bloqueio do Windows";
+                case "EaseOfAccessDialog": return "um aviso de acessibilidade do Windows";
+                case "?": return "uma janela que não identifiquei";
+                default: return process;
+            }
+        }
+        static string Took(TimeSpan t) { return t.TotalSeconds < 120 ? string.Format("{0:0} s", t.TotalSeconds) : string.Format("{0:0} min", t.TotalMinutes); }
+
         void Gate()
         {
             if (state == RunState.Stopped) throw new StopSignal();
@@ -541,7 +558,7 @@ namespace NvsHunting
                     Input.ReleaseAll();
                     string was = Step; Step = "Pausado"; DeathCam.Blind("Bot pausado");
                     while (state == RunState.Paused) Thread.Sleep(50);
-                    Step = was;
+                    Step = was; awayAt = DateTime.MinValue;   // quem pausa já sabe
                 }
                 if (state == RunState.Stopped) throw new StopSignal();
                 h = Wow.ForegroundWow();
@@ -551,7 +568,7 @@ namespace NvsHunting
                 Input.ReleaseAll();
                 string before = Step; Step = "Aguardando o WoW em primeiro plano"; DeathCam.Blind("WoW fora da frente");
                 var s = Snap; s.WowFocused = false;
-                var since = DateTime.Now; bool told = false;
+                var since = DateTime.Now; bool told = false; backAt = DateTime.MinValue;
                 var lastWowSeen = DateTime.Now; var nextProcCheck = DateTime.MinValue;
                 while (state != RunState.Paused && (h = Wow.ForegroundWow()) == IntPtr.Zero)
                 {
@@ -574,6 +591,12 @@ namespace NvsHunting
                         told = true;
                         Log("Esperando o WoW. Janela ativa agora: \"" + Wow.ForegroundProcessName() + "\" — clique dentro do WoW.", LogKind.Warn);
                     }
+                    // (sem wowHwnd ainda não vi o WoW nesta caçada: ele está indo do botão Iniciar para o jogo)
+                    if (awayAt == DateTime.MinValue && wowHwnd != IntPtr.Zero && (DateTime.Now - since).TotalSeconds > awayAfter)
+                    {
+                        awayAt = since;
+                        RaiseAlert("Frente: O WoW saiu da frente às " + since.ToString("HH:mm") + "\nO bot está parado até ele voltar, e o personagem fica sem defesa.\nNa frente: " + InFront(Wow.ForegroundProcessName()));
+                    }
                     Thread.Sleep(150);
                 }
                 Step = before;
@@ -583,6 +606,15 @@ namespace NvsHunting
                 Thread.Sleep(250);
             }
             wowHwnd = h;
+            if (awayAt != DateTime.MinValue && deadSince == DateTime.MaxValue)   // morto ou com a tela do jogo sumida, quem avisa é a morte ou a queda
+            {
+                if (backAt == DateTime.MinValue) backAt = DateTime.Now;
+                else if ((DateTime.Now - backAt).TotalSeconds > backAfter)
+                {
+                    string news = "Frente: O WoW voltou para a frente\nFicou " + Took(backAt - awayAt) + " fora. A caçada continua."; awayAt = DateTime.MinValue;
+                    ThreadPool.QueueUserWorkItem(_ => { try { RaiseAlert(news); } catch { } });   // fora daqui: a foto leva ~0,1 s, e o bot pode estar no meio de um giro
+                }
+            }
             if (stoppedAt != DateTime.MinValue)
             {
                 // 4.58 (Regra 52; 20/12 14:53:39: pausou 84 s no descanso e, ao continuar, "a vida ficou em 85% por 45 s sem subir"; e 3 vezes "Fiquei 3 min no
@@ -1287,7 +1319,7 @@ namespace NvsHunting
                 return null;
             }
             Wait(1000);
-            var gone = DateTime.Now - fell; string took = gone.TotalSeconds < 120 ? string.Format("{0:0} s", gone.TotalSeconds) : string.Format("{0:0} min", gone.TotalMinutes);
+            string took = Took(DateTime.Now - fell);
             Drops++;
             Log("Voltei ao jogo sozinho em " + took + " — a caçada continua com os mesmos números (o tempo fora não conta)", LogKind.Good);
             RaiseAlert("Queda: o servidor caiu às " + fell.ToString("HH:mm") + " e eu voltei sozinho em " + took + ". A caçada continua.");

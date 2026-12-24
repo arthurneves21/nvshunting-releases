@@ -71,6 +71,7 @@ namespace NvsHunting
                     case "luta2": Luta(false); break;
                     case "uivo": Luta(true, true); break;
                     case "telegram": Telegram(); break;
+                    case "frente": Frente(); break;
                     case "descanso": Descanso(); break;
                     case "chat": Chat(); break;
                     case "combate": Combate(); break;
@@ -869,12 +870,19 @@ namespace NvsHunting
         }
 
         // ---------- Telegram: um servidor de mentira neste PC no lugar do api.telegram.org (nada sai para a internet) ----------
-        static void Telegram()
+        sealed class CorreioFalso
         {
-            var srv = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); srv.Start();
-            var pedidos = new List<string>(); var fila = new Queue<string>(); bool vivo = true; int vez = 0, videoMs = 0; DateTime videoFim = DateTime.MaxValue;
-            Func<long, string, string, string> msg = (chat, tipo, texto) => "{\"update_id\":" + (++vez) + ",\"message\":{\"chat\":{\"id\":" + chat + ",\"type\":\"" + tipo + "\"},\"text\":\"" + texto + "\"}}";
-            Action<System.Net.Sockets.TcpClient> atende = c =>
+            public readonly List<string> Pedidos = new List<string>(); public readonly Queue<string> Fila = new Queue<string>(); public int VideoMs; public DateTime VideoFim = DateTime.MaxValue;
+            readonly System.Net.Sockets.TcpListener srv = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); volatile bool vivo = true;
+            public CorreioFalso()
+            {
+                srv.Start(); System.Net.WebRequest.DefaultWebProxy = null; TgApi.Base = "http://127.0.0.1:" + ((System.Net.IPEndPoint)srv.LocalEndpoint).Port;
+                new Thread(() => { while (vivo) try { var c = srv.AcceptTcpClient(); new Thread(() => Atende(c)) { IsBackground = true }.Start(); } catch { } }) { IsBackground = true }.Start();
+            }
+            public void Fecha() { vivo = false; srv.Stop(); }
+            public static Config Conta() { var cfg = Config.Load(); Por(cfg, "noSave", true); cfg.TgToken = Secret.Protect("123456:" + new string('A', 35)); cfg.TgChat = 42; cfg.TgOn = true; cfg.TgRemote = true; return cfg; }
+            public static bool Espera(Func<bool> f, int ms) { var fim = DateTime.Now.AddMilliseconds(ms); while (DateTime.Now < fim) { if (f()) return true; Thread.Sleep(20); } return f(); }
+            void Atende(System.Net.Sockets.TcpClient c)
             {
                 try
                 {
@@ -888,28 +896,31 @@ namespace NvsHunting
                         if (metodo == "getUpdates")
                         {
                             string um = null;
-                            for (int i = 0; i < 100 && um == null && vivo; i++) { lock (fila) if (fila.Count > 0) um = fila.Dequeue(); if (um == null) { if (dados.Contains("timeout=0")) break; Thread.Sleep(20); } }
+                            for (int i = 0; i < 100 && um == null && vivo; i++) { lock (Fila) if (Fila.Count > 0) um = Fila.Dequeue(); if (um == null) { if (dados.Contains("timeout=0")) break; Thread.Sleep(20); } }
                             res = um == null ? "[]" : "[" + um + "]";
                         }
                         else
                         {
-                            lock (pedidos) pedidos.Add(metodo + " " + dados);
-                            if (metodo == "sendVideo") { Thread.Sleep(videoMs); videoFim = DateTime.Now; }
+                            lock (Pedidos) Pedidos.Add(metodo + " " + dados);
+                            if (metodo == "sendVideo") { Thread.Sleep(VideoMs); VideoFim = DateTime.Now; }
                         }
                         var r = Encoding.UTF8.GetBytes("{\"ok\":true,\"result\":" + res + "}"); var t = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + r.Length + "\r\nConnection: close\r\n\r\n");
                         s.Write(t, 0, t.Length); s.Write(r, 0, r.Length);
                     }
                 }
                 catch { }
-            };
-            new Thread(() => { while (vivo) try { var c = srv.AcceptTcpClient(); new Thread(() => atende(c)) { IsBackground = true }.Start(); } catch { } }) { IsBackground = true }.Start();
-            System.Net.WebRequest.DefaultWebProxy = null; TgApi.Base = "http://127.0.0.1:" + ((System.Net.IPEndPoint)srv.LocalEndpoint).Port;
+            }
+        }
+        static void Telegram()
+        {
+            var tg = new CorreioFalso(); var pedidos = tg.Pedidos; var fila = tg.Fila; int vez = 0;
+            Func<long, string, string, string> msg = (chat, tipo, texto) => "{\"update_id\":" + (++vez) + ",\"message\":{\"chat\":{\"id\":" + chat + ",\"type\":\"" + tipo + "\"},\"text\":\"" + texto + "\"}}";
 
-            string mp4 = Path.Combine(saida, "morte.mp4"); File.WriteAllBytes(mp4, new byte[200000]);
-            var cfg = Config.Load(); Por(cfg, "noSave", true); cfg.TgToken = Secret.Protect("123456:" + new string('A', 35)); cfg.TgChat = 42; cfg.TgOn = true; cfg.TgRemote = true;
+            string mp4 = Path.Combine(saida, "telegram.mp4"); File.WriteAllBytes(mp4, new byte[200000]);   // nome só daqui: o modo "camera" roda ao mesmo tempo e grava o morte.mp4
+            var cfg = CorreioFalso.Conta();
             var feitos = new List<string>(); var log = new List<string>();
             var link = new TelegramLink(cfg, c => { lock (feitos) feitos.Add(c); return c == "video" ? new TgReply { Text = "vídeo", Video = mp4 } : new TgReply { Text = "ok " + c }; }, (m, k) => { lock (log) log.Add(m); });
-            Func<Func<bool>, int, bool> espera = (f, ms) => { var fim = DateTime.Now.AddMilliseconds(ms); while (DateTime.Now < fim) { if (f()) return true; Thread.Sleep(20); } return f(); };
+            Func<Func<bool>, int, bool> espera = CorreioFalso.Espera;
             Func<string, bool> fez = c => { lock (feitos) return feitos.Contains(c); }; Func<string, bool> pediu = p => { lock (pedidos) return pedidos.Any(x => x.Contains(p)); };
 
             lock (fila) fila.Enqueue(msg(42, "private", "parar"));   // de quando o app estava fechado
@@ -919,10 +930,56 @@ namespace NvsHunting
             Ok(espera(() => pediu("ok status"), 5000), "Telegram: o status não foi respondido [" + string.Join(" | ", log.ToArray()) + "]");
             Ok(!fez("parar") && !pediu("chat_id=43"), "Telegram: aceitou (ou respondeu) comando de outra pessoa ou de um grupo");
             // 4.63 (Regra 64): com o vídeo subindo, o "pausar" é atendido na hora; e o app que fecha espera a resposta que ainda está saindo
-            videoMs = 2500; lock (fila) { fila.Enqueue(msg(42, "private", "video")); fila.Enqueue(msg(42, "private", "pausar")); }
-            Ok(espera(() => pediu("ok pausar"), 6000) && videoFim == DateTime.MaxValue, "Telegram: o \"pausar\" esperou o vídeo terminar de subir");
-            link.Stop(); Ok(videoFim != DateTime.MaxValue, "Telegram: o app fechou com uma resposta ainda saindo");
-            vivo = false; srv.Stop();
+            tg.VideoMs = 2500; lock (fila) { fila.Enqueue(msg(42, "private", "video")); fila.Enqueue(msg(42, "private", "pausar")); }
+            Ok(espera(() => pediu("ok pausar"), 6000) && tg.VideoFim == DateTime.MaxValue, "Telegram: o \"pausar\" esperou o vídeo terminar de subir");
+            link.Stop(); Ok(tg.VideoFim != DateTime.MaxValue, "Telegram: o app fechou com uma resposta ainda saindo");
+            tg.Fecha();
+        }
+
+        // ---------- 4.80 (Regra 117): o WoW sai da frente no meio da caçada → aviso no celular, um por ausência ----------
+        static void Frente()
+        {
+            var fora = typeof(Bot).GetField("awayAfter", BF); if (fora == null) { Ok(true, ""); return; }   // a versão publicada ainda não tem
+            fora.SetValue(null, 1.0); typeof(Bot).GetField("backAfter", BF).SetValue(null, 0.6);              // no jogo, 20 s e 10 s
+            var porta = typeof(Bot).GetMethod("Gate", BF); Frame tela = ComFarol(Eu(0.95, 0.90), 50, 50); Palco.Fonte = () => new Frame(tela.W, tela.H, tela.Px, 0, 0);
+            Action<bool, double> passa = (frente, seg) => { Palco.NaFrente = frente; Thread.Sleep((int)(seg * 1000)); };
+            // o bot de verdade passando pela porta como na caçada (cada espera, tecla e imagem passa por ela)
+            Func<bool, Action<Bot>, List<string>> cena = (comeca, passos) =>
+            {
+                List<string> log; var b = BotParado(out log); var avisos = new List<string>(); b.OnAlert += a => { lock (avisos) avisos.Add(a); }; Palco.NaFrente = comeca;
+                var fio = new Thread(() => { try { while (true) { porta.Invoke(b, null); Thread.Sleep(20); } } catch { } }) { IsBackground = true }; fio.Start(); Thread.Sleep(150);
+                passos(b); b.Stop(); fio.Join(3000); Palco.NaFrente = true; Thread.Sleep(60); lock (avisos) return avisos.ToList();
+            };
+            Func<List<string>, string> quais = l => l.Count == 0 ? "nenhum" : string.Join(", ", l.Select(a => a.StartsWith("Frente: O WoW saiu da frente às ") ? "saiu" : a.StartsWith("Frente: O WoW voltou para a frente\n") ? "voltou" : a).ToArray());
+            List<string> doisAvisos = null;
+            foreach (var c in new[] {
+                new { nome = "saiu por 0,6 s", certo = "nenhum", comeca = true, passos = (Action<Bot>)(b => { passa(false, 0.6); passa(true, 1.3); }) },
+                new { nome = "saiu e voltou", certo = "saiu, voltou", comeca = true, passos = (Action<Bot>)(b => { passa(false, 1.7); passa(true, 1.5); }) },
+                new { nome = "voltou por 0,3 s e saiu de novo", certo = "saiu, voltou", comeca = true, passos = (Action<Bot>)(b => { passa(false, 1.7); passa(true, 0.3); passa(false, 1.7); passa(true, 1.5); }) },
+                new { nome = "saiu duas vezes", certo = "saiu, voltou, saiu, voltou", comeca = true, passos = (Action<Bot>)(b => { passa(false, 1.7); passa(true, 1.5); passa(false, 1.7); passa(true, 1.5); }) },
+                new { nome = "pausado depois do aviso", certo = "saiu", comeca = true, passos = (Action<Bot>)(b => { passa(false, 1.7); b.Pause(); passa(true, 0.3); b.Resume(); passa(true, 1.3); }) },
+                new { nome = "pausado antes de sair", certo = "nenhum", comeca = true, passos = (Action<Bot>)(b => { b.Pause(); passa(false, 1.7); passa(true, 0.3); b.Resume(); passa(true, 1.3); }) },
+                new { nome = "Iniciar e só depois clicar no WoW", certo = "nenhum", comeca = false, passos = (Action<Bot>)(b => { passa(false, 1.7); passa(true, 1.3); }) },
+                new { nome = "voltou sem a tela do jogo (morto ou servidor caído)", certo = "saiu", comeca = true, passos = (Action<Bot>)(b => { passa(false, 1.7); Por(b, "deadSince", DateTime.Now); passa(true, 1.3); }) },
+                new { nome = "parado lá fora", certo = "saiu", comeca = true, passos = (Action<Bot>)(b => { passa(false, 1.7); }) } })
+            {
+                var l = cena(c.comeca, c.passos); Ok(quais(l) == c.certo, "WoW fora da frente, " + c.nome + ": avisos " + quais(l) + " (certo: " + c.certo + ")");
+                if (c.nome.StartsWith("voltou por")) { var m = System.Text.RegularExpressions.Regex.Match(l.LastOrDefault() ?? "", @"Ficou (\d+) s fora"); int s = m.Success ? int.Parse(m.Groups[1].Value) : -1; Ok(s >= 3 && s <= 5, "WoW fora da frente: a ausência de uns 4 s saiu como " + s); if (l.Count == 2) doisAvisos = l; }
+            }
+            var nome = typeof(Bot).GetMethod("InFront", BF); foreach (var n in new[] { "Idle", "LockApp", "EaseOfAccessDialog", "?" }) { string s = (string)nome.Invoke(null, new object[] { n }); Ok(s.Length > 12 && !s.Contains(n), "WoW fora da frente: a janela " + n + " aparece como " + s); }
+            Ok((string)nome.Invoke(null, new object[] { "claude" }) == "claude", "WoW fora da frente: o nome do programa não aparece");
+
+            // do bot até o celular: a saída vai só com texto (a tela dele está com outra janela), a volta vai com a foto do jogo
+            if (doisAvisos == null) { Ok(false, "WoW fora da frente: sem os dois avisos para mandar"); return; }
+            var correio = new CorreioFalso(); var cfg = CorreioFalso.Conta(); cfg.AutoUpdate = false; var janela = new MainForm(cfg); var avisa = (Action<string>)Campo(Campo(janela, "bot"), "OnAlert");
+            Func<string, string, bool> chegou = (como, texto) => { lock (correio.Pedidos) return correio.Pedidos.Any(p => p.StartsWith(como) && p.Contains(texto)); };
+            Func<string> tudo = () => { lock (correio.Pedidos) return string.Join(" | ", correio.Pedidos.Select(p => p.Substring(0, Math.Min(260, p.Length)).Replace("\n", "\\n")).ToArray()); };
+            Palco.NaFrente = false; avisa(doisAvisos[0]); bool texto1 = CorreioFalso.Espera(() => chegou("sendMessage", "o personagem fica sem defesa"), 6000);
+            Ok(texto1 && chegou("sendMessage", "<b>O WoW saiu da frente às ") && chegou("sendMessage", "Na frente: ") && !chegou("sendPhoto", ""), "WoW fora da frente: o aviso da saída chegou assim: " + tudo());
+            Palco.NaFrente = true; avisa(doisAvisos[1]); bool foto = CorreioFalso.Espera(() => chegou("sendPhoto", "voltou para a frente"), 6000);
+            Ok(foto && chegou("sendPhoto", "A caçada continua."), "WoW fora da frente: o aviso da volta chegou assim: " + tudo());
+            File.WriteAllText(Path.Combine(saida, "avisos_frente.txt"), string.Join("\r\n---\r\n", doisAvisos.ToArray()));
+            correio.Fecha(); Palco.Fonte = null;
         }
 
         // ---------- descanso: Conversão de Vida, pausa e a leitura de texto por dois fios ----------

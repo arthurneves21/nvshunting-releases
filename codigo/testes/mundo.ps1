@@ -43,6 +43,10 @@ foreach ($f in Get-ChildItem $s -Filter *.cs) {   # o relógio: tudo que pergunt
     Edit-Copy $f.FullName 'System.Threading.Thread.Sleep' 'Relogio.Dorme' 0
 }
 Get-Content (Join-Path $dele 'config.ini') -Encoding utf8 | Where-Object { $l = $_; $l -notmatch '^(Tg|WowDir)' -and -not ($Ajuste | Where-Object { $l.StartsWith(($_ -split '=')[0] + '=') }) } | Set-Content (Join-Path $dados 'config.ini') -Encoding utf8BOM
+# as magias que este mundo conhece (magias.txt), e não as dele de hoje: em 24/12 ele acrescentou o Sifão de Vida (F2), que aqui não faria nada
+$ini = Join-Path $dados 'config.ini'; $linhas = @(Get-Content $ini -Encoding utf8)
+foreach ($m in Get-Content (Join-Path $PSScriptRoot 'magias.txt') -Encoding utf8) { $chave = ($m -split '=')[0] + '='; if (-not ($Ajuste | Where-Object { $_.StartsWith($chave) })) { $linhas = @($linhas | Where-Object { -not $_.StartsWith($chave) }) + $m } }
+Set-Content $ini $linhas -Encoding utf8BOM
 if ($Ajuste) { Add-Content (Join-Path $dados 'config.ini') $Ajuste -Encoding utf8 }
 Copy-Item (Join-Path $dele 'site') $dados -Recurse
 if (-not $Aprendizado) { $Aprendizado = Join-Path $dele 'aprendizado.ini' }

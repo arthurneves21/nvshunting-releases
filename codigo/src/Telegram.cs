@@ -464,7 +464,7 @@ namespace NvsHunting
             }
             pairCode = null; cfg.TgOn = true; cfg.TgChat = chat; cfg.Save();
             log("Telegram conectado", LogKind.Good);
-            SendText(token, chat, "✅ Conectado ao Nvs Hunting.\nAviso aqui quando ele parar, morrer, travar, subir de nível ou encher a bolsa.\n\n" + Help, false);
+            SendText(token, chat, "✅ Conectado ao Nvs Hunting.\nAviso aqui quando ele parar, morrer, travar, subir de nível, encher a bolsa, o servidor cair ou o WoW sair da frente.\n\n" + Help, false);
             var c = new Dictionary<string, string>(); c["commands"] = Menu;
             TgApi.Call(token, "setMyCommands", c, 25000);
         }
